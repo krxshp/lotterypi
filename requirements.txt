@@ -1,0 +1,6 @@
+# On the Pi, prefer apt (no pip needed):
+#   sudo apt install python3-luma-oled
+#
+# Or via pip:
+luma.oled
+rpi-ws281x
