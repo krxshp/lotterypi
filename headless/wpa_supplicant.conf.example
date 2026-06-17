@@ -1,0 +1,13 @@
+# Copy to the boot partition (drive letter when SD card is in your PC).
+# Rename to: wpa_supplicant.conf
+# Edit ssid and psk below, then eject and boot the Pi.
+
+country=CA
+ctrl_interface=DIR=/var/run/wpa_supplicant GROUP=netdev
+update_config=1
+
+network={
+    ssid="YOUR_WIFI_NAME"
+    psk="YOUR_WIFI_PASSWORD"
+    key_mgmt=WPA-PSK
+}

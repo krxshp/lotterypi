@@ -1,0 +1,2 @@
+# Empty file — copy to boot partition as plain name: ssh
+# Enables SSH on first boot (Raspberry Pi OS / Raspberry Pi Debian images).
