@@ -1,0 +1,13 @@
+[Unit]
+Description=16 LED ring flame (GPIO 18)
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /home/krish/led_on.py
+WorkingDirectory=/home/krish
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
