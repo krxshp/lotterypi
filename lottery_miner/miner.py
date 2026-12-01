@@ -14,11 +14,18 @@ from pathlib import Path
 from lottery_miner import __version__
 from lottery_miner.bitcoin import compact_to_target, format_hash_rate, format_odds
 from lottery_miner.collector import CollectorJar
-from lottery_miner.config import POOL_ENABLED, TEMP_WARN_C, WALLET_ADDRESS, WORKER_COUNT
+from lottery_miner.config import (
+    MINING_BATCH_SIZE,
+    POOL_ENABLED,
+    TEMP_WARN_C,
+    WALLET_ADDRESS,
+    WORKER_COUNT,
+)
 from lottery_miner.display import OledDisplay, read_oled_status
 from lottery_miner.messages import (
     LOG_SOLO_START,
     LOG_SOLO_TICK,
+    MSG_PAUSED,
     MSG_RUNNING_HOT,
     MSG_SOLO_MINING,
     MSG_STOPPED,
@@ -26,7 +33,7 @@ from lottery_miner.messages import (
 )
 from lottery_miner.system import get_pi_stats
 from lottery_miner.network import fetch_block_tip, fetch_network_hashrate, wait_for_network
-from lottery_miner.status import StatusStore, start_status_server
+from lottery_miner.status import StatusStore, apply_boot_policy, is_paused, start_status_server
 from lottery_miner.workers import mining_worker
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -35,7 +42,7 @@ STATUS_HOST = os.environ.get("LOTTERY_STATUS_HOST", "0.0.0.0")
 STATUS_PORT = int(os.environ.get("LOTTERY_STATUS_PORT", "8765"))
 REFRESH_BLOCK_EVERY = int(os.environ.get("LOTTERY_BLOCK_REFRESH", "300"))
 LOG_EVERY = int(os.environ.get("LOTTERY_LOG_EVERY", "60"))
-DEFAULT_WORKERS = int(os.environ.get("LOTTERY_WORKERS", WORKER_COUNT or cpu_count()))
+DEFAULT_WORKERS = int(os.environ.get("LOTTERY_WORKERS", WORKER_COUNT)) or cpu_count()
 
 
 class LotteryMiner:
@@ -63,32 +70,33 @@ class LotteryMiner:
             self._stop_flag.value = True
 
     def _get_metrics(self) -> dict:
+        paused = is_paused()
         pi = get_pi_stats()
         self._cpu_temp_c = pi.cpu_temp_c
         self._temp_throttled = pi.temp_throttled
         return {
-            "hps": self._current_hps,
+            "hps": 0.0 if paused else self._current_hps,
             "temp_c": pi.cpu_temp_c,
             "shares": 0,
-            "paused": False,
+            "paused": paused,
         }
 
     def _update_tip(self, tip) -> None:
-        self._tip["hash"] = tip.hash
-        self._tip["height"] = tip.height
-        self._tip["bits"] = tip.bits
-        self._tip["target"] = compact_to_target(tip.bits)
+        self._tip.update(
+            hash=tip.hash, height=tip.height, bits=tip.bits, target=compact_to_target(tip.bits),
+        )
 
     def _publish(self, **kwargs) -> None:
         uptime = time.monotonic() - self._start_time
+        paused = is_paused()
         self._store.update(
-            running=self._running,
+            running=self._running and not paused,
             hostname=self._hostname,
             version=__version__,
             wallet_address=WALLET_ADDRESS,
             uptime_seconds=round(uptime, 1),
             total_hashes=int(self._total_hashes.value),
-            hashes_per_second=round(self._current_hps, 1),
+            hashes_per_second=0.0 if paused else round(self._current_hps, 1),
             best_hash_zeros=int(self._best_hash_zeros.value),
             pid=os.getpid(),
             worker_count=DEFAULT_WORKERS,
@@ -97,6 +105,7 @@ class LotteryMiner:
             temp_warn_c=TEMP_WARN_C,
             oled_status=read_oled_status(),
             mining_mode="solo",
+            mining_paused=paused,
             **kwargs,
         )
 
@@ -112,6 +121,7 @@ class LotteryMiner:
         signal.signal(signal.SIGTERM, self.stop)
         signal.signal(signal.SIGINT, self.stop)
 
+        apply_boot_policy()
         start_status_server(self._store, STATUS_HOST, STATUS_PORT)
 
         OledDisplay(self._get_metrics).start()
@@ -133,6 +143,7 @@ class LotteryMiner:
             }
         )
         self._stop_flag = Value("b", False)
+        pause_flag = Value("b", is_paused())
         self._total_hashes = Value("Q", 0)
         self._best_hash_zeros = Value("i", 0)
 
@@ -146,6 +157,8 @@ class LotteryMiner:
                     self._stop_flag,
                     self._total_hashes,
                     self._best_hash_zeros,
+                    MINING_BATCH_SIZE,
+                    pause_flag,
                 ),
                 daemon=True,
             )
@@ -155,7 +168,7 @@ class LotteryMiner:
         self._collector.begin_session(0)
 
         self._publish(
-            message=MSG_SOLO_MINING,
+            message=MSG_PAUSED if pause_flag.value else MSG_SOLO_MINING,
             block_height=tip.height,
             block_hash=tip.hash,
             target_bits=tip.bits,
@@ -173,6 +186,8 @@ class LotteryMiner:
 
         while self._running:
             now = time.monotonic()
+            paused = is_paused()
+            pause_flag.value = paused
 
             if now - last_block_refresh >= REFRESH_BLOCK_EVERY:
                 fresh = fetch_block_tip()
@@ -197,7 +212,9 @@ class LotteryMiner:
                 self._current_hps,
             )
             status_msg = MSG_SOLO_MINING
-            if self._temp_throttled:
+            if paused:
+                status_msg = MSG_PAUSED
+            elif self._temp_throttled:
                 status_msg = MSG_THROTTLED
             elif self._cpu_temp_c >= TEMP_WARN_C:
                 status_msg = MSG_RUNNING_HOT.format(temp=self._cpu_temp_c)
@@ -235,7 +252,7 @@ class LotteryMiner:
             if proc.is_alive():
                 proc.terminate()
 
-        self._publish(running=False, message=MSG_STOPPED)
+        self._publish(message=MSG_STOPPED)
 
 
 def main() -> None:

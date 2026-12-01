@@ -4,12 +4,46 @@ import hashlib
 import struct
 import time
 from dataclasses import dataclass
+from functools import partial
 from multiprocessing import Queue, Value
 from typing import Any, Optional
 
 from lottery_miner.bitcoin import build_header, check_hash, double_sha256, hash_meets_target
 from lottery_miner.config import WALLET_ADDRESS
 from lottery_miner.messages import LOG_JACKPOT
+from lottery_miner.native_hash import (
+    MAX_NONCE,
+    NativeHashUnavailable,
+    NativeHasher,
+    load_native_hasher,
+)
+
+
+def _load_worker_hasher(worker_id: int) -> NativeHasher | None:
+    try:
+        hasher = load_native_hasher()
+    except NativeHashUnavailable as exc:
+        print(f"[core {worker_id}] hasher=python (hashlib): {exc}", flush=True)
+        return None
+    print(f"[core {worker_id}] hasher=native ({hasher.best_impl_name})", flush=True)
+    return hasher
+
+
+def _scan_python(
+    header: bytearray, nonce_start: int, count: int, stride: int, target_be: bytes,
+) -> tuple[int, int | None, bytes | None]:
+    for index, nonce in enumerate(range(nonce_start, nonce_start + count * stride, stride), 1):
+        struct.pack_into("<I", header, 76, nonce)
+        digest = double_sha256(header)
+        if hash_meets_target(digest, target_be):
+            return index, nonce, digest
+    return count, None, None
+
+
+def _prepare_scan(hasher: NativeHasher | None, header: bytes):
+    if hasher is None:
+        return partial(_scan_python, bytearray(header))
+    return partial(hasher.scan, *hasher.midstate_from_header(header))
 
 
 # --- Solo worker ---
@@ -27,50 +61,67 @@ def mining_worker(
     total_hashes: Value,
     best_hash_zeros: Value,
     batch_size: int = 4096,
+    pause_flag: Any = None,
 ) -> None:
+    hasher = _load_worker_hasher(worker_id)
     nonce = worker_id
+    merkle_round = 0
     local_best_zeros = 0
-    wallet_seed = WALLET_ADDRESS.encode()
+    block_hash = None
+    header_key = None
 
     while not stop_flag.value:
-        block_hash = tip["hash"]
-        block_bits = tip["bits"]
+        if pause_flag is not None and pause_flag.value:
+            time.sleep(0.05)
+            continue
 
-        for _ in range(batch_size):
-            if stop_flag.value:
-                break
-
-            merkle_root = _fake_merkle_root(f"{block_hash}:{nonce}:{wallet_seed.decode()}".encode())
+        snapshot = tip.copy()
+        if snapshot["hash"] != block_hash:
+            block_hash = snapshot["hash"]
+            nonce = worker_id
+            merkle_round = 0
+        block_bits = snapshot["bits"]
+        timestamp = int(time.time())
+        key = (block_hash, block_bits, timestamp, merkle_round)
+        if key != header_key:
+            seed = f"{block_hash}:{worker_id}:{merkle_round}:{WALLET_ADDRESS}".encode()
+            merkle_root = _fake_merkle_root(seed)
             header = build_header(
                 version=0x20000000,
                 prev_hash_hex=block_hash,
                 merkle_root_hex=merkle_root,
-                timestamp=int(time.time()),
+                timestamp=timestamp,
                 bits=block_bits,
-                nonce=nonce & 0xFFFFFFFF,
+                nonce=0,
             )
-            hash_bytes = double_sha256(header)
-            nonce += worker_count
+            scan_header = _prepare_scan(hasher, header)
+            header_key = key
 
+        # Report either a jackpot or an improvement to the leading-zero record.
+        # The scan uses inclusive targets, while solo check_hash is strict.
+        record_target = 0
+        if local_best_zeros < 64:
+            record_target = (1 << (4 * (63 - local_best_zeros))) - 1
+        scan_target = max(0, snapshot["target"] - 1, record_target).to_bytes(32, "big")
+        count = min(batch_size, (MAX_NONCE - nonce) // worker_count + 1)
+        hashed, _, hash_bytes = scan_header(nonce, count, worker_count, scan_target)
+        nonce += hashed * worker_count
+        if nonce > MAX_NONCE:
+            nonce = worker_id
+            merkle_round += 1
+
+        if hash_bytes is not None:
             hash_hex = hash_bytes[::-1].hex()
-            zeros = 0
-            for char in hash_hex:
-                if char == "0":
-                    zeros += 1
-                else:
-                    break
+            zeros = len(hash_hex) - len(hash_hex.lstrip("0"))
             if zeros > local_best_zeros:
                 local_best_zeros = zeros
-
-            if check_hash(hash_bytes, tip["target"]):
-                print(LOG_JACKPOT.format(worker=worker_id, hash=hash_bytes[::-1].hex()))
+                with best_hash_zeros.get_lock():
+                    best_hash_zeros.value = max(best_hash_zeros.value, zeros)
+            if check_hash(hash_bytes, snapshot["target"]):
+                print(LOG_JACKPOT.format(worker=worker_id, hash=hash_hex))
 
         with total_hashes.get_lock():
-            total_hashes.value += batch_size
-
-        with best_hash_zeros.get_lock():
-            if local_best_zeros > best_hash_zeros.value:
-                best_hash_zeros.value = local_best_zeros
+            total_hashes.value += hashed
 
 
 # --- Pool worker ---
@@ -79,7 +130,6 @@ def mining_worker(
 @dataclass
 class _JobState:
     job_id: str
-    share_target: int
     target_bytes: bytes
     extranonce2_size: int
     coinbase_prefix: bytes
@@ -100,7 +150,6 @@ class _JobState:
         share_target = int(snap["share_target"])
         return cls(
             job_id=job_id,
-            share_target=share_target,
             target_bytes=share_target.to_bytes(32, "big"),
             extranonce2_size=extranonce2_size,
             coinbase_prefix=bytes.fromhex(snap["coinb1"] + snap["extranonce1"]),
@@ -121,14 +170,6 @@ def _merkle_root(coinbase: bytes, branch_bytes: list) -> bytes:
     return root
 
 
-def _build_header_buf(buf: bytearray, version_int: int, prevhash_rev: bytes, merkle_root: bytes, ntime: int, nbits: int, nonce: int) -> bytes:
-    buf[0:4] = struct.pack("<I", version_int)
-    buf[4:36] = prevhash_rev
-    buf[36:68] = merkle_root
-    buf[68:80] = struct.pack("<III", ntime, nbits, nonce)
-    return bytes(buf)
-
-
 def pool_mining_worker(
     worker_id: int,
     worker_count: int,
@@ -139,49 +180,47 @@ def pool_mining_worker(
     share_queue: Queue,
     batch_size: int = 8192,
 ) -> None:
-    extranonce2_counter = worker_id
+    hasher = _load_worker_hasher(worker_id)
     state: Optional[_JobState] = None
     local_version = -1
+    nonce = worker_id
 
     while not stop_flag.value:
         version = job_version.value
         if version != local_version or state is None:
-            state = _JobState.from_snapshot(dict(job))
+            state = _JobState.from_snapshot(job.copy())
             local_version = version
             if state is None:
+                time.sleep(0.01)
                 continue
-            extranonce2_counter = worker_id
+            extranonce2_limit = 1 << (8 * state.extranonce2_size)
+            extranonce2_counter = worker_id % extranonce2_limit
+            nonce = worker_id
 
-        extranonce2_hex_len = state.extranonce2_size * 2
-        hashed = 0
-        header_buf = bytearray(80)
-
-        for i in range(batch_size):
-            if i & 511 == 0:
-                if stop_flag.value or job_version.value != local_version:
-                    break
-
+        # Keep the coinbase and midstate fixed for each worker's nonce lane.
+        if nonce == worker_id:
             extranonce2 = extranonce2_counter.to_bytes(state.extranonce2_size, "big")
             coinbase = state.coinbase_prefix + extranonce2 + state.coinbase_suffix
             merkle = _merkle_root(coinbase, state.branch_bytes)
-            nonce = extranonce2_counter & 0xFFFFFFFF
-            header = _build_header_buf(
-                header_buf, state.version_int, state.prevhash_rev, merkle,
-                state.base_ntime, state.nbits, nonce,
+            header = (
+                struct.pack("<I", state.version_int) + state.prevhash_rev + merkle
+                + struct.pack("<III", state.base_ntime, state.nbits, 0)
             )
-            hash_bytes = double_sha256(header)
+            scan_header = _prepare_scan(hasher, header)
 
-            if hash_meets_target(hash_bytes, state.target_bytes):
-                share_queue.put({
-                    "job_id": state.job_id,
-                    "extranonce2": format(extranonce2_counter, f"0{extranonce2_hex_len}x"),
-                    "ntime": state.ntime_hex,
-                    "nonce": f"{nonce:08x}",
-                })
+        count = min(batch_size, (MAX_NONCE - nonce) // worker_count + 1)
+        hashed, found_nonce, _ = scan_header(nonce, count, worker_count, state.target_bytes)
+        with total_hashes.get_lock():
+            total_hashes.value += hashed
+        if found_nonce is not None and not stop_flag.value and job_version.value == local_version:
+            share_queue.put({
+                "job_id": state.job_id,
+                "extranonce2": extranonce2.hex(),
+                "ntime": state.ntime_hex,
+                "nonce": f"{found_nonce:08x}",
+            })
 
-            extranonce2_counter += worker_count
-            hashed += 1
-
-        if hashed:
-            with total_hashes.get_lock():
-                total_hashes.value += hashed
+        nonce += hashed * worker_count
+        if nonce > MAX_NONCE:
+            extranonce2_counter = (extranonce2_counter + 1) % extranonce2_limit
+            nonce = worker_id
