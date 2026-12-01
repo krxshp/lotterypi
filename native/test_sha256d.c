@@ -1,0 +1,164 @@
+#include "sha256d.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#if defined(__linux__) && defined(__aarch64__)
+#include <asm/hwcap.h>
+#include <sys/auxv.h>
+#endif
+
+static const char genesis_header[] =
+    "010000000000000000000000000000000000000000000000000000000000000000000000"
+    "3ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a29ab5f49"
+    "ffff001d1dac2b7c";
+static const char genesis_digest[] =
+    "6fe28c0ab6f1b372c1a6a246ae63f74f931e8365e15a089c68d6190000000000";
+static const uint32_t genesis_nonce = UINT32_C(2083236893);
+
+static void decode_hex(const char *hex, uint8_t *out, size_t len)
+{
+    const char digits[] = "0123456789abcdef";
+    for (size_t i = 0; i < len; ++i) {
+        unsigned hi = (unsigned)(strchr(digits, hex[2 * i]) - digits);
+        unsigned lo = (unsigned)(strchr(digits, hex[2 * i + 1]) - digits);
+        out[i] = (uint8_t)(16 * hi + lo);
+    }
+}
+
+static void require(int ok, int impl, const char *test)
+{
+    if (!ok) {
+        fprintf(stderr, "%s failed: %s\n", sha256d_impl_name(impl), test);
+        exit(EXIT_FAILURE);
+    }
+}
+
+static void check_hash(int impl, const uint8_t *data, size_t len, const char *hex)
+{
+    uint8_t expected[32], actual[32];
+    decode_hex(hex, expected, sizeof(expected));
+    sha256d_hash_impl(impl, data, len, actual);
+    if (memcmp(actual, expected, sizeof(actual)) != 0) {
+        fprintf(stderr, "%s failed: digest for %zu-byte message\n",
+                sha256d_impl_name(impl), len);
+        exit(EXIT_FAILURE);
+    }
+}
+
+static void check_hashes(int impl, const uint8_t header[80])
+{
+    static const struct {
+        size_t len;
+        const char *digest;
+    } vectors[] = {
+        {55, "8a3a6ac185dbd014986ec846c2aab4b7c6d8dea541708282beaea823250965db"},
+        {56, "88d1631b07e2987ff3af8522823121f5673803719e961c7335a81aebb0a9c30e"},
+        {63, "1e4722f81594549b242919cb5348f5347db8793eff7c334e2c018aeb690f8662"},
+        {64, "7b0e9bafe0222f907eddaeb3bb667715b240be79ac876ef01f682b2b7929122b"},
+        {65, "8c33577340effe71dbbb46c7d6a6bb8b58f2d533069e1ecc9a15f7e9778578ca"},
+        {80, "4b42f9ad45a01a2e7a82b8a806060882f724cc748db55347bc9740ece9966946"},
+        {100, "beeb60f01453994b2fda02584bcf76be3c124c703ccbbbebea1a9af06cbfd03d"},
+        {129, "bfad4c0cab0a8f9f8d39a59ab2c64fa02089e6ac6af7c02585e41f06dd483bc9"},
+    };
+    uint8_t data[129];
+    for (unsigned i = 0; i < sizeof(data); ++i)
+        data[i] = (uint8_t)(i * 73 + (i >> 1) * 19 + 0xa5);
+
+    check_hash(impl, NULL, 0, "5df6e0e2761359d30a8275058e299fcc0381534545f55cf43e41983f5d4c9456");
+    check_hash(impl, (const uint8_t *)"abc", 3,
+               "4f8b42c22dd3729b519ba6f68d2da7cc5b2d606d05daed5ad5128cc03e6c6358");
+    check_hash(impl, header, 80, genesis_digest);
+    for (size_t i = 0; i < sizeof(vectors) / sizeof(*vectors); ++i)
+        check_hash(impl, data, vectors[i].len, vectors[i].digest);
+}
+
+static void check_scans(int impl, const uint8_t header[80], const uint8_t expected[32])
+{
+    uint32_t midstate[8], nonce;
+    uint8_t tail[16], target[32], hash[32];
+    uint8_t zero[32] = {0};
+    sha256d_midstate_from_header(header, midstate, tail);
+    require(memcmp(tail, header + 64, sizeof(tail)) == 0, impl, "midstate tail");
+    for (unsigned i = 0; i < sizeof(target); ++i)
+        target[i] = expected[31 - i];
+
+    uint64_t done = sha256d_scan(midstate, tail, genesis_nonce, 1, 1, target, impl, &nonce, hash);
+    require(done == 1 && nonce == genesis_nonce && memcmp(hash, expected, sizeof(hash)) == 0,
+            impl, "single genesis nonce at exact target");
+
+    for (unsigned lane = 0; lane < 4; ++lane) {
+        uint32_t start = genesis_nonce - lane * 7;
+        done = sha256d_scan(midstate, tail, start, 4, 7, target, impl, &nonce, hash);
+        uint64_t expected_done = impl == SHA256D_IMPL_NEON ? 4 : lane + 1;
+        require(done == expected_done && nonce == genesis_nonce &&
+                memcmp(hash, expected, sizeof(hash)) == 0, impl, "genesis with stride and every lane");
+    }
+
+    done = sha256d_scan(midstate, tail, genesis_nonce - 6, 7, 1, target, impl, &nonce, hash);
+    require(done == 7 && nonce == genesis_nonce && memcmp(hash, expected, sizeof(hash)) == 0,
+            impl, "genesis after a complete vector batch");
+
+    --target[31];
+    memset(hash, 0xa5, sizeof(hash));
+    done = sha256d_scan(midstate, tail, genesis_nonce, 1, 1, target, impl, &nonce, hash);
+    require(done == 1 && nonce == UINT32_MAX && hash[0] == 0xa5, impl, "just below target");
+    ++target[31];
+
+    for (unsigned t = 0; t < 4; ++t) {
+        done = sha256d_scan_threaded(midstate, tail, genesis_nonce - 12 - t, 19,
+                                     target, impl, 4, &nonce, hash);
+        require(done > 0 && done <= 19 && nonce == genesis_nonce &&
+                memcmp(hash, expected, sizeof(hash)) == 0, impl, "genesis in every thread shard");
+    }
+
+    done = sha256d_scan_threaded(midstate, tail, UINT32_MAX - 4, 19, zero, impl, 0, &nonce, hash);
+    require(done == 19 && nonce == UINT32_MAX, impl, "no hit with default thread count and wrap");
+    done = sha256d_scan_threaded(midstate, tail, genesis_nonce, 3, zero, impl, 4, &nonce, hash);
+    require(done == 3 && nonce == UINT32_MAX, impl, "fewer nonces than threads");
+    done = sha256d_scan_threaded(midstate, tail, genesis_nonce, 0, target, impl, 4, &nonce, hash);
+    require(done == 0 && nonce == UINT32_MAX, impl, "empty scan");
+
+    uint8_t last_header[80], last_hash[32];
+    memcpy(last_header, header, sizeof(last_header));
+    memset(last_header + 76, 0xff, 4);
+    sha256d_hash_impl(SHA256D_IMPL_SCALAR, last_header, sizeof(last_header), last_hash);
+    memset(target, 0xff, sizeof(target));
+    done = sha256d_scan(midstate, tail, UINT32_MAX, 1, 1, target, impl, &nonce, hash);
+    require(done == 1 && nonce == UINT32_MAX && memcmp(hash, last_hash, sizeof(hash)) == 0,
+            impl, "maximum nonce hit");
+}
+
+int main(void)
+{
+    int has_neon = 0, has_crypto = 0;
+#if defined(__linux__) && defined(__aarch64__)
+    unsigned long hwcap = getauxval(AT_HWCAP);
+    has_neon = (hwcap & HWCAP_ASIMD) != 0;
+    has_crypto = (hwcap & HWCAP_SHA2) != 0;
+#endif
+    int best = has_crypto ? SHA256D_IMPL_ARMV8_CRYPTO :
+               has_neon ? SHA256D_IMPL_NEON : SHA256D_IMPL_SCALAR;
+    require(sha256d_best_impl() == best, best, "runtime implementation selection");
+
+    uint8_t header[80], expected[32], actual[32];
+    decode_hex(genesis_header, header, sizeof(header));
+    decode_hex(genesis_digest, expected, sizeof(expected));
+    sha256d_hash(header, sizeof(header), actual);
+    require(memcmp(actual, expected, sizeof(actual)) == 0, best, "default genesis hash");
+
+    for (int impl = SHA256D_IMPL_SCALAR; impl <= SHA256D_IMPL_ARMV8_CRYPTO; ++impl) {
+        if ((impl == SHA256D_IMPL_NEON && !has_neon) ||
+            (impl == SHA256D_IMPL_ARMV8_CRYPTO && !has_crypto)) {
+            puts(impl == SHA256D_IMPL_NEON ? "NEON: skipped (ASIMD unavailable)" :
+                                             "crypto: skipped (SHA2 unavailable)");
+            check_hash(impl, header, sizeof(header), genesis_digest);
+            continue;
+        }
+        check_hashes(impl, header);
+        check_scans(impl, header, expected);
+        printf("%s: passed\n", sha256d_impl_name(impl));
+    }
+    return EXIT_SUCCESS;
+}

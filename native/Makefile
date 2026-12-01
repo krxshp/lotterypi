@@ -1,0 +1,51 @@
+CC ?= aarch64-linux-gnu-gcc
+ifeq ($(origin CC),default)
+CC = aarch64-linux-gnu-gcc
+endif
+
+CFLAGS ?= -O3 -std=c11 -Wall -Wextra -fPIC
+CC_MACHINE := $(shell $(CC) -dumpmachine 2>/dev/null)
+HOST_MACHINE := $(shell uname -m)
+
+OBJECTS := sha256d.o
+ifneq ($(filter aarch64% arm64%,$(CC_MACHINE)),)
+OBJECTS += sha256d_neon.o sha256d_crypto.o
+sha256d.o: ARCH_FLAGS := -march=armv8-a -mgeneral-regs-only
+test_sha256d.o bench_sha256d.o: ARCH_FLAGS := -march=armv8-a
+sha256d_neon.o: ARCH_FLAGS := -march=armv8-a+simd
+sha256d_crypto.o: ARCH_FLAGS := -march=armv8-a+crypto
+
+ifeq ($(filter aarch64 arm64,$(HOST_MACHINE)),)
+QEMU ?= qemu-aarch64
+QEMU_LD_PREFIX ?= $(if $(wildcard /usr/$(CC_MACHINE)/lib/ld-linux-aarch64.so.1),/usr/$(CC_MACHINE),$(shell $(CC) -print-sysroot 2>/dev/null))
+RUNNER ?= SHA256D_QEMU=1 $(QEMU) $(if $(strip $(QEMU_LD_PREFIX)),-L "$(QEMU_LD_PREFIX)")
+endif
+endif
+
+.PHONY: all test bench clean
+all: libsha256d.so test_sha256d bench_sha256d
+
+libsha256d.so: $(OBJECTS)
+	$(CC) $(LDFLAGS) -shared -o $@ $^ -pthread $(LDLIBS)
+
+test_sha256d: test_sha256d.o libsha256d.so
+	$(CC) $(LDFLAGS) -o $@ $< -L. -lsha256d -Wl,-rpath,'$$ORIGIN' -pthread $(LDLIBS)
+
+bench_sha256d: bench_sha256d.o libsha256d.so
+	$(CC) $(LDFLAGS) -o $@ $< -L. -lsha256d -Wl,-rpath,'$$ORIGIN' -pthread $(LDLIBS)
+
+%.o: %.c sha256d.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(ARCH_FLAGS) -pthread -c -o $@ $<
+
+$(OBJECTS): sha256d_internal.h
+
+test: test_sha256d
+	$(RUNNER) ./test_sha256d
+
+# For manually launched qemu, set SHA256D_QEMU=1 or QEMU_LD_PREFIX in the environment.
+bench: bench_sha256d
+	$(RUNNER) ./bench_sha256d $(BENCH_COUNT)
+
+clean:
+	$(RM) sha256d.o sha256d_neon.o sha256d_crypto.o test_sha256d.o bench_sha256d.o \
+		libsha256d.so test_sha256d bench_sha256d
