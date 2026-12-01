@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.env
+
+# Local runtime
+status.json
+collector.json
+mining_paused
+
+# Secrets / keys
+auth.json
+*.pem
+id_rsa
+id_rsa.pub
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# Leftover web scaffolding
+.vercel/
