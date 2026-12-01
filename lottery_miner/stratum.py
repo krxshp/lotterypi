@@ -20,6 +20,10 @@ def difficulty_to_target(difficulty: float) -> int:
     return int(DIFF1_TARGET / difficulty)
 
 
+def backoff_seconds(attempt: int, base: float = 2.0, cap: float = 32.0) -> float:
+    return min(cap, base * (2 ** max(0, attempt)))
+
+
 @dataclass
 class StratumJob:
     job_id: str = ""
@@ -221,6 +225,8 @@ class StratumClient:
             # Braiins (and some pools) return extranonce1 as "" — still valid.
             if self._subscribe_ready:
                 break
+            if not self.connected:
+                raise OSError(self.last_error or "Pool disconnected before mining.subscribe")
             time.sleep(0.1)
         else:
             raise OSError("Pool did not respond to mining.subscribe")
@@ -233,6 +239,8 @@ class StratumClient:
                 break
             if self.last_error and "rejected login" in self.last_error:
                 raise OSError(self.last_error)
+            if not self.connected:
+                raise OSError(self.last_error or "Pool disconnected before mining.authorize")
             time.sleep(0.1)
         if not self._authorized:
             raise OSError(self.last_error or "Pool did not authorize miner login")
@@ -255,9 +263,11 @@ class StratumClient:
             self._job = StratumJob()
             self._job.share_target = difficulty_to_target(self._difficulty)
 
-    def reconnect(self) -> None:
+    def reconnect(self, delay: float | None = None) -> None:
         self.disconnect()
-        time.sleep(2)
+        wait = 2.0 if delay is None else delay
+        if wait > 0:
+            time.sleep(wait)
         self._msg_id = 1
         self.connect()
 
