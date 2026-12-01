@@ -3,7 +3,7 @@
 import hashlib
 import struct
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from multiprocessing import Queue, Value
 from typing import Any, Optional
@@ -44,6 +44,21 @@ def _prepare_scan(hasher: NativeHasher | None, header: bytes):
     if hasher is None:
         return partial(_scan_python, bytearray(header))
     return partial(hasher.scan, *hasher.midstate_from_header(header))
+
+
+def _scan_batch(scan_header, nonce: int, count: int, stride: int, target: bytes):
+    hashed, hit, digest = scan_header(nonce, count, stride, target)
+    next_nonce = nonce + hashed * stride
+    hits = []
+    # A NEON batch can compute hashes after the first reported hit.
+    while hit is not None:
+        hits.append((hit, digest))
+        nonce = hit + stride
+        if nonce == next_nonce:
+            break
+        done, hit, digest = scan_header(nonce, (next_nonce - nonce) // stride, stride, target)
+        hashed += done
+    return hashed, next_nonce, hits
 
 
 # --- Solo worker ---
@@ -104,13 +119,12 @@ def mining_worker(
             record_target = (1 << (4 * (63 - local_best_zeros))) - 1
         scan_target = max(0, snapshot["target"] - 1, record_target).to_bytes(32, "big")
         count = min(batch_size, (MAX_NONCE - nonce) // worker_count + 1)
-        hashed, _, hash_bytes = scan_header(nonce, count, worker_count, scan_target)
-        nonce += hashed * worker_count
+        hashed, nonce, hits = _scan_batch(scan_header, nonce, count, worker_count, scan_target)
         if nonce > MAX_NONCE:
             nonce = worker_id
             merkle_round += 1
 
-        if hash_bytes is not None:
+        for _, hash_bytes in hits:
             hash_hex = hash_bytes[::-1].hex()
             zeros = len(hash_hex) - len(hash_hex.lstrip("0"))
             if zeros > local_best_zeros:
@@ -130,7 +144,7 @@ def mining_worker(
 @dataclass
 class _JobState:
     job_id: str
-    target_bytes: bytes
+    target_bytes: bytes = field(compare=False)
     extranonce2_size: int
     coinbase_prefix: bytes
     coinbase_suffix: bytes
@@ -148,6 +162,7 @@ class _JobState:
             return None
         extranonce2_size = int(snap.get("extranonce2_size", 4))
         share_target = int(snap["share_target"])
+        prevhash = bytes.fromhex(snap["prevhash"])
         return cls(
             job_id=job_id,
             target_bytes=share_target.to_bytes(32, "big"),
@@ -156,7 +171,7 @@ class _JobState:
             coinbase_suffix=bytes.fromhex(snap["coinb2"]),
             branch_bytes=[bytes.fromhex(branch) for branch in snap["merkle_branch"]],
             version_int=int(snap["version"], 16),
-            prevhash_rev=bytes.fromhex(snap["prevhash"])[::-1],
+            prevhash_rev=b"".join(prevhash[i:i + 4][::-1] for i in range(0, len(prevhash), 4)),
             nbits=int(snap["nbits"], 16),
             base_ntime=int(snap["ntime"], 16),
             ntime_hex=snap["ntime"],
@@ -187,15 +202,19 @@ def pool_mining_worker(
 
     while not stop_flag.value:
         version = job_version.value
-        if version != local_version or state is None:
-            state = _JobState.from_snapshot(job.copy())
-            local_version = version
-            if state is None:
-                time.sleep(0.01)
-                continue
-            extranonce2_limit = 1 << (8 * state.extranonce2_size)
-            extranonce2_counter = worker_id % extranonce2_limit
-            nonce = worker_id
+        if version != local_version:
+            with job_version.get_lock():
+                local_version = job_version.value
+                snapshot = job.copy()
+            new_state = _JobState.from_snapshot(snapshot)
+            if new_state is not None and new_state != state:
+                extranonce2_limit = 1 << (8 * new_state.extranonce2_size)
+                extranonce2_counter = worker_id % extranonce2_limit
+                nonce = worker_id
+            state = new_state
+        if state is None:
+            time.sleep(0.01)
+            continue
 
         # Keep the coinbase and midstate fixed for each worker's nonce lane.
         if nonce == worker_id:
@@ -209,10 +228,12 @@ def pool_mining_worker(
             scan_header = _prepare_scan(hasher, header)
 
         count = min(batch_size, (MAX_NONCE - nonce) // worker_count + 1)
-        hashed, found_nonce, _ = scan_header(nonce, count, worker_count, state.target_bytes)
+        hashed, nonce, hits = _scan_batch(scan_header, nonce, count, worker_count, state.target_bytes)
         with total_hashes.get_lock():
             total_hashes.value += hashed
-        if found_nonce is not None and not stop_flag.value and job_version.value == local_version:
+        for found_nonce, _ in hits:
+            if stop_flag.value or job_version.value != local_version:
+                break
             share_queue.put({
                 "job_id": state.job_id,
                 "extranonce2": extranonce2.hex(),
@@ -220,7 +241,6 @@ def pool_mining_worker(
                 "nonce": f"{found_nonce:08x}",
             })
 
-        nonce += hashed * worker_count
         if nonce > MAX_NONCE:
             extranonce2_counter = (extranonce2_counter + 1) % extranonce2_limit
             nonce = worker_id

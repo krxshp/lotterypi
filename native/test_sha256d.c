@@ -128,6 +128,15 @@ static void check_scans(int impl, const uint8_t header[80], const uint8_t expect
     done = sha256d_scan(midstate, tail, UINT32_MAX, 1, 1, target, impl, &nonce, hash);
     require(done == 1 && nonce == UINT32_MAX && memcmp(hash, last_hash, sizeof(hash)) == 0,
             impl, "maximum nonce hit");
+
+    done = sha256d_scan_threaded(midstate, tail, UINT32_MAX - 3, 19,
+                                 target, impl, 4, &nonce, hash);
+    require(done > 0 && done <= 19 && nonce - (UINT32_MAX - 3) < 4,
+            impl, "first hit wins across threads");
+    for (unsigned i = 0; i < 4; ++i)
+        last_header[76 + i] = (uint8_t)(nonce >> (8 * i));
+    sha256d_hash_impl(SHA256D_IMPL_SCALAR, last_header, sizeof(last_header), last_hash);
+    require(memcmp(hash, last_hash, sizeof(hash)) == 0, impl, "winning thread nonce and digest agree");
 }
 
 int main(void)
