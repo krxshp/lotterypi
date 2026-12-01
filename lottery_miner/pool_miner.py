@@ -48,7 +48,7 @@ from lottery_miner.status import (
     apply_boot_policy, is_neo_enabled, is_oled_enabled, is_paused, is_thermal_pause,
 )
 from lottery_miner.system import get_local_ipv4, get_pi_stats
-from lottery_miner.stratum import StratumClient
+from lottery_miner.stratum import StratumClient, backoff_seconds
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATUS_FILE = BASE_DIR / "status.json"
@@ -98,6 +98,7 @@ class PoolMiner:
         self._display_shares = 0
         self._local_ipv4 = get_local_ipv4()
         self._oled: OledDisplay | None = None
+        self._reconnect_attempts = 0
 
     def _sync_oled(self) -> None:
         want = is_oled_enabled()
@@ -270,6 +271,23 @@ class PoolMiner:
         self._last_total = total
         self._last_sample = now
 
+    def _reconnect_once(self) -> bool:
+        print(LOG_POOL_LOST)
+        try:
+            self._stratum.reconnect(delay=backoff_seconds(self._reconnect_attempts))
+            if not self._stratum.wait_for_job(timeout=15):
+                raise OSError("no mining job after reconnect")
+            time.sleep(0.5)
+            self._sync_job(force=True)
+            self._reconnect_attempts = 0
+            self._publish(message=MSG_POOL_RECONNECTED)
+            return True
+        except OSError as exc:
+            self._reconnect_attempts += 1
+            print(LOG_POOL_RECONNECT_FAILED.format(error=exc))
+            self._publish(pool_error=str(exc), message=MSG_POOL_RECONNECT_FAILED)
+            return False
+
     def run(self) -> None:
         signal.signal(signal.SIGTERM, self.stop)
         signal.signal(signal.SIGINT, self.stop)
@@ -365,17 +383,7 @@ class PoolMiner:
                 last_log = now
 
             if not self._stratum.connected:
-                print(LOG_POOL_LOST)
-                try:
-                    self._stratum.reconnect()
-                    if not self._stratum.wait_for_job(timeout=15):
-                        raise OSError("no mining job after reconnect")
-                    time.sleep(0.5)
-                    self._sync_job(force=True)
-                    self._publish(message=MSG_POOL_RECONNECTED)
-                except OSError as exc:
-                    print(LOG_POOL_RECONNECT_FAILED.format(error=exc))
-                    self._publish(pool_error=str(exc), message=MSG_POOL_RECONNECT_FAILED)
+                self._reconnect_once()
 
             time.sleep(1.0)
 

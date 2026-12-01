@@ -14,26 +14,59 @@ from lottery_miner.native_hash import MAX_NONCE, NativeHashUnavailable, load_nat
 
 
 def _under_qemu() -> bool:
-    if os.environ.get("QEMU_LD_PREFIX") or os.environ.get("QEMU_CPU"):
+    if os.environ.get("SHA256D_QEMU") or os.environ.get("QEMU_LD_PREFIX") or os.environ.get("QEMU_CPU"):
         return True
     if platform.machine().lower() in ("aarch64", "arm64"):
         try:
-            return "vendor_id" in Path("/proc/cpuinfo").read_text()
+            return "vendor_id" in Path("/proc/cpuinfo").read_text(errors="ignore")
         except OSError:
             pass
     return False
+
+
+def _is_raspberry_pi() -> bool:
+    for path in ("/proc/device-tree/model", "/sys/firmware/devicetree/base/model", "/proc/cpuinfo"):
+        try:
+            if "raspberry pi" in Path(path).read_text(errors="ignore").lower():
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def detect_environment(force_qemu: bool = False) -> str:
+    if force_qemu or _under_qemu():
+        return "qemu-aarch64"
+    arch = platform.machine().lower()
+    if sys.platform.startswith("win"):
+        if arch in ("amd64", "x86_64", "x86", "i386", "i686"):
+            return "windows-x86"
+        return f"windows-{arch}"
+    if sys.platform.startswith("linux"):
+        if _is_raspberry_pi():
+            return "raspberry-pi"
+        if arch in ("x86_64", "amd64", "x86", "i386", "i686"):
+            return "linux-x86"
+        return f"linux-{arch}"
+    return f"{platform.system().lower()}-{arch}"
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--count", type=int, default=200_000, help="nonces to hash per backend")
     parser.add_argument("--qemu", action="store_true", help="label the run as emulated")
+    parser.add_argument(
+        "--allow-missing-native",
+        action="store_true",
+        help="exit 0 if libsha256d.so is unavailable (still benchmarks Python hashlib)",
+    )
     args = parser.parse_args()
     if not 1 <= args.count <= MAX_NONCE:
         parser.error(f"--count must be between 1 and {MAX_NONCE}")
 
-    environment = "qemu" if args.qemu or _under_qemu() else "local"
-    print(f"Environment: {environment} ({platform.machine()}), one worker, {args.count:,} nonces")
+    environment = detect_environment(force_qemu=args.qemu)
+    note = " [emulated; not Raspberry Pi 4 rates]" if environment == "qemu-aarch64" else ""
+    print(f"Environment: {environment} ({platform.machine()}){note}, one worker, {args.count:,} nonces")
 
     header = bytearray(80)
     target = bytes(32)
@@ -47,8 +80,9 @@ def main() -> int:
     try:
         native = load_native_hasher()
     except NativeHashUnavailable as exc:
-        print(f"C scan unavailable: {exc}", file=sys.stderr)
-        return 1
+        stream = sys.stdout if args.allow_missing_native else sys.stderr
+        print(f"C scan unavailable: {exc}", file=stream)
+        return 0 if args.allow_missing_native else 1
 
     if native.sha256d_hash(bytes(header)) != double_sha256(header):
         parser.exit(1, "Native digest disagrees with hashlib\n")

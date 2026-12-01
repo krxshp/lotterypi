@@ -100,12 +100,60 @@ qemu-aarch64 -L "$ARM64_ROOTFS" -E PYTHONHOME="$ARM64_ROOTFS/usr" \
 
 Pass `--qemu` for explicitly labeled emulated runs. QEMU rates reflect the host, emulator, and CPU features exposed to the guest. For Pi throughput, run the comparison directly on the Pi.
 
+# Tests without a Pi
+
+Run the software-only test harness from the project root on Windows, Linux, or macOS without Raspberry Pi hardware:
+
+```bash
+python3 tools/run_harness.py
+```
+
+Pass `--bench` to include a short hashrate benchmark (`tools.bench_hash --count 50000` and, when a Linux C toolchain is available, `make -C native bench BENCH_COUNT=200000`):
+
+```bash
+python3 tools/run_harness.py --bench
+```
+
+To run only the Python unit tests (genesis and constructed share vectors, Stratum prevhash word-swap, mock Stratum server handshake/reconnect/backoff stress tests, and worker scan tests):
+
+```bash
+python3 -m unittest tools.test_vectors tools.test_stratum tools.test_native_hash -v
+```
+
+On x86 Linux, the harness first builds a host scalar `libsha256d.so` with `gcc` so the Python tests can exercise the C scanner, then — when the AArch64 cross compiler and QEMU user-mode are installed (`gcc-aarch64-linux-gnu`, `libc6-dev-arm64-cross`, `qemu-user`) — runs `make -C native CC=aarch64-linux-gnu-gcc test`. You can also invoke the native C targets directly:
+
+```bash
+make -C native CC=aarch64-linux-gnu-gcc test
+make -C native CC=aarch64-linux-gnu-gcc bench BENCH_COUNT=200000
+```
+
+On Windows or when the Linux C/QEMU tools are missing, the harness skips the native C step cleanly and reports why. QEMU and x86 benchmark rates are not Raspberry Pi 4 rates.
+
+# Real-Pi first-run checklist
+
+1. Install 64-bit Raspberry Pi OS Lite on the Pi 4.
+2. Copy or clone this repository to `~/lottery-miner`.
+3. Fill in your values in `lottery_miner/config.py` (`WALLET_ADDRESS`, `<POOL_PASSWORD>`, and `<PI_PASSWORD>` or `LOTTERY_PI_PASSWORD`), and if using headless Wi-Fi, copy `headless/wpa_supplicant.conf.example` to the boot partition as `wpa_supplicant.conf` and fill in your SSID and PSK.
+4. Build and verify the native hasher on the Pi with `gcc`:
+   ```bash
+   make -C native CC=gcc
+   make -C native CC=gcc test
+   make -C native CC=gcc bench
+   ```
+5. Run the Python vs. native benchmark from `~/lottery-miner`:
+   ```bash
+   python3 -m tools.bench_hash
+   ```
+6. Start the miner in the foreground with `python3 -m lottery_miner.miner`, or install and enable the `lottery-miner` and `lottery-neo` systemd units shown above.
+
+Live pool submission, SH1107 OLED output, WS2812 NeoPixel animations, and sustained thermal behavior still require testing on the real Raspberry Pi once it is set up and its hostname is known.
+
 # Folder layout
 
 ```
 lottery_miner/        miner, stratum client, pool worker, OLED, NeoPixel, and config
 native/               C SHA-256d ABI and native build directory
-tools/bench_hash.py   Python versus native hashing benchmark
+tools/                test harness (run_harness.py), unit tests, and bench_hash.py
 lottery_pi_app/       desktop app for controlling the Pi
 systemd/              lottery-miner (user) and lottery-neo (system) units
 headless/             first-boot SSH enable file and wpa_supplicant example
