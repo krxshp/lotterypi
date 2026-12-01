@@ -18,8 +18,6 @@ from lottery_miner.config import (
     POOL_PORT,
     POOL_USER,
     TEMP_WARN_C,
-    THERMAL_PAUSE_C,
-    THERMAL_RESUME_C,
     WALLET_ADDRESS,
     WORKER_COUNT,
 )
@@ -43,16 +41,13 @@ from lottery_miner.messages import (
     MSG_RUNNING_HOT,
     MSG_SHARE_FOUND,
     MSG_STOPPED,
-    MSG_THERMAL_PAUSE,
-    MSG_THERMAL_RESUMED,
-    MSG_PWM_COOLING,
     MSG_THROTTLED,
 )
 from lottery_miner.status import (
     StatusStore, start_status_server,
-    apply_boot_policy, is_neo_enabled, is_oled_enabled, is_paused, is_thermal_pause, set_paused,
+    apply_boot_policy, is_neo_enabled, is_oled_enabled, is_paused, is_thermal_pause,
 )
-from lottery_miner.system import get_local_ipv4, get_pi_stats, thermal_mining_duty, pwm_should_mine
+from lottery_miner.system import get_local_ipv4, get_pi_stats
 from lottery_miner.stratum import StratumClient
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -60,7 +55,7 @@ STATUS_FILE = BASE_DIR / "status.json"
 STATUS_HOST = os.environ.get("LOTTERY_STATUS_HOST", "0.0.0.0")
 STATUS_PORT = int(os.environ.get("LOTTERY_STATUS_PORT", "8765"))
 LOG_EVERY = int(os.environ.get("LOTTERY_LOG_EVERY", "60"))
-DEFAULT_WORKERS = int(os.environ.get("LOTTERY_WORKERS", WORKER_COUNT or cpu_count()))
+DEFAULT_WORKERS = int(os.environ.get("LOTTERY_WORKERS", WORKER_COUNT)) or cpu_count()
 
 
 class PoolMiner:
@@ -103,7 +98,6 @@ class PoolMiner:
         self._display_shares = 0
         self._local_ipv4 = get_local_ipv4()
         self._oled: OledDisplay | None = None
-        self._pwm_cycle_start = time.monotonic()
 
     def _sync_oled(self) -> None:
         want = is_oled_enabled()
@@ -220,21 +214,13 @@ class PoolMiner:
         }
 
     def _sync_job(self, force: bool = False) -> None:
-        if self._job is None:
+        if self._job is None or self._job_version is None:
             return
-        snap = self._stratum.get_job_snapshot()
-        changed = force
-        if not changed:
-            for key, value in snap.items():
-                if self._job.get(key) != value:
-                    changed = True
-                    break
-        if not changed:
-            return
-        for key, value in snap.items():
-            self._job[key] = value
-        if self._job_version is not None:
-            self._job_version.value += 1
+        with self._job_version.get_lock():
+            snap = self._stratum.get_job_snapshot()
+            if force or self._job.copy() != snap:
+                self._job.update(snap)
+                self._job_version.value += 1
 
     def _total_hashes_value(self) -> int:
         if self._total_hashes is None:
@@ -318,25 +304,10 @@ class PoolMiner:
                 self._temp_throttled = pi.temp_throttled
                 self._current_hps = 0.0
 
-                if (
-                    is_thermal_pause()
-                    and THERMAL_RESUME_C > 0
-                    and pi.cpu_temp_c < THERMAL_RESUME_C
-                ):
-                    set_paused(False)
-                    self._publish(
-                        running=False,
-                        mining_paused=False,
-                        message=MSG_THERMAL_RESUMED.format(temp=pi.cpu_temp_c),
-                    )
-                    continue
-
                 self._publish(
                     running=False,
                     mining_paused=True,
-                    message=MSG_THERMAL_PAUSE.format(temp=pi.cpu_temp_c)
-                    if is_thermal_pause()
-                    else MSG_PAUSED,
+                    message=MSG_PAUSED,
                     hashes_per_second=0.0,
                 )
                 time.sleep(1.0)
@@ -356,39 +327,6 @@ class PoolMiner:
             self._cpu_temp_c = pi.cpu_temp_c
             self._temp_throttled = pi.temp_throttled
 
-            duty = thermal_mining_duty(pi)
-            if (
-                THERMAL_PAUSE_C > 0
-                and pi.cpu_temp_c >= THERMAL_PAUSE_C
-                and not is_paused()
-            ):
-                set_paused(True, thermal=True)
-                if self._mining_active:
-                    self._halt_mining()
-                self._publish(
-                    running=False,
-                    mining_paused=True,
-                    message=MSG_THERMAL_PAUSE.format(temp=pi.cpu_temp_c),
-                    hashes_per_second=0.0,
-                    thermal_pwm_duty=0.0,
-                )
-                time.sleep(2.0)
-                continue
-
-            if duty < 1.0 and not pwm_should_mine(duty, self._pwm_cycle_start, now):
-                if self._mining_active:
-                    self._halt_mining()
-                self._publish(
-                    running=False,
-                    mining_paused=False,
-                    message=MSG_PWM_COOLING.format(duty=int(duty * 100), temp=pi.cpu_temp_c),
-                    hashes_per_second=0.0,
-                    thermal_pwm_duty=duty,
-                    temp_throttled=pi.temp_throttled,
-                )
-                time.sleep(1.0)
-                continue
-
             jar = self._collector.update(self._total_hashes_value(), self._current_hps)
 
             message = MSG_POOL_MINING.format(cores=DEFAULT_WORKERS)
@@ -404,7 +342,6 @@ class PoolMiner:
                 running=True,
                 mining_paused=False,
                 message=message,
-                thermal_pwm_duty=duty,
                 collector_lifetime_hashes=jar.lifetime_hashes,
                 collector_jar_sats=round(jar.jar_sats, 8),
                 collector_jar_usd=jar.jar_usd,

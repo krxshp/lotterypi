@@ -5,7 +5,7 @@ Your miner settings — the only file most people need to touch.
 2. Save (Ctrl+S)
 3. Redeploy to the Pi (run deploy.ps1 or scp the lottery_miner folder)
 
-If the Pi runs hot, lower WORKER_COUNT (0 = all CPU cores).
+The cooled Pi 4 mines continuously on four workers by default.
 """
 
 # -----------------------------------------------------------------------------
@@ -60,8 +60,8 @@ OLED_ENABLED = False
 # -----------------------------------------------------------------------------
 # Performance & temperature
 # -----------------------------------------------------------------------------
-# How many CPU cores to use. 0 = all cores. Lower (e.g. 3) if the Pi gets too hot.
-WORKER_COUNT = 0
+# How many CPU workers to run. 0 = all detected cores.
+WORKER_COUNT = 4
 
 # Hashes per worker loop before checking pause/job updates (8192 is a good Pi default).
 MINING_BATCH_SIZE = 8192
@@ -73,13 +73,11 @@ TEMP_WARN_C = 80.0
 # Set False to stay paused across restarts until you hit Resume on the dashboard.
 START_MINING_ON_BOOT = True
 
-# Auto-pause mining above this chip temperature (°C). Set to 0 to disable.
-THERMAL_PAUSE_C = 85.0
+# Automatic thermal pause and resume are disabled.
+THERMAL_PAUSE_C = 0
+THERMAL_RESUME_C = 0
 
-# Auto-resume after a thermal pause once the chip cools below this (°C). Set to 0 to disable.
-THERMAL_RESUME_C = 78.0
-
-# Smart PWM mining when throttling is detected (see system.py).
+# Parameters for the unused PWM helpers in system.py.
 THERMAL_PWM_MIN_ON_SEC = 40.0
 THERMAL_PWM_MAX_OFF_SEC = 90.0
 THERMAL_PWM_MIN_DUTY = 0.15

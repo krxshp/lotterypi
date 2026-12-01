@@ -36,7 +36,8 @@ def test_imports() -> None:
         from lottery_miner.workers import mining_worker, pool_mining_worker
         from lottery_miner.display import prepare_oled, probe_i2c_oled
         from lottery_miner.neopixel_ring import flash_then_off, run_neo_daemon
-        from lottery_miner.system import thermal_mining_duty, pwm_should_mine, PiStats
+        from lottery_miner.native_hash import load_native_hasher
+        from lottery_miner.system import get_pi_stats
         from lottery_miner.stratum import StratumClient, difficulty_to_target
         ok(f"all modules (v{__version__})")
     except Exception as exc:
@@ -78,25 +79,21 @@ def test_stratum_parse() -> None:
 
 
 def test_thermal() -> None:
-    print("==> thermal PWM")
-    from lottery_miner.system import PiStats, thermal_mining_duty, pwm_intervals, pwm_should_mine
+    print("==> passive temperature")
+    from unittest.mock import patch
+    from lottery_miner.config import THERMAL_PAUSE_C, THERMAL_RESUME_C, WORKER_COUNT
+    from lottery_miner.system import get_pi_stats
 
-    hot = PiStats(cpu_temp_c=86.0)
-    if thermal_mining_duty(hot) != 0.0:
-        fail("thermal pause at 86C")
+    if (WORKER_COUNT, THERMAL_PAUSE_C, THERMAL_RESUME_C) == (4, 0, 0):
+        ok("four workers with automatic thermal pause and resume disabled")
     else:
-        ok("thermal pause at 86C")
-    warm = PiStats(cpu_temp_c=82.0, temp_throttled=True)
-    duty = thermal_mining_duty(warm)
-    if not (0 < duty < 1):
-        fail("throttle duty", str(duty))
+        fail("default worker count or thermal policy")
+    with patch("lottery_miner.system._run_vcgencmd", side_effect=["temp=86.0'C", "throttled=0x4"]):
+        stats = get_pi_stats()
+    if stats.cpu_temp_c == 86.0 and stats.temp_throttled:
+        ok("temperature and hardware throttle telemetry")
     else:
-        ok(f"throttle duty={duty:.2f}")
-    on, off = pwm_intervals(0.5)
-    if on <= 0 or off <= 0:
-        fail("pwm intervals")
-    else:
-        ok("pwm intervals")
+        fail("temperature and hardware throttle telemetry", str(stats))
 
 
 def test_status_api() -> None:

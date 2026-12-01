@@ -55,7 +55,7 @@ MSG_SOLO_MINING = "Solo mode — every hash is one lottery ticket"
 
 MSG_SHARE_FOUND = "Nice! Pool accepted a share — total so far: {count}"
 
-MSG_RUNNING_HOT = "Running hot at {temp:.0f}°C — try fewer CPU cores in config.py"
+MSG_RUNNING_HOT = "CPU temperature is {temp:.0f}°C"
 
 MSG_POOL_MINING = "Pool mining on {cores} CPU cores — grinding away"
 

@@ -24,5 +24,17 @@ Thumbs.db
 .vscode/
 *.swp
 
+# Native builds and QEMU-generated files
+*.o
+libsha256d.so
+test_sha256d
+bench_sha256d
+qemu_*.core
+qemu-*.log
+qemu.log
+
 # Leftover web scaffolding
 .vercel/
+
+# Local toolchains or guest images used only for development
+.verify/
