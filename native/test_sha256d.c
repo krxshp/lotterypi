@@ -17,6 +17,15 @@ static const char genesis_digest[] =
     "6fe28c0ab6f1b372c1a6a246ae63f74f931e8365e15a089c68d6190000000000";
 static const uint32_t genesis_nonce = UINT32_C(2083236893);
 
+/* Historical Bitcoin mainnet block 125552 (non-genesis 80-byte header). */
+static const char block_125552_header[] =
+    "0100000081cd02ab7e569e8bcd9317e2fe99f2de44d49ab2b8851ba4a308000000000000"
+    "e320b6c2fffc8d750423db8b1eb942ae710e951ed797f7affc8892b0f1fc122bc7f5d74d"
+    "f2b9441a42a14695";
+static const char block_125552_digest[] =
+    "1dbd981fe6985776b644b173a4d0385ddc1aa2a829688d1e0000000000000000";
+static const uint32_t block_125552_nonce = UINT32_C(2504433986);
+
 static void decode_hex(const char *hex, uint8_t *out, size_t len)
 {
     const char digits[] = "0123456789abcdef";
@@ -96,14 +105,29 @@ static void check_scans(int impl, const uint8_t header[80], const uint8_t expect
                 memcmp(hash, expected, sizeof(hash)) == 0, impl, "genesis with stride and every lane");
     }
 
+    for (unsigned lane = 0; lane < 8; ++lane) {
+        uint32_t start = genesis_nonce - lane * 7;
+        done = sha256d_scan(midstate, tail, start, 8, 7, target, impl, &nonce, hash);
+        uint64_t expected_done = impl == SHA256D_IMPL_NEON ? 8 : lane + 1;
+        require(done == expected_done && nonce == genesis_nonce &&
+                memcmp(hash, expected, sizeof(hash)) == 0, impl, "genesis in every 8-way lane");
+    }
+
     done = sha256d_scan(midstate, tail, genesis_nonce - 6, 7, 1, target, impl, &nonce, hash);
     require(done == 7 && nonce == genesis_nonce && memcmp(hash, expected, sizeof(hash)) == 0,
             impl, "genesis after a complete vector batch");
+
+    done = sha256d_scan(midstate, tail, genesis_nonce - 14, 15, 1, target, impl, &nonce, hash);
+    require(done == 15 && nonce == genesis_nonce && memcmp(hash, expected, sizeof(hash)) == 0,
+            impl, "genesis after 8-way + 4-way vector batches");
 
     --target[31];
     memset(hash, 0xa5, sizeof(hash));
     done = sha256d_scan(midstate, tail, genesis_nonce, 1, 1, target, impl, &nonce, hash);
     require(done == 1 && nonce == UINT32_MAX && hash[0] == 0xa5, impl, "just below target");
+    done = sha256d_scan(midstate, tail, genesis_nonce - 3, 8, 1, target, impl, &nonce, hash);
+    require(done == 8 && nonce == UINT32_MAX && hash[0] == 0xa5,
+            impl, "just below target in 8-way batch (top-word match false positive)");
     ++target[31];
 
     for (unsigned t = 0; t < 4; ++t) {
@@ -362,6 +386,103 @@ static void check_cross_impl_ranges(const uint8_t genesis[80],
     }
 }
 
+static void check_historical_block(int impl, const uint8_t header[80],
+                                   const uint8_t expected[32], uint32_t block_nonce)
+{
+    uint32_t midstate[8], nonce;
+    uint8_t tail[16], target[32], hash[32];
+
+    sha256d_hash_impl(impl, header, 80, hash);
+    require(memcmp(hash, expected, sizeof(hash)) == 0, impl, "block 125552 full header hash");
+
+    sha256d_midstate_from_header(header, midstate, tail);
+    target_from_digest(expected, target);
+
+    for (unsigned lane = 0; lane < 8; ++lane) {
+        uint64_t done = sha256d_scan(midstate, tail, block_nonce - lane * 3, 8, 3,
+                                     target, impl, &nonce, hash);
+        uint64_t expected_done = impl == SHA256D_IMPL_NEON ? 8 : lane + 1;
+        require(done == expected_done && nonce == block_nonce &&
+                memcmp(hash, expected, sizeof(hash)) == 0,
+                impl, "block 125552 midstate scan every 8-way lane");
+    }
+
+    for (unsigned t = 0; t < 4; ++t) {
+        uint64_t done = sha256d_scan_threaded(midstate, tail, block_nonce - 16 - t, 23,
+                                              target, impl, 4, &nonce, hash);
+        require(done > 0 && done <= 23 && nonce == block_nonce &&
+                memcmp(hash, expected, sizeof(hash)) == 0,
+                impl, "block 125552 4-thread scan in every shard");
+    }
+}
+
+/*
+ * Verify that rescanning the remainder of a vector group after an early hit
+ * (mirroring lottery_miner/workers.py:_scan_batch) finds every qualifying
+ * nonce in the group without skipping later lanes, including across wrap.
+ */
+static void check_group_rescan_all_hits(int impl, const uint8_t base_header[80])
+{
+    static const uint32_t starts[] = {
+        UINT32_C(1000),
+        UINT32_C(0xFFFFFFFA),
+    };
+    uint32_t midstate[8];
+    uint8_t tail[16], max_target[32];
+    sha256d_midstate_from_header(base_header, midstate, tail);
+    memset(max_target, 0xff, sizeof(max_target));
+
+    for (size_t si = 0; si < sizeof(starts) / sizeof(*starts); ++si) {
+        uint32_t start = starts[si];
+        uint32_t total_count = 13;
+        uint32_t found_nonces[13];
+        uint8_t found_hashes[13][32];
+        uint32_t found_count = 0;
+
+        uint32_t pos = 0;
+        while (pos < total_count) {
+            uint32_t cur_nonce = start + pos;
+            uint32_t rem = total_count - pos;
+            uint32_t hit_nonce = 0;
+            uint8_t hit_hash[32];
+            uint64_t done = sha256d_scan(midstate, tail, cur_nonce, rem, 1,
+                                         max_target, impl, &hit_nonce, hit_hash);
+            require(done > 0 && done <= rem, impl, "group rescan valid done");
+            uint32_t next_pos = pos + (uint32_t)done;
+
+            /* Replay suffix of any vector batch just like _scan_batch. */
+            uint32_t replay_cur = cur_nonce;
+            while (1) {
+                require(found_count < total_count, impl, "group rescan count bound");
+                found_nonces[found_count] = hit_nonce;
+                memcpy(found_hashes[found_count], hit_hash, 32);
+                ++found_count;
+
+                uint32_t next_replay = hit_nonce + 1;
+                uint32_t group_end = start + next_pos;
+                if (next_replay == group_end)
+                    break;
+                uint32_t replay_rem = group_end - next_replay;
+                replay_cur = next_replay;
+                uint64_t rdone = sha256d_scan(midstate, tail, replay_cur, replay_rem, 1,
+                                              max_target, impl, &hit_nonce, hit_hash);
+                require(rdone > 0 && rdone <= replay_rem, impl, "group replay valid done");
+            }
+            pos = next_pos;
+        }
+
+        require(found_count == total_count, impl, "group rescan finds every nonce");
+        for (uint32_t i = 0; i < total_count; ++i) {
+            uint32_t expected_nonce = start + i;
+            uint8_t expected_hash[32];
+            hash_with_nonce(SHA256D_IMPL_SCALAR, base_header, expected_nonce, expected_hash);
+            require(found_nonces[i] == expected_nonce &&
+                    memcmp(found_hashes[i], expected_hash, 32) == 0,
+                    impl, "group rescan nonce order and digest match scalar");
+        }
+    }
+}
+
 int main(void)
 {
     int has_neon = 0, has_crypto = 0;
@@ -374,13 +495,17 @@ int main(void)
                has_neon ? SHA256D_IMPL_NEON : SHA256D_IMPL_SCALAR;
     require(sha256d_best_impl() == best, best, "runtime implementation selection");
 
-    uint8_t header[80], alt_header[80], expected[32], actual[32];
+    uint8_t header[80], alt_header[80], blk125552[80], expected[32], blk125552_exp[32], actual[32];
     decode_hex(genesis_header, header, sizeof(header));
     decode_hex(genesis_digest, expected, sizeof(expected));
+    decode_hex(block_125552_header, blk125552, sizeof(blk125552));
+    decode_hex(block_125552_digest, blk125552_exp, sizeof(blk125552_exp));
     for (unsigned i = 0; i < sizeof(alt_header); ++i)
         alt_header[i] = (uint8_t)(i * 37 + 0x5a);
     sha256d_hash(header, sizeof(header), actual);
     require(memcmp(actual, expected, sizeof(actual)) == 0, best, "default genesis hash");
+    sha256d_hash(blk125552, sizeof(blk125552), actual);
+    require(memcmp(actual, blk125552_exp, sizeof(actual)) == 0, best, "default block 125552 hash");
 
     for (int impl = SHA256D_IMPL_SCALAR; impl <= SHA256D_IMPL_ARMV8_CRYPTO; ++impl) {
         if ((impl == SHA256D_IMPL_NEON && !has_neon) ||
@@ -392,6 +517,8 @@ int main(void)
         }
         check_hashes(impl, header);
         check_scans(impl, header, expected);
+        check_historical_block(impl, blk125552, blk125552_exp, block_125552_nonce);
+        check_group_rescan_all_hits(impl, header);
         check_scan_vectors_for_header(impl, header);
         check_scan_vectors_for_header(impl, alt_header);
         check_consecutive_nonce_scans(impl, header, 1);

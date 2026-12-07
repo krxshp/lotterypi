@@ -24,6 +24,19 @@ GENESIS_DISPLAY_HASH_HEX = "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3
 GENESIS_STRATUM_PREVHASH_HEX = "0a8ce26f72b3f1b646a2a6c14ff763ae65831e939c085ae10019d66800000000"
 GENESIS_NONCE = 2083236893  # 0x7c2bac1d -> little-endian bytes 1dac2b7c
 
+# Historical Bitcoin mainnet block 125552 (non-genesis 80-byte block header)
+BLOCK_125552_HEADER_HEX = (
+    "01000000"
+    "81cd02ab7e569e8bcd9317e2fe99f2de44d49ab2b8851ba4a308000000000000"
+    "e320b6c2fffc8d750423db8b1eb942ae710e951ed797f7affc8892b0f1fc122b"
+    "c7f5d74d"
+    "f2b9441a"
+    "42a14695"
+)
+BLOCK_125552_RAW_HASH_HEX = "1dbd981fe6985776b644b173a4d0385ddc1aa2a829688d1e0000000000000000"
+BLOCK_125552_DISPLAY_HASH_HEX = "00000000000000001e8d6829a8a21adc5d38d0a473b144b6765798e61f98bd1d"
+BLOCK_125552_NONCE = 2504433986  # 0x9546a142 -> little-endian bytes 42a14695
+
 # Additional non-zero prevhash from tools/test_native_hash.py
 OTHER_STRATUM_PREVHASH_HEX = "4128bf630f57387b00e25b419d1bb77e667e4036a7d8fee80000015600000000"
 OTHER_DISPLAY_HASH_HEX = "0000000000000156a7d8fee8667e40369d1bb77e00e25b410f57387b4128bf63"
@@ -63,12 +76,63 @@ class BlockVectorTests(unittest.TestCase):
 
         midstate, tail = hasher.midstate_from_header(header)
         exact_target = bytes.fromhex(GENESIS_DISPLAY_HASH_HEX)
-        hashed, found_nonce, found_digest = hasher.scan(
-            midstate, tail, GENESIS_NONCE - 3, 8, 1, exact_target,
-        )
-        self.assertEqual(found_nonce, GENESIS_NONCE)
-        self.assertEqual(found_digest, expected_raw)
-        self.assertGreaterEqual(hashed, 4)
+        for impl in hasher.available_impls():
+            with self.subTest(impl=hasher.impl_name(impl)):
+                self.assertEqual(hasher.sha256d_hash(header, impl=impl), expected_raw)
+                hashed, found_nonce, found_digest = hasher.scan(
+                    midstate, tail, GENESIS_NONCE - 3, 8, 1, exact_target, impl=impl,
+                )
+                self.assertEqual(found_nonce, GENESIS_NONCE)
+                self.assertEqual(found_digest, expected_raw)
+                self.assertGreaterEqual(hashed, 4)
+
+                thashed, tnonce, tdigest = hasher.scan_threaded(
+                    midstate, tail, GENESIS_NONCE - 11, 20, exact_target, nthreads=4, impl=impl,
+                )
+                self.assertGreater(thashed, 0)
+                self.assertLessEqual(thashed, 20)
+                self.assertEqual(tnonce, GENESIS_NONCE)
+                self.assertEqual(tdigest, expected_raw)
+
+    def test_block_125552_header_hashlib(self):
+        header = bytes.fromhex(BLOCK_125552_HEADER_HEX)
+        self.assertEqual(len(header), 80)
+        self.assertEqual(struct.unpack("<I", header[76:80])[0], BLOCK_125552_NONCE)
+        self.assertEqual(header[76:80].hex(), "42a14695")
+
+        raw_digest = double_sha256(header)
+        self.assertEqual(raw_digest.hex(), BLOCK_125552_RAW_HASH_HEX)
+        self.assertEqual(raw_digest[::-1].hex(), BLOCK_125552_DISPLAY_HASH_HEX)
+        self.assertTrue(hash_meets_target(raw_digest, bytes.fromhex(BLOCK_125552_DISPLAY_HASH_HEX)))
+
+    def test_block_125552_header_native(self):
+        try:
+            hasher = load_native_hasher()
+        except NativeHashUnavailable as exc:
+            self.skipTest(str(exc))
+
+        header = bytes.fromhex(BLOCK_125552_HEADER_HEX)
+        expected_raw = bytes.fromhex(BLOCK_125552_RAW_HASH_HEX)
+        exact_target = bytes.fromhex(BLOCK_125552_DISPLAY_HASH_HEX)
+        midstate, tail = hasher.midstate_from_header(header)
+
+        for impl in hasher.available_impls():
+            with self.subTest(impl=hasher.impl_name(impl)):
+                self.assertEqual(hasher.sha256d_hash(header, impl=impl), expected_raw)
+                hashed, found_nonce, found_digest = hasher.scan(
+                    midstate, tail, BLOCK_125552_NONCE - 5, 10, 1, exact_target, impl=impl,
+                )
+                self.assertEqual(found_nonce, BLOCK_125552_NONCE)
+                self.assertEqual(found_digest, expected_raw)
+                self.assertGreaterEqual(hashed, 6)
+
+                thashed, tnonce, tdigest = hasher.scan_threaded(
+                    midstate, tail, BLOCK_125552_NONCE - 13, 24, exact_target, nthreads=4, impl=impl,
+                )
+                self.assertGreater(thashed, 0)
+                self.assertLessEqual(thashed, 24)
+                self.assertEqual(tnonce, BLOCK_125552_NONCE)
+                self.assertEqual(tdigest, expected_raw)
 
     def test_stratum_prevhash_word_swap_genesis_and_other(self):
         cases = [

@@ -62,6 +62,58 @@ class HashScanTests(unittest.TestCase):
             call(MAX_NONCE, 1, 4, target),
         ])
 
+    def test_replay_neon8_suffix_before_wrapping(self):
+        start = MAX_NONCE - 28
+        scan = Mock(side_effect=[
+            (8, start + 4, b"lane1"),
+            (4, start + 20, b"lane5"),
+            (2, MAX_NONCE, b"lane7"),
+        ])
+        target = bytes(32)
+        self.assertEqual(
+            _scan_batch(scan, start, 8, 4, target),
+            (
+                14,
+                MAX_NONCE + 4,
+                [(start + 4, b"lane1"), (start + 20, b"lane5"), (MAX_NONCE, b"lane7")],
+            ),
+        )
+        self.assertEqual(scan.call_args_list, [
+            call(start, 8, 4, target),
+            call(start + 8, 6, 4, target),
+            call(start + 24, 2, 4, target),
+        ])
+
+    def test_scan_batch_collects_multiple_hits_in_group(self):
+        header = bytes(range(80))
+        expected = [
+            (nonce, double_sha256(header[:76] + struct.pack("<I", nonce)))
+            for nonce in range(16)
+        ]
+        ordered = sorted(expected, key=lambda item: int.from_bytes(item[1][::-1], "big"))
+        # Target satisfied by the 4 lowest hashes across the 16-nonce range.
+        target = ordered[3][1][::-1]
+        expected_hits = [
+            item for item in expected
+            if int.from_bytes(item[1][::-1], "big") <= int.from_bytes(target, "big")
+        ]
+        self.assertEqual(len(expected_hits), 4)
+
+        def collect_all(scan_fn):
+            nonce = 0
+            hits = []
+            while nonce < 16:
+                _, nonce, batch_hits = _scan_batch(scan_fn, nonce, 16 - nonce, 1, target)
+                hits.extend(batch_hits)
+            return hits
+
+        self.assertEqual(collect_all(_prepare_scan(None, header)), expected_hits)
+        try:
+            hasher = load_native_hasher()
+        except NativeHashUnavailable:
+            return
+        self.assertEqual(collect_all(_prepare_scan(hasher, header)), expected_hits)
+
     def test_stratum_prevhash_word_order(self):
         state = _JobState.from_snapshot(POOL_JOB)
         self.assertEqual(
