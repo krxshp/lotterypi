@@ -53,10 +53,8 @@ def _build_host_library() -> tuple[bool, str]:
 
 
 def _select_qemu_or_native_cc() -> tuple[str | None, str, str]:
-    """Compiler for the architecture C tests (QEMU on x86, gcc on aarch64)."""
+    """Compiler for the native C tests (aarch64 cross+QEMU when available, else host gcc)."""
     host_env = detect_environment()
-    if not sys.platform.startswith("linux"):
-        return None, host_env, f"not Linux ({host_env}); skipping Linux C/QEMU native build"
     if not shutil.which("make"):
         return None, host_env, "make not found in PATH"
 
@@ -69,9 +67,15 @@ def _select_qemu_or_native_cc() -> tuple[str | None, str, str]:
     has_qemu = shutil.which("qemu-aarch64") is not None
     if has_cross and has_qemu:
         return "aarch64-linux-gnu-gcc", "qemu-aarch64", ""
-    if has_cross and not has_qemu:
-        return None, host_env, "aarch64-linux-gnu-gcc found but qemu-aarch64 is missing"
-    return None, host_env, "aarch64-linux-gnu-gcc or qemu-aarch64 not found; skipped aarch64 C tests"
+
+    missing_note = (
+        "aarch64-linux-gnu-gcc found but qemu-aarch64 is missing; "
+        if has_cross
+        else "aarch64-linux-gnu-gcc / qemu-aarch64 not found; "
+    )
+    if shutil.which("gcc"):
+        return "gcc", host_env, f"{missing_note}running host scalar C tests with CC=gcc"
+    return None, host_env, f"{missing_note}gcc not found; skipped native C tests"
 
 
 def main() -> int:

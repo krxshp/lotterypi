@@ -15,7 +15,7 @@ Print files: [Thingiverse](https://www.thingiverse.com/thing:7381592)
 
 # Build the native hasher
 
-The C library lives in `native/`. Its public ABI is `native/sha256d.h`. It has a portable scalar implementation, a 4-lane NEON nonce scanner, and an ARMv8 Crypto implementation. At runtime it selects Crypto when the CPU advertises it (the Pi 4's Cortex-A72 does), otherwise NEON, otherwise scalar.
+The C library lives in `native/`. Its public ABI is `native/sha256d.h`. It has a portable scalar reference implementation, an optimized 8-way/4-way NEON nonce scanner tuned for Cortex-A72, and an optional ARMv8 Crypto implementation for chips that have SHA2 extensions (such as Raspberry Pi 5 / Cortex-A76). At runtime it selects Crypto if `HWCAP_SHA2` is present, else NEON, else scalar. The Raspberry Pi 4 (Broadcom BCM2711, Cortex-A72) has no ARMv8 SHA1/SHA2 extensions (`HWCAP_SHA2` is false), so Pi 4 runs the NEON backend by default.
 
 On 64-bit Raspberry Pi OS, build and test from the project root:
 

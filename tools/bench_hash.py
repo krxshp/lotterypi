@@ -1,4 +1,4 @@
-"""Compare the miner's hashlib loop with single-worker libsha256d scans."""
+"""Compare the miner's hashlib loop with 1-thread and 4-thread libsha256d scans."""
 
 import argparse
 import os
@@ -10,7 +10,13 @@ from pathlib import Path
 
 from lottery_miner.bitcoin import double_sha256, hash_meets_target
 from lottery_miner.config import MINING_BATCH_SIZE
-from lottery_miner.native_hash import MAX_NONCE, NativeHashUnavailable, load_native_hasher
+from lottery_miner.native_hash import (
+    IMPL_ARMV8_CRYPTO,
+    IMPL_SCALAR,
+    MAX_NONCE,
+    NativeHashUnavailable,
+    load_native_hasher,
+)
 
 
 def _under_qemu() -> bool:
@@ -65,8 +71,13 @@ def main() -> int:
         parser.error(f"--count must be between 1 and {MAX_NONCE}")
 
     environment = detect_environment(force_qemu=args.qemu)
-    note = " [emulated; not Raspberry Pi 4 rates]" if environment == "qemu-aarch64" else ""
-    print(f"Environment: {environment} ({platform.machine()}){note}, one worker, {args.count:,} nonces")
+    if environment == "qemu-aarch64":
+        note = " [emulated; not Raspberry Pi 4 rates]"
+    elif environment != "raspberry-pi":
+        note = " [not Raspberry Pi 4 rates]"
+    else:
+        note = ""
+    print(f"Environment: {environment} ({platform.machine()}){note}, {args.count:,} nonces")
 
     header = bytearray(80)
     target = bytes(32)
@@ -75,7 +86,7 @@ def main() -> int:
         struct.pack_into("<I", header, 76, nonce)
         if hash_meets_target(double_sha256(header), target):
             parser.exit(1, "Unexpected hit on the benchmark target\n")
-    print(f"Python hashlib: {args.count / (time.perf_counter() - start):,.0f} H/s", flush=True)
+    print(f"Python hashlib (1 thread): {args.count / (time.perf_counter() - start):,.0f} H/s", flush=True)
 
     try:
         native = load_native_hasher()
@@ -87,14 +98,31 @@ def main() -> int:
     if native.sha256d_hash(bytes(header)) != double_sha256(header):
         parser.exit(1, "Native digest disagrees with hashlib\n")
     midstate, tail = native.midstate_from_header(bytes(header))
-    start = time.perf_counter()
-    for nonce in range(0, args.count, MINING_BATCH_SIZE):
-        count = min(MINING_BATCH_SIZE, args.count - nonce)
-        hashed, hit, _ = native.scan(midstate, tail, nonce, count, 1, target)
-        if hashed != count or hit is not None:
-            parser.exit(1, "Native scan ended before exhausting the benchmark range\n")
-    elapsed = time.perf_counter() - start
-    print(f"C scan ({native.best_impl_name}): {args.count / elapsed:,.0f} H/s")
+    available = set(native.available_impls())
+    print(f"C default backend: {native.best_impl_name}", flush=True)
+
+    for impl in range(IMPL_SCALAR, IMPL_ARMV8_CRYPTO + 1):
+        name = native.impl_name(impl)
+        if impl not in available:
+            print(f"C scan ({name}): unavailable", flush=True)
+            continue
+
+        start = time.perf_counter()
+        for nonce in range(0, args.count, MINING_BATCH_SIZE):
+            count = min(MINING_BATCH_SIZE, args.count - nonce)
+            hashed, hit, _ = native.scan(midstate, tail, nonce, count, 1, target, impl=impl)
+            if hashed != count or hit is not None:
+                parser.exit(1, f"Native scan ({name}, 1 thread) ended before exhausting range\n")
+        elapsed_1 = time.perf_counter() - start
+        print(f"C scan ({name}, 1 thread):  {args.count / elapsed_1:,.0f} H/s", flush=True)
+
+        start = time.perf_counter()
+        hashed, hit, _ = native.scan_threaded(midstate, tail, 0, args.count, target, nthreads=4, impl=impl)
+        if hashed != args.count or hit is not None:
+            parser.exit(1, f"Native scan ({name}, 4 threads) ended before exhausting range\n")
+        elapsed_4 = time.perf_counter() - start
+        print(f"C scan ({name}, 4 threads): {args.count / elapsed_4:,.0f} H/s", flush=True)
+
     return 0
 
 

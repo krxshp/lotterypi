@@ -2,6 +2,7 @@
 
 #include "sha256d.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <inttypes.h>
 #include <stdio.h>
@@ -11,6 +12,52 @@
 #include <windows.h>
 #else
 #include <time.h>
+#endif
+#if defined(__linux__) && defined(__aarch64__)
+#include <asm/hwcap.h>
+#include <sys/auxv.h>
+#endif
+
+static int contains_icase(const char *haystack, const char *needle)
+{
+    size_t nlen = strlen(needle);
+    if (nlen == 0)
+        return 1;
+    for (const char *p = haystack; *p != '\0'; ++p) {
+        size_t i = 0;
+        while (i < nlen && p[i] != '\0' &&
+               tolower((unsigned char)p[i]) == tolower((unsigned char)needle[i]))
+            ++i;
+        if (i == nlen)
+            return 1;
+    }
+    return 0;
+}
+
+#if defined(__linux__)
+static int file_contains_icase(const char *path, const char *needle)
+{
+    FILE *file = fopen(path, "r");
+    if (file == NULL)
+        return 0;
+    int found = 0;
+    char line[256];
+    while (fgets(line, sizeof(line), file) != NULL) {
+        if (contains_icase(line, needle)) {
+            found = 1;
+            break;
+        }
+    }
+    fclose(file);
+    return found;
+}
+
+static int is_raspberry_pi(void)
+{
+    return file_contains_icase("/proc/device-tree/model", "raspberry pi") ||
+           file_contains_icase("/sys/firmware/devicetree/base/model", "raspberry pi") ||
+           file_contains_icase("/proc/cpuinfo", "raspberry pi");
+}
 #endif
 
 static int cpuinfo_mentions_qemu(void)
@@ -22,7 +69,7 @@ static int cpuinfo_mentions_qemu(void)
     int qemu = 0;
     char line[256];
     while (fgets(line, sizeof(line), file) != NULL) {
-        if (strstr(line, "QEMU") != NULL || strstr(line, "qemu") != NULL) {
+        if (contains_icase(line, "qemu")) {
             qemu = 1;
             break;
         }
@@ -42,13 +89,32 @@ static const char *run_environment(void)
 {
     const char *override = getenv("SHA256D_QEMU");
     const char *prefix = getenv("QEMU_LD_PREFIX");
+    const char *qcpu = getenv("QEMU_CPU");
     if ((override != NULL && strcmp(override, "1") == 0) ||
-        (prefix != NULL && *prefix != '\0') || cpuinfo_mentions_qemu())
-        return "qemu";
-#if defined(__aarch64__)
-    return "native aarch64";
+        (prefix != NULL && *prefix != '\0') ||
+        (qcpu != NULL && *qcpu != '\0') ||
+        cpuinfo_mentions_qemu())
+        return "qemu-aarch64";
+#if defined(_WIN32)
+#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
+    return "windows-x86";
 #else
-    return "native host";
+    return "windows";
+#endif
+#elif defined(__linux__)
+    if (is_raspberry_pi())
+        return "raspberry-pi";
+#if defined(__x86_64__) || defined(__i386__)
+    return "linux-x86";
+#elif defined(__aarch64__)
+    return "linux-aarch64";
+#else
+    return "linux";
+#endif
+#elif defined(__aarch64__)
+    return "native-aarch64";
+#else
+    return "native-host";
 #endif
 }
 
@@ -66,6 +132,20 @@ static double monotonic_seconds(void)
         return -1.0;
     return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
 #endif
+}
+
+static int impl_available(int impl)
+{
+    if (impl == SHA256D_IMPL_SCALAR)
+        return 1;
+#if defined(__linux__) && defined(__aarch64__)
+    unsigned long hwcap = getauxval(AT_HWCAP);
+    if (impl == SHA256D_IMPL_NEON)
+        return (hwcap & HWCAP_ASIMD) != 0;
+    if (impl == SHA256D_IMPL_ARMV8_CRYPTO)
+        return (hwcap & HWCAP_SHA2) != 0;
+#endif
+    return 0;
 }
 
 static int bench(int impl, int threads, uint32_t count, const uint32_t midstate[8],
@@ -118,12 +198,21 @@ int main(int argc, char **argv)
     uint8_t header[80] = {1}, tail[16];
     uint32_t midstate[8];
     sha256d_midstate_from_header(header, midstate, tail);
-    printf("SHA-256d midstate nonce scan (%s)\n", run_environment());
+
+    const char *env = run_environment();
+    const char *note = "";
+    if (strcmp(env, "qemu-aarch64") == 0)
+        note = " [emulated; not Raspberry Pi 4 rates]";
+    else if (strcmp(env, "raspberry-pi") != 0)
+        note = " [not Raspberry Pi 4 rates]";
 
     int best = sha256d_best_impl();
+    printf("SHA-256d midstate nonce scan (%s)%s, default backend: %s\n",
+           env, note, sha256d_impl_name(best));
+
     for (int impl = SHA256D_IMPL_SCALAR; impl <= SHA256D_IMPL_ARMV8_CRYPTO; ++impl) {
-        if (impl > best) {
-            printf("%s: unavailable\n", sha256d_impl_name(impl));
+        if (!impl_available(impl)) {
+            printf("%6s: unavailable\n", sha256d_impl_name(impl));
             continue;
         }
         if (!bench(impl, 1, count, midstate, tail) || !bench(impl, 4, count, midstate, tail))

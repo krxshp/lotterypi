@@ -5,8 +5,8 @@ Keep native/sha256d.h as the public ABI. Do not rename exported functions or cha
 ## Implementations
 
 - SHA256D_IMPL_SCALAR (0): portable C11 reference. Must match hashlib.sha256(sha256(data)).digest() for any length.
-- SHA256D_IMPL_NEON (1): multi-lane SHA-256 using ARM NEON (at least 4 lanes in the nonce loop). Correctness identical to scalar.
-- SHA256D_IMPL_ARMV8_CRYPTO (2): SHA-256 via ARMv8 Crypto extensions (SHA256H / SHA256H2 / SHA256SU0 / SHA256SU1). Cortex-A72 on the Raspberry Pi 4 supports these. Compile with -march=armv8-a+crypto. Runtime-detect with getauxval(AT_HWCAP) and HWCAP_SHA2; if the bit is clear (for example under qemu without crypto), sha256d_best_impl() must not return 2.
+- SHA256D_IMPL_NEON (1): multi-way SHA-256 using ARM NEON (8-lane interleaved with 4-lane tail in the nonce loop). Default runtime path on the Raspberry Pi 4 (Broadcom BCM2711, Cortex-A72), which does not have ARMv8 SHA2 crypto extensions. Correctness identical to scalar.
+- SHA256D_IMPL_ARMV8_CRYPTO (2): optional SHA-256 via ARMv8 Crypto extensions (SHA256H / SHA256H2 / SHA256SU0 / SHA256SU1) for chips that actually implement SHA2 (for example Raspberry Pi 5 / Cortex-A76). Compile with -march=armv8-a+crypto. Runtime-detect with getauxval(AT_HWCAP) and HWCAP_SHA2; on Raspberry Pi 4 (BCM2711) and under qemu without crypto, the bit is clear and sha256d_best_impl() must not return 2.
 
 sha256d_best_impl() returns 2 if crypto is present, else 1 if NEON is present, else 0.
 
