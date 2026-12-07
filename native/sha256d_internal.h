@@ -34,6 +34,9 @@ SHA256D_HIDDEN void sha256d_compress_crypto(uint32_t state[8],
 SHA256D_HIDDEN void sha256d_compress_midstate_crypto(const struct sha256d_midstate_ctx *ctx,
                                                      uint32_t w3_word,
                                                      uint32_t out[8]);
+SHA256D_HIDDEN void sha256d_nonces2_crypto(const struct sha256d_midstate_ctx *ctx,
+                                           uint32_t nonce, uint32_t stride,
+                                           uint8_t hashes[2][32]);
 SHA256D_HIDDEN void sha256d_nonces_neon(const struct sha256d_midstate_ctx *ctx,
                                         uint32_t nonce, uint32_t stride,
                                         uint8_t hashes[SHA256D_LANES][32]);

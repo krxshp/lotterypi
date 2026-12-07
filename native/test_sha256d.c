@@ -151,6 +151,103 @@ static void target_from_digest(const uint8_t digest[32], uint8_t target[32])
         target[i] = digest[31 - i];
 }
 
+static int digest_meets_target(const uint8_t hash[32], const uint8_t target[32])
+{
+    for (unsigned i = 0; i < 32; ++i) {
+        if (hash[31 - i] != target[i])
+            return hash[31 - i] < target[i];
+    }
+    return 1;
+}
+
+static void hash_with_nonce(int impl, const uint8_t base_header[80],
+                            uint32_t nonce, uint8_t out[32])
+{
+    uint8_t header[80];
+    memcpy(header, base_header, sizeof(header));
+    set_header_nonce(header, nonce);
+    sha256d_hash_impl(impl, header, sizeof(header), out);
+}
+
+static void check_consecutive_nonce_scans(int impl, const uint8_t base_header[80], int is_genesis)
+{
+    static const uint32_t window_starts[] = {
+        UINT32_C(2083236891), /* genesis_nonce - 2 .. genesis_nonce + 3 */
+        UINT32_C(0xFFFFFFFD), /* wraps across 0xFFFFFFFF -> 0x00000002 */
+    };
+    uint32_t midstate[8];
+    uint8_t tail[16], max_target[32];
+    sha256d_midstate_from_header(base_header, midstate, tail);
+    memset(max_target, 0xff, sizeof(max_target));
+
+    for (size_t w = 0; w < sizeof(window_starts) / sizeof(*window_starts); ++w) {
+        for (uint32_t offset = 0; offset < 6; ++offset) {
+            uint32_t nonce = window_starts[w] + offset;
+            uint8_t ref_hash[32], prev_hash[32], prev2_hash[32], target[32], scan_hash[32];
+            uint32_t found_nonce = 0;
+
+            hash_with_nonce(impl, base_header, nonce, ref_hash);
+            target_from_digest(ref_hash, target);
+
+            /* Slot 0 of a 2-nonce batch (including genesis_nonce and 0xFFFFFFFF). */
+            uint64_t done = sha256d_scan(midstate, tail, nonce, 2, 1, max_target,
+                                         impl, &found_nonce, scan_hash);
+            require(done == 1 && found_nonce == nonce &&
+                    memcmp(scan_hash, ref_hash, sizeof(scan_hash)) == 0,
+                    impl, "consecutive 2-nonce scan slot 0 matches sha256d_hash_impl");
+
+            /* Slot 1 of a 2-nonce batch. */
+            hash_with_nonce(impl, base_header, nonce - 1, prev_hash);
+            uint32_t exp_nonce = digest_meets_target(prev_hash, target) ? nonce - 1 : nonce;
+            const uint8_t *exp_hash = exp_nonce == nonce ? ref_hash : prev_hash;
+            done = sha256d_scan(midstate, tail, nonce - 1, 2, 1, target,
+                                impl, &found_nonce, scan_hash);
+            require(done >= 1 && done <= 2 && found_nonce == exp_nonce &&
+                    memcmp(scan_hash, exp_hash, sizeof(scan_hash)) == 0,
+                    impl, "consecutive 2-nonce scan slot 1 matches sha256d_hash_impl");
+
+            /* Leftover single nonce after a 2-nonce batch. */
+            hash_with_nonce(impl, base_header, nonce - 2, prev2_hash);
+            if (digest_meets_target(prev2_hash, target)) {
+                exp_nonce = nonce - 2;
+                exp_hash = prev2_hash;
+            }
+            done = sha256d_scan(midstate, tail, nonce - 2, 3, 1, target,
+                                impl, &found_nonce, scan_hash);
+            require(done >= 1 && done <= 3 && found_nonce == exp_nonce &&
+                    memcmp(scan_hash, exp_hash, sizeof(scan_hash)) == 0,
+                    impl, "consecutive 3-nonce scan leftover matches sha256d_hash_impl");
+        }
+    }
+
+    if (!is_genesis)
+        return;
+
+    /* Explicit genesis checks in pair slot 0, pair slot 1, and odd leftover. */
+    uint8_t gen_hash[32], gen_target[32], scan_hash[32];
+    uint32_t found_nonce = 0;
+    hash_with_nonce(impl, base_header, genesis_nonce, gen_hash);
+    target_from_digest(gen_hash, gen_target);
+
+    uint64_t done = sha256d_scan(midstate, tail, genesis_nonce, 2, 1, gen_target,
+                                 impl, &found_nonce, scan_hash);
+    require(done == 1 && found_nonce == genesis_nonce &&
+            memcmp(scan_hash, gen_hash, sizeof(scan_hash)) == 0,
+            impl, "genesis nonce in 2-nonce pair slot 0");
+
+    done = sha256d_scan(midstate, tail, genesis_nonce - 1, 2, 1, gen_target,
+                        impl, &found_nonce, scan_hash);
+    require(done == 2 && found_nonce == genesis_nonce &&
+            memcmp(scan_hash, gen_hash, sizeof(scan_hash)) == 0,
+            impl, "genesis nonce in 2-nonce pair slot 1");
+
+    done = sha256d_scan(midstate, tail, genesis_nonce - 2, 3, 1, gen_target,
+                        impl, &found_nonce, scan_hash);
+    require(done == 3 && found_nonce == genesis_nonce &&
+            memcmp(scan_hash, gen_hash, sizeof(scan_hash)) == 0,
+            impl, "genesis nonce in odd leftover after pair");
+}
+
 static void check_scan_vectors_for_header(int impl, const uint8_t base_header[80])
 {
     static const uint32_t nonces[] = {
@@ -211,6 +308,10 @@ static void check_cross_impl_ranges(const uint8_t genesis[80],
         uint32_t stride;
         uint32_t win_offset;
     } cases[] = {
+        {0, UINT32_C(2083236892), 2, 1, 1},
+        {0, UINT32_C(2083236891), 3, 1, 2},
+        {0, UINT32_C(0xFFFFFFFE), 2, 1, 1},
+        {0, UINT32_C(0xFFFFFFFD), 3, 1, 2},
         {0, UINT32_C(2083236888), 12, 1, 5},
         {0, UINT32_C(2083236881), 8, 4, 3},
         {0, UINT32_C(0), 10, 1, 6},
@@ -293,6 +394,8 @@ int main(void)
         check_scans(impl, header, expected);
         check_scan_vectors_for_header(impl, header);
         check_scan_vectors_for_header(impl, alt_header);
+        check_consecutive_nonce_scans(impl, header, 1);
+        check_consecutive_nonce_scans(impl, alt_header, 0);
         printf("%s: passed\n", sha256d_impl_name(impl));
     }
     check_cross_impl_ranges(header, alt_header, has_neon, has_crypto);

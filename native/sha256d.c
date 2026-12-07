@@ -1,3 +1,7 @@
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
+
 #include "sha256d_internal.h"
 
 #if defined(_WIN32)
@@ -10,6 +14,11 @@
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
+
+#if defined(__linux__)
+#include <sched.h>
+#include <unistd.h>
+#endif
 
 #if defined(__linux__) && defined(__aarch64__)
 #include <asm/hwcap.h>
@@ -354,6 +363,21 @@ static uint64_t scan_range(struct scan_work *work, uint32_t nonce,
 
     while (done < count && !atomic_load_explicit(&work->found, memory_order_relaxed)) {
 #if defined(__aarch64__)
+        if (work->impl == SHA256D_IMPL_ARMV8_CRYPTO && count - done >= 2) {
+            uint8_t hashes[2][32];
+            sha256d_nonces2_crypto(&work->ctx, nonce, stride, hashes);
+            if (meets_target(hashes[0], work->target)) {
+                record_hit(work, nonce, hashes[0]);
+                return done + 1;
+            }
+            if (meets_target(hashes[1], work->target)) {
+                record_hit(work, nonce + stride, hashes[1]);
+                return done + 2;
+            }
+            done += 2;
+            nonce += 2 * stride;
+            continue;
+        }
         if (work->impl == SHA256D_IMPL_NEON && count - done >= SHA256D_LANES) {
             uint8_t hashes[SHA256D_LANES][32];
             sha256d_nonces_neon(&work->ctx, nonce, stride, hashes);
@@ -411,7 +435,28 @@ struct scan_thread {
 #else
     pthread_t id;
 #endif
+#if defined(__linux__)
+    int cpu;
+#endif
 };
+
+#if defined(__linux__)
+static long online_cpu_count(void)
+{
+    long ncpus = sysconf(_SC_NPROCESSORS_ONLN);
+    return ncpus > 0 ? ncpus : 0;
+}
+
+static void pin_current_thread(int cpu)
+{
+    if (cpu < 0 || cpu >= CPU_SETSIZE)
+        return;
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    CPU_SET(cpu, &set);
+    (void)sched_setaffinity(0, sizeof(set), &set);
+}
+#endif
 
 #if defined(_WIN32)
 static unsigned __stdcall scan_worker_win(void *arg)
@@ -424,6 +469,9 @@ static unsigned __stdcall scan_worker_win(void *arg)
 static void *scan_worker(void *arg)
 {
     struct scan_thread *thread = arg;
+#if defined(__linux__)
+    pin_current_thread(thread->cpu);
+#endif
     thread->done = scan_range(thread->work, thread->start, thread->count, thread->stride);
     return NULL;
 }
@@ -447,11 +495,17 @@ uint64_t sha256d_scan_threaded(const uint32_t midstate[8], const uint8_t tail[16
     if (threads == NULL)
         return scan_range(&work, nonce_start, count, 1);
 
+#if defined(__linux__)
+    long ncpus = online_cpu_count();
+#endif
     for (uint32_t t = 0; t < workers; ++t) {
         threads[t].work = &work;
         threads[t].start = nonce_start + t;
         threads[t].count = count / workers + (t < count % workers);
         threads[t].stride = workers;
+#if defined(__linux__)
+        threads[t].cpu = ncpus > 0 ? (int)(t % (uint32_t)ncpus) : -1;
+#endif
     }
 
     uint32_t launched = 1;
@@ -478,9 +532,22 @@ uint64_t sha256d_scan_threaded(const uint32_t midstate[8], const uint8_t tail[16
            pthread_create(&threads[launched].id, NULL, scan_worker, &threads[launched]) == 0)
         ++launched;
 
-    scan_worker(&threads[0]);
+#if defined(__linux__)
+    cpu_set_t saved_mask;
+    int restore_mask = threads[0].cpu >= 0 &&
+                       sched_getaffinity(0, sizeof(saved_mask), &saved_mask) == 0;
+    if (restore_mask)
+        pin_current_thread(threads[0].cpu);
+#endif
+    threads[0].done = scan_range(threads[0].work, threads[0].start,
+                                 threads[0].count, threads[0].stride);
     for (uint32_t t = launched; t < workers; ++t)
-        scan_worker(&threads[t]);
+        threads[t].done = scan_range(threads[t].work, threads[t].start,
+                                     threads[t].count, threads[t].stride);
+#if defined(__linux__)
+    if (restore_mask)
+        (void)sched_setaffinity(0, sizeof(saved_mask), &saved_mask);
+#endif
     for (uint32_t t = 1; t < launched; ++t)
         pthread_join(threads[t].id, NULL);
 #endif
