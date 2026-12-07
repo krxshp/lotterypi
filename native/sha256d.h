@@ -18,11 +18,13 @@ extern "C" {
 enum {
     SHA256D_IMPL_SCALAR = 0,
     SHA256D_IMPL_NEON = 1,
-    SHA256D_IMPL_ARMV8_CRYPTO = 2
+    SHA256D_IMPL_ARMV8_CRYPTO = 2,
+    SHA256D_IMPL_NEON_HYBRID = 3
 };
 
 /* Best available implementation at runtime (crypto, else NEON, else scalar). */
 int sha256d_best_impl(void);
+int sha256d_impl_available(int impl);
 const char *sha256d_impl_name(int impl);
 
 /* General-purpose SHA-256d. sha256d_hash uses the best impl. */
@@ -73,6 +75,32 @@ uint64_t sha256d_scan_threaded(const uint32_t midstate[8],
                                int nthreads,
                                uint32_t *found_nonce,
                                uint8_t found_hash[32]);
+
+typedef struct sha256d_hit {
+    uint32_t nonce;
+    uint8_t hash[32];
+} sha256d_hit_t;
+
+/*
+ * Multi-hit, abortable threaded scan across nthreads cores.
+ * Scans [nonce_start, nonce_start + count) across nthreads threads.
+ * Records every qualifying hit into hits[0..max_hits-1] sorted by
+ * (nonce - nonce_start) and writes the stored hit count to *hit_count.
+ * Does not stop on the first hit unless hits[] reaches max_hits.
+ * If abort_flag is non-NULL and becomes non-zero, all threads exit promptly.
+ * Returns total hashes actually performed across all threads.
+ */
+uint64_t sha256d_scan_threaded_multi(const uint32_t midstate[8],
+                                     const uint8_t tail[16],
+                                     uint32_t nonce_start,
+                                     uint32_t count,
+                                     const uint8_t target_be[32],
+                                     int impl,
+                                     int nthreads,
+                                     const volatile int *abort_flag,
+                                     sha256d_hit_t *hits,
+                                     uint32_t max_hits,
+                                     uint32_t *hit_count);
 
 #ifdef __cplusplus
 }

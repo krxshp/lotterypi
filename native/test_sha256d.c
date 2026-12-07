@@ -1,8 +1,20 @@
+#if !defined(_WIN32) && !defined(_DEFAULT_SOURCE)
+#define _DEFAULT_SOURCE
+#endif
+
 #include "sha256d.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#if defined(_WIN32)
+#include <process.h>
+#include <windows.h>
+#else
+#include <pthread.h>
+#include <unistd.h>
+#endif
 
 #if defined(__linux__) && defined(__aarch64__)
 #include <asm/hwcap.h>
@@ -100,7 +112,7 @@ static void check_scans(int impl, const uint8_t header[80], const uint8_t expect
     for (unsigned lane = 0; lane < 4; ++lane) {
         uint32_t start = genesis_nonce - lane * 7;
         done = sha256d_scan(midstate, tail, start, 4, 7, target, impl, &nonce, hash);
-        uint64_t expected_done = impl == SHA256D_IMPL_NEON ? 4 : lane + 1;
+        uint64_t expected_done = (impl == SHA256D_IMPL_NEON || impl == SHA256D_IMPL_NEON_HYBRID) ? 4 : lane + 1;
         require(done == expected_done && nonce == genesis_nonce &&
                 memcmp(hash, expected, sizeof(hash)) == 0, impl, "genesis with stride and every lane");
     }
@@ -108,9 +120,23 @@ static void check_scans(int impl, const uint8_t header[80], const uint8_t expect
     for (unsigned lane = 0; lane < 8; ++lane) {
         uint32_t start = genesis_nonce - lane * 7;
         done = sha256d_scan(midstate, tail, start, 8, 7, target, impl, &nonce, hash);
-        uint64_t expected_done = impl == SHA256D_IMPL_NEON ? 8 : lane + 1;
+        uint64_t expected_done = (impl == SHA256D_IMPL_NEON || impl == SHA256D_IMPL_NEON_HYBRID) ? 8 : lane + 1;
         require(done == expected_done && nonce == genesis_nonce &&
                 memcmp(hash, expected, sizeof(hash)) == 0, impl, "genesis in every 8-way lane");
+    }
+
+    for (unsigned lane = 0; lane < 9; ++lane) {
+        uint32_t start = genesis_nonce - lane * 5;
+        done = sha256d_scan(midstate, tail, start, 9, 5, target, impl, &nonce, hash);
+        uint64_t expected_done;
+        if (impl == SHA256D_IMPL_NEON_HYBRID)
+            expected_done = 9;
+        else if (impl == SHA256D_IMPL_NEON)
+            expected_done = lane < 8 ? 8 : 9;
+        else
+            expected_done = lane + 1;
+        require(done == expected_done && nonce == genesis_nonce &&
+                memcmp(hash, expected, sizeof(hash)) == 0, impl, "genesis in every 9-way lane");
     }
 
     done = sha256d_scan(midstate, tail, genesis_nonce - 6, 7, 1, target, impl, &nonce, hash);
@@ -369,8 +395,8 @@ static void check_cross_impl_ranges(const uint8_t genesis[80],
         require(memcmp(ref_hash, win_digest, sizeof(ref_hash)) == 0,
                 SHA256D_IMPL_SCALAR, "short range scan digest matches hash");
 
-        for (int impl = SHA256D_IMPL_NEON; impl <= SHA256D_IMPL_ARMV8_CRYPTO; ++impl) {
-            if ((impl == SHA256D_IMPL_NEON && !has_neon) ||
+        for (int impl = SHA256D_IMPL_NEON; impl <= SHA256D_IMPL_NEON_HYBRID; ++impl) {
+            if (((impl == SHA256D_IMPL_NEON || impl == SHA256D_IMPL_NEON_HYBRID) && !has_neon) ||
                 (impl == SHA256D_IMPL_ARMV8_CRYPTO && !has_crypto))
                 continue;
             uint32_t found_nonce = 0;
@@ -401,10 +427,25 @@ static void check_historical_block(int impl, const uint8_t header[80],
     for (unsigned lane = 0; lane < 8; ++lane) {
         uint64_t done = sha256d_scan(midstate, tail, block_nonce - lane * 3, 8, 3,
                                      target, impl, &nonce, hash);
-        uint64_t expected_done = impl == SHA256D_IMPL_NEON ? 8 : lane + 1;
+        uint64_t expected_done = (impl == SHA256D_IMPL_NEON || impl == SHA256D_IMPL_NEON_HYBRID) ? 8 : lane + 1;
         require(done == expected_done && nonce == block_nonce &&
                 memcmp(hash, expected, sizeof(hash)) == 0,
                 impl, "block 125552 midstate scan every 8-way lane");
+    }
+
+    for (unsigned lane = 0; lane < 9; ++lane) {
+        uint64_t done = sha256d_scan(midstate, tail, block_nonce - lane * 3, 9, 3,
+                                     target, impl, &nonce, hash);
+        uint64_t expected_done;
+        if (impl == SHA256D_IMPL_NEON_HYBRID)
+            expected_done = 9;
+        else if (impl == SHA256D_IMPL_NEON)
+            expected_done = lane < 8 ? 8 : 9;
+        else
+            expected_done = lane + 1;
+        require(done == expected_done && nonce == block_nonce &&
+                memcmp(hash, expected, sizeof(hash)) == 0,
+                impl, "block 125552 midstate scan every 9-way lane");
     }
 
     for (unsigned t = 0; t < 4; ++t) {
@@ -483,14 +524,164 @@ static void check_group_rescan_all_hits(int impl, const uint8_t base_header[80])
     }
 }
 
+struct abort_trigger {
+    volatile int *flag;
+};
+
+#if defined(_WIN32)
+static unsigned __stdcall delayed_abort_thread(void *arg)
+{
+    struct abort_trigger *trig = arg;
+    Sleep(5);
+    *trig->flag = 1;
+    return 0;
+}
+#else
+static void *delayed_abort_thread(void *arg)
+{
+    struct abort_trigger *trig = arg;
+    usleep(5000);
+    *trig->flag = 1;
+    return NULL;
+}
+#endif
+
+static void check_multi_hit_and_abort(int impl, const uint8_t genesis[80],
+                                      const uint8_t genesis_exp[32],
+                                      const uint8_t blk125552[80],
+                                      const uint8_t blk125552_exp[32])
+{
+    uint32_t midstate[8];
+    uint8_t tail[16], target[32], max_target[32], zero_target[32] = {0};
+    sha256d_hit_t hits[64];
+    uint32_t hit_count = 0;
+    volatile int abort_flag = 0;
+    memset(max_target, 0xff, sizeof(max_target));
+
+    /* 1. Genesis and Block 125552 via multi-hit threaded scan. */
+    sha256d_midstate_from_header(genesis, midstate, tail);
+    target_from_digest(genesis_exp, target);
+    uint64_t done = sha256d_scan_threaded_multi(midstate, tail, genesis_nonce - 17, 37,
+                                                target, impl, 4, &abort_flag,
+                                                hits, 64, &hit_count);
+    require(done == 37 && hit_count == 1 && hits[0].nonce == genesis_nonce &&
+            memcmp(hits[0].hash, genesis_exp, 32) == 0,
+            impl, "multi-hit scan finds genesis");
+
+    sha256d_midstate_from_header(blk125552, midstate, tail);
+    target_from_digest(blk125552_exp, target);
+    done = sha256d_scan_threaded_multi(midstate, tail, block_125552_nonce - 19, 41,
+                                       target, impl, 4, &abort_flag,
+                                       hits, 64, &hit_count);
+    require(done == 41 && hit_count == 1 && hits[0].nonce == block_125552_nonce &&
+            memcmp(hits[0].hash, blk125552_exp, 32) == 0,
+            impl, "multi-hit scan finds block 125552");
+
+    /* 2. Multiple hits across threads and within vector groups, including wraparound. */
+    sha256d_midstate_from_header(genesis, midstate, tail);
+    static const uint32_t starts[] = { UINT32_C(100), UINT32_C(0xFFFFFFF5) };
+    for (size_t si = 0; si < sizeof(starts) / sizeof(*starts); ++si) {
+        uint32_t start = starts[si];
+        uint32_t count = 36;
+        for (int nthreads = 1; nthreads <= 4; nthreads += 3) {
+            done = sha256d_scan_threaded_multi(midstate, tail, start, count,
+                                               max_target, impl, nthreads, &abort_flag,
+                                               hits, 64, &hit_count);
+            require(done == count && hit_count == count,
+                    impl, "multi-hit scan collects every nonce in range");
+            for (uint32_t i = 0; i < count; ++i) {
+                uint32_t exp_nonce = start + i;
+                uint8_t exp_hash[32];
+                hash_with_nonce(SHA256D_IMPL_SCALAR, genesis, exp_nonce, exp_hash);
+                require(hits[i].nonce == exp_nonce &&
+                        memcmp(hits[i].hash, exp_hash, 32) == 0,
+                        impl, "multi-hit sorted order and digest match scalar");
+            }
+        }
+    }
+
+    /* 3. Selective multi-hit target (exactly 5 qualifying hits out of 40). */
+    uint8_t all_digests[40][32];
+    uint32_t rank_idx[40];
+    for (uint32_t i = 0; i < 40; ++i) {
+        hash_with_nonce(SHA256D_IMPL_SCALAR, genesis, 500 + i, all_digests[i]);
+        rank_idx[i] = i;
+    }
+    for (uint32_t i = 1; i < 40; ++i) {
+        uint32_t key = rank_idx[i];
+        uint32_t j = i;
+        while (j > 0) {
+            uint8_t t_cmp[32];
+            target_from_digest(all_digests[rank_idx[j - 1]], t_cmp);
+            if (!digest_meets_target(all_digests[key], t_cmp))
+                break;
+            rank_idx[j] = rank_idx[j - 1];
+            --j;
+        }
+        rank_idx[j] = key;
+    }
+    target_from_digest(all_digests[rank_idx[4]], target);
+    uint32_t exp_nonces[40];
+    uint32_t exp_count = 0;
+    for (uint32_t i = 0; i < 40; ++i) {
+        if (digest_meets_target(all_digests[i], target))
+            exp_nonces[exp_count++] = 500 + i;
+    }
+    require(exp_count >= 5, impl, "selective multi-hit fixture");
+    done = sha256d_scan_threaded_multi(midstate, tail, 500, 40, target, impl, 4,
+                                       &abort_flag, hits, 64, &hit_count);
+    require(done == 40 && hit_count == exp_count,
+            impl, "selective multi-hit count matches");
+    for (uint32_t i = 0; i < exp_count; ++i) {
+        require(hits[i].nonce == exp_nonces[i] &&
+                memcmp(hits[i].hash, all_digests[exp_nonces[i] - 500], 32) == 0,
+                impl, "selective multi-hit nonces and digests match");
+    }
+
+    /* 4. max_hits cap bounds output safely. */
+    done = sha256d_scan_threaded_multi(midstate, tail, 0, 32, max_target, impl, 4,
+                                       &abort_flag, hits, 5, &hit_count);
+    require(done > 0 && done <= 32 && hit_count == 5,
+            impl, "multi-hit respects max_hits cap");
+    for (uint32_t i = 0; i < hit_count; ++i) {
+        uint8_t exp_hash[32];
+        hash_with_nonce(SHA256D_IMPL_SCALAR, genesis, hits[i].nonce, exp_hash);
+        require(memcmp(hits[i].hash, exp_hash, 32) == 0,
+                impl, "capped multi-hit digest matches scalar");
+    }
+
+    /* 5. Pre-set abort_flag returns immediately without hashing. */
+    abort_flag = 1;
+    done = sha256d_scan_threaded_multi(midstate, tail, 0, 100000, max_target, impl, 4,
+                                       &abort_flag, hits, 64, &hit_count);
+    require(done == 0 && hit_count == 0, impl, "pre-set abort flag skips scan");
+
+    /* 6. Concurrent abort stops a large scan promptly. */
+    abort_flag = 0;
+    struct abort_trigger trig = { &abort_flag };
+    uint32_t huge_count = UINT32_C(200000000);
+#if defined(_WIN32)
+    HANDLE th = (HANDLE)_beginthreadex(NULL, 0, delayed_abort_thread, &trig, 0, NULL);
+    require(th != NULL, impl, "spawn abort thread");
+    done = sha256d_scan_threaded_multi(midstate, tail, 0, huge_count, zero_target, impl, 4,
+                                       &abort_flag, hits, 64, &hit_count);
+    WaitForSingleObject(th, INFINITE);
+    CloseHandle(th);
+#else
+    pthread_t th;
+    require(pthread_create(&th, NULL, delayed_abort_thread, &trig) == 0,
+            impl, "spawn abort thread");
+    done = sha256d_scan_threaded_multi(midstate, tail, 0, huge_count, zero_target, impl, 4,
+                                       &abort_flag, hits, 64, &hit_count);
+    pthread_join(th, NULL);
+#endif
+    require(done < huge_count && hit_count == 0, impl, "concurrent abort exits early");
+}
+
 int main(void)
 {
-    int has_neon = 0, has_crypto = 0;
-#if defined(__linux__) && defined(__aarch64__)
-    unsigned long hwcap = getauxval(AT_HWCAP);
-    has_neon = (hwcap & HWCAP_ASIMD) != 0;
-    has_crypto = (hwcap & HWCAP_SHA2) != 0;
-#endif
+    int has_neon = sha256d_impl_available(SHA256D_IMPL_NEON);
+    int has_crypto = sha256d_impl_available(SHA256D_IMPL_ARMV8_CRYPTO);
     int best = has_crypto ? SHA256D_IMPL_ARMV8_CRYPTO :
                has_neon ? SHA256D_IMPL_NEON : SHA256D_IMPL_SCALAR;
     require(sha256d_best_impl() == best, best, "runtime implementation selection");
@@ -507,11 +698,11 @@ int main(void)
     sha256d_hash(blk125552, sizeof(blk125552), actual);
     require(memcmp(actual, blk125552_exp, sizeof(actual)) == 0, best, "default block 125552 hash");
 
-    for (int impl = SHA256D_IMPL_SCALAR; impl <= SHA256D_IMPL_ARMV8_CRYPTO; ++impl) {
-        if ((impl == SHA256D_IMPL_NEON && !has_neon) ||
-            (impl == SHA256D_IMPL_ARMV8_CRYPTO && !has_crypto)) {
-            puts(impl == SHA256D_IMPL_NEON ? "NEON: skipped (ASIMD unavailable)" :
-                                             "crypto: skipped (SHA2 unavailable)");
+    for (int impl = SHA256D_IMPL_SCALAR; impl <= SHA256D_IMPL_NEON_HYBRID; ++impl) {
+        if (!sha256d_impl_available(impl)) {
+            printf("%s: skipped (%s unavailable)\n",
+                   sha256d_impl_name(impl),
+                   impl == SHA256D_IMPL_ARMV8_CRYPTO ? "SHA2" : "ASIMD");
             check_hash(impl, header, sizeof(header), genesis_digest);
             continue;
         }
@@ -523,6 +714,7 @@ int main(void)
         check_scan_vectors_for_header(impl, alt_header);
         check_consecutive_nonce_scans(impl, header, 1);
         check_consecutive_nonce_scans(impl, alt_header, 0);
+        check_multi_hit_and_abort(impl, header, expected, blk125552, blk125552_exp);
         printf("%s: passed\n", sha256d_impl_name(impl));
     }
     check_cross_impl_ranges(header, alt_header, has_neon, has_crypto);

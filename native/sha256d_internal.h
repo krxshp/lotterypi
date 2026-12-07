@@ -12,11 +12,23 @@
 #endif
 #define SHA256D_LANES 4
 #define SHA256D_NEON_WIDE_LANES 8
+#define SHA256D_NEON_HYBRID_LANES 9
 
 extern SHA256D_HIDDEN const uint32_t sha256d_round_constants[64];
 extern SHA256D_HIDDEN const uint32_t sha256d_initial_state[8];
 
 typedef void (*sha256d_compress_fn)(uint32_t state[8], const uint32_t block[16]);
+typedef int (*sha256d_hit_cb)(void *user, uint32_t nonce, const uint8_t hash[32]);
+
+static inline int sha256d_should_stop(const atomic_bool *stop_flag,
+                                      const volatile int *abort_flag)
+{
+    if (atomic_load_explicit(stop_flag, memory_order_relaxed))
+        return 1;
+    if (abort_flag != NULL && *abort_flag != 0)
+        return 1;
+    return 0;
+}
 
 struct sha256d_midstate_ctx {
     uint32_t midstate[8];
@@ -49,8 +61,19 @@ SHA256D_HIDDEN uint64_t sha256d_scan_neon(const struct sha256d_midstate_ctx *ctx
                                           uint32_t stride,
                                           const uint8_t target[32],
                                           const atomic_bool *stop_flag,
-                                          int *hit, uint32_t *hit_nonce,
-                                          uint8_t hit_hash[32]);
+                                          const volatile int *abort_flag,
+                                          sha256d_hit_cb on_hit,
+                                          void *hit_user,
+                                          int *stopped_on_hit);
+SHA256D_HIDDEN uint64_t sha256d_scan_neon_hybrid(const struct sha256d_midstate_ctx *ctx,
+                                                 uint32_t nonce, uint32_t count,
+                                                 uint32_t stride,
+                                                 const uint8_t target[32],
+                                                 const atomic_bool *stop_flag,
+                                                 const volatile int *abort_flag,
+                                                 sha256d_hit_cb on_hit,
+                                                 void *hit_user,
+                                                 int *stopped_on_hit);
 #endif
 
 static inline uint32_t sha256d_rotr(uint32_t value, unsigned bits)

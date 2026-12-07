@@ -323,33 +323,42 @@ int sha256d_best_impl(void)
     return SHA256D_IMPL_SCALAR;
 }
 
+int sha256d_impl_available(int impl)
+{
+    if (impl == SHA256D_IMPL_SCALAR)
+        return 1;
+#if defined(__linux__) && defined(__aarch64__)
+    unsigned long hwcap = getauxval(AT_HWCAP);
+    if (impl == SHA256D_IMPL_NEON || impl == SHA256D_IMPL_NEON_HYBRID)
+        return (hwcap & HWCAP_ASIMD) != 0;
+    if (impl == SHA256D_IMPL_ARMV8_CRYPTO)
+        return (hwcap & HWCAP_SHA2) != 0;
+#endif
+    return 0;
+}
+
 const char *sha256d_impl_name(int impl)
 {
     switch (impl) {
     case SHA256D_IMPL_SCALAR: return "scalar";
     case SHA256D_IMPL_NEON: return "NEON";
     case SHA256D_IMPL_ARMV8_CRYPTO: return "crypto";
+    case SHA256D_IMPL_NEON_HYBRID: return "NEON+scalar";
     default: return "unknown";
     }
 }
 
 static int available_impl(int impl)
 {
-#if defined(__linux__) && defined(__aarch64__)
-    if (impl == SHA256D_IMPL_NEON && (getauxval(AT_HWCAP) & HWCAP_ASIMD))
+    if (sha256d_impl_available(impl))
         return impl;
-    if (impl == SHA256D_IMPL_ARMV8_CRYPTO && (getauxval(AT_HWCAP) & HWCAP_SHA2))
-        return impl;
-#else
-    (void)impl;
-#endif
     return SHA256D_IMPL_SCALAR;
 }
 
 static sha256d_compress_fn compressor(int impl)
 {
 #if defined(__aarch64__)
-    if (impl == SHA256D_IMPL_NEON)
+    if (impl == SHA256D_IMPL_NEON || impl == SHA256D_IMPL_NEON_HYBRID)
         return sha256d_compress_neon;
     if (impl == SHA256D_IMPL_ARMV8_CRYPTO)
         return sha256d_compress_crypto;
@@ -427,9 +436,15 @@ struct scan_work {
     const uint8_t *target;
     int impl;
     sha256d_compress_fn compress;
-    atomic_bool found;
+    atomic_bool stop;
+    const volatile int *abort_flag;
+    bool multi;
     uint32_t *found_nonce;
     uint8_t *found_hash;
+    sha256d_hit_t *hits;
+    uint32_t max_hits;
+    atomic_uint_fast32_t hit_claim;
+    atomic_uint_fast32_t hit_stored;
 };
 
 static void init_scan(struct scan_work *work, const uint32_t midstate[8],
@@ -439,11 +454,43 @@ static void init_scan(struct scan_work *work, const uint32_t midstate[8],
     init_midstate_ctx(&work->ctx, midstate, tail);
     work->target = target;
     work->impl = available_impl(impl);
-    work->compress = work->impl == SHA256D_IMPL_NEON ? compress_scalar : compressor(work->impl);
-    atomic_init(&work->found, false);
+    work->compress = (work->impl == SHA256D_IMPL_NEON ||
+                      work->impl == SHA256D_IMPL_NEON_HYBRID)
+                         ? compress_scalar
+                         : compressor(work->impl);
+    atomic_init(&work->stop, false);
+    work->abort_flag = NULL;
+    work->multi = false;
     work->found_nonce = found_nonce;
     work->found_hash = found_hash;
+    work->hits = NULL;
+    work->max_hits = 0;
+    atomic_init(&work->hit_claim, 0);
+    atomic_init(&work->hit_stored, 0);
     *found_nonce = UINT32_MAX;
+}
+
+static void init_scan_multi(struct scan_work *work, const uint32_t midstate[8],
+                            const uint8_t tail[16], const uint8_t target[32],
+                            int impl, const volatile int *abort_flag,
+                            sha256d_hit_t *hits, uint32_t max_hits)
+{
+    init_midstate_ctx(&work->ctx, midstate, tail);
+    work->target = target;
+    work->impl = available_impl(impl);
+    work->compress = (work->impl == SHA256D_IMPL_NEON ||
+                      work->impl == SHA256D_IMPL_NEON_HYBRID)
+                         ? compress_scalar
+                         : compressor(work->impl);
+    atomic_init(&work->stop, false);
+    work->abort_flag = abort_flag;
+    work->multi = true;
+    work->found_nonce = NULL;
+    work->found_hash = NULL;
+    work->hits = hits;
+    work->max_hits = hits != NULL ? max_hits : 0;
+    atomic_init(&work->hit_claim, 0);
+    atomic_init(&work->hit_stored, 0);
 }
 
 static bool meets_target(const uint8_t hash[32], const uint8_t target[32])
@@ -455,15 +502,38 @@ static bool meets_target(const uint8_t hash[32], const uint8_t target[32])
     return true;
 }
 
-static void record_hit(struct scan_work *work, uint32_t nonce, const uint8_t hash[32])
+static int on_scan_hit(void *user, uint32_t nonce, const uint8_t hash[32])
 {
-    bool expected = false;
-    if (atomic_compare_exchange_strong_explicit(&work->found, &expected, true,
-                                                memory_order_relaxed, memory_order_relaxed)) {
-        /* Only the winner writes the outputs. The caller joins all workers. */
-        *work->found_nonce = nonce;
-        memcpy(work->found_hash, hash, 32);
+    struct scan_work *work = user;
+    if (!work->multi) {
+        bool expected = false;
+        if (atomic_compare_exchange_strong_explicit(&work->stop, &expected, true,
+                                                    memory_order_relaxed, memory_order_relaxed)) {
+            /* Only the winner writes the outputs. The caller joins all workers. */
+            *work->found_nonce = nonce;
+            memcpy(work->found_hash, hash, 32);
+        }
+        return 1;
     }
+
+    if (work->hits == NULL || work->max_hits == 0)
+        return 0;
+
+    uint32_t slot = (uint32_t)atomic_fetch_add_explicit(&work->hit_claim, 1,
+                                                        memory_order_relaxed);
+    if (slot < work->max_hits) {
+        work->hits[slot].nonce = nonce;
+        memcpy(work->hits[slot].hash, hash, 32);
+        atomic_fetch_add_explicit(&work->hit_stored, 1, memory_order_release);
+        if (slot + 1 >= work->max_hits) {
+            atomic_store_explicit(&work->stop, true, memory_order_relaxed);
+            return 1;
+        }
+        return 0;
+    }
+
+    atomic_store_explicit(&work->stop, true, memory_order_relaxed);
+    return 1;
 }
 
 static uint64_t scan_range(struct scan_work *work, uint32_t nonce,
@@ -477,36 +547,37 @@ static uint64_t scan_range(struct scan_work *work, uint32_t nonce,
     second[15] = 256;
 
 #if defined(__aarch64__)
-    if (work->impl == SHA256D_IMPL_NEON && count >= SHA256D_LANES &&
-        !atomic_load_explicit(&work->found, memory_order_relaxed)) {
-        int hit = 0;
-        uint32_t hit_nonce = UINT32_MAX;
-        uint8_t hit_hash[32];
-        uint64_t scanned = sha256d_scan_neon(&work->ctx, nonce, count, stride,
-                                             work->target, &work->found,
-                                             &hit, &hit_nonce, hit_hash);
+    if ((work->impl == SHA256D_IMPL_NEON || work->impl == SHA256D_IMPL_NEON_HYBRID) &&
+        count >= SHA256D_LANES &&
+        !sha256d_should_stop(&work->stop, work->abort_flag)) {
+        int stopped_on_hit = 0;
+        uint64_t scanned = (work->impl == SHA256D_IMPL_NEON_HYBRID)
+                               ? sha256d_scan_neon_hybrid(&work->ctx, nonce, count, stride,
+                                                          work->target, &work->stop,
+                                                          work->abort_flag, on_scan_hit,
+                                                          work, &stopped_on_hit)
+                               : sha256d_scan_neon(&work->ctx, nonce, count, stride,
+                                                   work->target, &work->stop,
+                                                   work->abort_flag, on_scan_hit,
+                                                   work, &stopped_on_hit);
         done += scanned;
-        if (hit) {
-            record_hit(work, hit_nonce, hit_hash);
+        if (stopped_on_hit)
             return done;
-        }
         nonce += (uint32_t)scanned * stride;
     }
 #endif
 
-    while (done < count && !atomic_load_explicit(&work->found, memory_order_relaxed)) {
+    while (done < count && !sha256d_should_stop(&work->stop, work->abort_flag)) {
 #if defined(__aarch64__)
         if (work->impl == SHA256D_IMPL_ARMV8_CRYPTO && count - done >= 2) {
             uint8_t hashes[2][32];
             sha256d_nonces2_crypto(&work->ctx, nonce, stride, hashes);
-            if (meets_target(hashes[0], work->target)) {
-                record_hit(work, nonce, hashes[0]);
+            if (meets_target(hashes[0], work->target) &&
+                on_scan_hit(work, nonce, hashes[0]))
                 return done + 1;
-            }
-            if (meets_target(hashes[1], work->target)) {
-                record_hit(work, nonce + stride, hashes[1]);
+            if (meets_target(hashes[1], work->target) &&
+                on_scan_hit(work, nonce + stride, hashes[1]))
                 return done + 2;
-            }
             done += 2;
             nonce += 2 * stride;
             continue;
@@ -523,10 +594,9 @@ static uint64_t scan_range(struct scan_work *work, uint32_t nonce,
             for (unsigned i = 0; i < 8; ++i)
                 sha256d_store_be(hash + 4 * i, state[i]);
             ++done;
-            if (meets_target(hash, work->target)) {
-                record_hit(work, nonce, hash);
+            if (meets_target(hash, work->target) &&
+                on_scan_hit(work, nonce, hash))
                 break;
-            }
             nonce += stride;
             continue;
         }
@@ -534,10 +604,9 @@ static uint64_t scan_range(struct scan_work *work, uint32_t nonce,
         compress_midstate_scalar(&work->ctx, w3, second);
         ++done;
         if (compress_second_scalar_check(second, target_top, hash) &&
-            meets_target(hash, work->target)) {
-            record_hit(work, nonce, hash);
+            meets_target(hash, work->target) &&
+            on_scan_hit(work, nonce, hash))
             break;
-        }
         nonce += stride;
     }
     return done;
@@ -604,29 +673,27 @@ static void *scan_worker(void *arg)
 }
 #endif
 
-uint64_t sha256d_scan_threaded(const uint32_t midstate[8], const uint8_t tail[16],
-                               uint32_t nonce_start, uint32_t count,
-                               const uint8_t target_be[32], int impl, int nthreads,
-                               uint32_t *found_nonce, uint8_t found_hash[32])
+static uint64_t run_scan_threaded(struct scan_work *work, uint32_t nonce_start,
+                                  uint32_t count, int nthreads)
 {
-    struct scan_work work;
-    init_scan(&work, midstate, tail, target_be, impl, found_nonce, found_hash);
+    if (count == 0 || sha256d_should_stop(&work->stop, work->abort_flag))
+        return 0;
 
     uint32_t workers = nthreads > 0 ? (uint32_t)nthreads : 4;
     if (workers > count)
         workers = count;
     if (workers <= 1)
-        return scan_range(&work, nonce_start, count, 1);
+        return scan_range(work, nonce_start, count, 1);
 
     struct scan_thread *threads = calloc(workers, sizeof(*threads));
     if (threads == NULL)
-        return scan_range(&work, nonce_start, count, 1);
+        return scan_range(work, nonce_start, count, 1);
 
 #if defined(__linux__)
     long ncpus = online_cpu_count();
 #endif
     for (uint32_t t = 0; t < workers; ++t) {
-        threads[t].work = &work;
+        threads[t].work = work;
         threads[t].start = nonce_start + t;
         threads[t].count = count / workers + (t < count % workers);
         threads[t].stride = workers;
@@ -683,5 +750,55 @@ uint64_t sha256d_scan_threaded(const uint32_t midstate[8], const uint8_t tail[16
     for (uint32_t t = 0; t < workers; ++t)
         done += threads[t].done;
     free(threads);
+    return done;
+}
+
+uint64_t sha256d_scan_threaded(const uint32_t midstate[8], const uint8_t tail[16],
+                               uint32_t nonce_start, uint32_t count,
+                               const uint8_t target_be[32], int impl, int nthreads,
+                               uint32_t *found_nonce, uint8_t found_hash[32])
+{
+    struct scan_work work;
+    init_scan(&work, midstate, tail, target_be, impl, found_nonce, found_hash);
+    return run_scan_threaded(&work, nonce_start, count, nthreads);
+}
+
+static void sort_hits_from(sha256d_hit_t *hits, uint32_t count, uint32_t nonce_start)
+{
+    for (uint32_t i = 1; i < count; ++i) {
+        sha256d_hit_t key = hits[i];
+        uint32_t key_off = key.nonce - nonce_start;
+        uint32_t j = i;
+        while (j > 0 && (hits[j - 1].nonce - nonce_start) > key_off) {
+            hits[j] = hits[j - 1];
+            --j;
+        }
+        hits[j] = key;
+    }
+}
+
+uint64_t sha256d_scan_threaded_multi(const uint32_t midstate[8], const uint8_t tail[16],
+                                     uint32_t nonce_start, uint32_t count,
+                                     const uint8_t target_be[32], int impl, int nthreads,
+                                     const volatile int *abort_flag,
+                                     sha256d_hit_t *hits, uint32_t max_hits,
+                                     uint32_t *hit_count)
+{
+    if (hit_count != NULL)
+        *hit_count = 0;
+    if (count == 0 || (abort_flag != NULL && *abort_flag != 0))
+        return 0;
+
+    struct scan_work work;
+    init_scan_multi(&work, midstate, tail, target_be, impl, abort_flag, hits, max_hits);
+    uint64_t done = run_scan_threaded(&work, nonce_start, count, nthreads);
+
+    uint32_t stored = (uint32_t)atomic_load_explicit(&work.hit_stored, memory_order_acquire);
+    if (stored > work.max_hits)
+        stored = work.max_hits;
+    if (stored > 1 && hits != NULL)
+        sort_hits_from(hits, stored, nonce_start);
+    if (hit_count != NULL)
+        *hit_count = stored;
     return done;
 }

@@ -134,20 +134,6 @@ static double monotonic_seconds(void)
 #endif
 }
 
-static int impl_available(int impl)
-{
-    if (impl == SHA256D_IMPL_SCALAR)
-        return 1;
-#if defined(__linux__) && defined(__aarch64__)
-    unsigned long hwcap = getauxval(AT_HWCAP);
-    if (impl == SHA256D_IMPL_NEON)
-        return (hwcap & HWCAP_ASIMD) != 0;
-    if (impl == SHA256D_IMPL_ARMV8_CRYPTO)
-        return (hwcap & HWCAP_SHA2) != 0;
-#endif
-    return 0;
-}
-
 static int bench(int impl, int threads, uint32_t count, const uint32_t midstate[8],
                  const uint8_t tail[16])
 {
@@ -170,7 +156,7 @@ static int bench(int impl, int threads, uint32_t count, const uint32_t midstate[
         fprintf(stderr, "%s (%d threads): invalid benchmark run\n", sha256d_impl_name(impl), threads);
         return 0;
     }
-    printf("%6s  %d %s  %10.0f H/s  (%" PRIu64 " hashes in %.3f s)\n",
+    printf("%11s  %d %s  %10.0f H/s  (%" PRIu64 " hashes in %.3f s)\n",
            sha256d_impl_name(impl), threads, threads == 1 ? "thread " : "threads",
            (double)done / elapsed, done, elapsed);
     return 1;
@@ -210,9 +196,9 @@ int main(int argc, char **argv)
     printf("SHA-256d midstate nonce scan (%s)%s, default backend: %s\n",
            env, note, sha256d_impl_name(best));
 
-    for (int impl = SHA256D_IMPL_SCALAR; impl <= SHA256D_IMPL_ARMV8_CRYPTO; ++impl) {
-        if (!impl_available(impl)) {
-            printf("%6s: unavailable\n", sha256d_impl_name(impl));
+    for (int impl = SHA256D_IMPL_SCALAR; impl <= SHA256D_IMPL_NEON_HYBRID; ++impl) {
+        if (!sha256d_impl_available(impl)) {
+            printf("%11s: unavailable\n", sha256d_impl_name(impl));
             continue;
         }
         if (!bench(impl, 1, count, midstate, tail) || !bench(impl, 4, count, midstate, tail))
