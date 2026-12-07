@@ -2,6 +2,7 @@
 
 import hashlib
 import struct
+import threading
 import unittest
 from multiprocessing import Value
 from unittest.mock import Mock, patch
@@ -250,7 +251,25 @@ class BlockVectorTests(unittest.TestCase):
             stop.value = True
 
         with patch("lottery_miner.workers._load_worker_hasher", return_value=None):
-            pool_mining_worker(0, 1, dict(snapshot), version, stop, total, Mock(put=on_share), batch_size=16)
+            exc_box: list[BaseException] = []
+
+            def runner() -> None:
+                try:
+                    pool_mining_worker(
+                        0, 1, dict(snapshot), version, stop, total, Mock(put=on_share), batch_size=16
+                    )
+                except BaseException as exc:
+                    exc_box.append(exc)
+
+            thread = threading.Thread(target=runner, daemon=True)
+            thread.start()
+            thread.join(timeout=5.0)
+            if thread.is_alive():
+                stop.value = True
+                thread.join(timeout=2.0)
+                self.fail("pool_mining_worker did not finish within 5.0s")
+            if exc_box:
+                raise exc_box[0]
 
         self.assertEqual(len(shares), 1)
         share = shares[0]
