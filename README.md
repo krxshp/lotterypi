@@ -151,6 +151,20 @@ make -C native CC=aarch64-linux-gnu-gcc bench BENCH_COUNT=200000
 
 On Windows or when the Linux C/QEMU tools are missing, the harness skips the native C step cleanly and reports why. QEMU and x86 benchmark rates are not Raspberry Pi 4 rates.
 
+# Self-test on the Pi
+
+Run the one-shot self-test on the Raspberry Pi 4 to build the native hasher, run the C and Python test suites, run short benchmarks, and optionally probe Pi temperature, `status.json`, OLED/I2C, and NeoPixel without starting mining or calling `sudo`:
+
+```bash
+cd ~/lottery-miner
+chmod +x scripts/pi-selftest.sh
+bash scripts/pi-selftest.sh
+```
+
+Pass `--skip-bench` to skip the benchmark steps, or `--help` to see all options. Hardware probes are labeled `OK`, `FAIL`, or `SKIP` and do not fail the software exit code when optional hardware is absent.
+
+Once the self-test passes, install the services with `scripts/install-lottery-miner.sh` and verify the live miner with `bash health_check.sh`.
+
 # Real-Pi first-run checklist
 
 1. Install 64-bit Raspberry Pi OS Lite on the Pi 4.
@@ -178,7 +192,7 @@ native/               C SHA-256d ABI and native build directory
 tools/                test harness (run_harness.py), unit tests, and bench_hash.py
 lottery_pi_app/       desktop app for controlling the Pi
 systemd/              lottery-miner (system and user) and lottery-neo (system) units
-scripts/              POSIX installer (install-lottery-miner.sh) with dry-run and unit checks
+scripts/              POSIX installer (install-lottery-miner.sh) and Pi self-test (pi-selftest.sh)
 headless/             first-boot SSH enable file and wpa_supplicant example
 3d prints/            Inventor torch parts, assembly, and STLs (older revs in OldVersions/)
 *.sh, *.ps1           deploy, hardware setup, health checks, start/stop
