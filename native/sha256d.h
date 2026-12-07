@@ -1,7 +1,9 @@
 /* SHA-256d (SHA-256(SHA-256(data))) for the Lottery Pi miner.
  * Public ABI — keep this file's declarations stable; Python loads libsha256d
- * through ctypes. Implementations: scalar (reference), NEON multi-lane, and
- * ARMv8 Crypto when the CPU supports it (Cortex-A72 on the Pi 4 does).
+ * through ctypes. Implementations: scalar (reference), multi-way NEON
+ * (default runtime path on Raspberry Pi 4 / BCM2711 Cortex-A72, which lacks
+ * ARMv8 SHA2 extensions), and optional ARMv8 Crypto for chips with SHA2
+ * support such as Raspberry Pi 5 / Cortex-A76.
  */
 #ifndef LOTTERYPI_SHA256D_H
 #define LOTTERYPI_SHA256D_H

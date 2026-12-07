@@ -134,6 +134,10 @@ static void init_midstate_ctx(struct sha256d_midstate_ctx *ctx,
     ctx->w17 = w[1] + sha256d_sigma0(w[2]) + sha256d_sigma1(640);
     ctx->w18_base = w[2] + sha256d_sigma1(ctx->w16);
     ctx->w19_base = sha256d_sigma0(UINT32_C(0x80000000)) + sha256d_sigma1(ctx->w17);
+    ctx->w16_k16 = ctx->w16 + sha256d_round_constants[16];
+    ctx->w17_k17 = ctx->w17 + sha256d_round_constants[17];
+    ctx->w31_base = 640 + sha256d_sigma0(ctx->w16);
+    ctx->w32_base = ctx->w16 + sha256d_sigma0(ctx->w17);
 }
 
 static void compress_midstate_scalar(const struct sha256d_midstate_ctx *ctx,
@@ -159,7 +163,10 @@ static void compress_midstate_scalar(const struct sha256d_midstate_ctx *ctx,
     w[27] = w[20] + sha256d_sigma1(w[25]);
     w[28] = w[21] + sha256d_sigma1(w[26]);
     w[29] = w[22] + sha256d_sigma1(w[27]);
-    for (unsigned i = 30; i < 64; ++i)
+    w[30] = UINT32_C(0x00a00055) + w[23] + sha256d_sigma1(w[28]);
+    w[31] = ctx->w31_base + w[24] + sha256d_sigma1(w[29]);
+    w[32] = ctx->w32_base + w[25] + sha256d_sigma1(w[30]);
+    for (unsigned i = 33; i < 64; ++i)
         w[i] = w[i - 16] + sha256d_sigma0(w[i - 15]) + w[i - 7] + sha256d_sigma1(w[i - 2]);
 
     uint32_t a = ctx->r3_a_base + w3;
@@ -195,6 +202,113 @@ static void compress_midstate_scalar(const struct sha256d_midstate_ctx *ctx,
     out[5] = ctx->midstate[5] + f;
     out[6] = ctx->midstate[6] + g;
     out[7] = ctx->midstate[7] + h;
+}
+
+/*
+ * Specialized second SHA-256 pass for a 32-byte digest block:
+ * W[8] = 0x80000000, W[9..14] = 0, W[15] = 256.
+ * Rejects early after round 60 when bswap32(state[7]) > target_top.
+ */
+static bool compress_second_scalar_check(const uint32_t digest1[8],
+                                         uint32_t target_top,
+                                         uint8_t out_hash[32])
+{
+    uint32_t w[64];
+    memcpy(w, digest1, 8 * sizeof(*w));
+    w[8] = UINT32_C(0x80000000);
+    w[9] = 0; w[10] = 0; w[11] = 0; w[12] = 0; w[13] = 0; w[14] = 0;
+    w[15] = 256;
+    w[16] = w[0] + sha256d_sigma0(w[1]);
+    w[17] = w[1] + sha256d_sigma0(w[2]) + UINT32_C(0x00a00000);
+    w[18] = w[2] + sha256d_sigma0(w[3]) + sha256d_sigma1(w[16]);
+    w[19] = w[3] + sha256d_sigma0(w[4]) + sha256d_sigma1(w[17]);
+    w[20] = w[4] + sha256d_sigma0(w[5]) + sha256d_sigma1(w[18]);
+    w[21] = w[5] + sha256d_sigma0(w[6]) + sha256d_sigma1(w[19]);
+    w[22] = w[6] + sha256d_sigma0(w[7]) + 256 + sha256d_sigma1(w[20]);
+    w[23] = w[7] + UINT32_C(0x11002000) + w[16] + sha256d_sigma1(w[21]);
+    w[24] = UINT32_C(0x80000000) + w[17] + sha256d_sigma1(w[22]);
+    w[25] = w[18] + sha256d_sigma1(w[23]);
+    w[26] = w[19] + sha256d_sigma1(w[24]);
+    w[27] = w[20] + sha256d_sigma1(w[25]);
+    w[28] = w[21] + sha256d_sigma1(w[26]);
+    w[29] = w[22] + sha256d_sigma1(w[27]);
+    w[30] = UINT32_C(0x00400022) + w[23] + sha256d_sigma1(w[28]);
+    w[31] = 256 + sha256d_sigma0(w[16]) + w[24] + sha256d_sigma1(w[29]);
+    for (unsigned i = 32; i <= 60; ++i)
+        w[i] = w[i - 16] + sha256d_sigma0(w[i - 15]) + w[i - 7] + sha256d_sigma1(w[i - 2]);
+
+    /* Round 0 precomputed from sha256d_initial_state. */
+    uint32_t a = UINT32_C(0xfc08884d) + w[0];
+    uint32_t b = sha256d_initial_state[0];
+    uint32_t c = sha256d_initial_state[1];
+    uint32_t d = sha256d_initial_state[2];
+    uint32_t e = UINT32_C(0x98c7e2a2) + w[0];
+    uint32_t f = sha256d_initial_state[4];
+    uint32_t g = sha256d_initial_state[5];
+    uint32_t h = sha256d_initial_state[6];
+
+    for (unsigned i = 1; i < 60; ++i) {
+        uint32_t sum1 = sha256d_rotr(e, 6) ^ sha256d_rotr(e, 11) ^ sha256d_rotr(e, 25);
+        uint32_t choose = (e & f) ^ (~e & g);
+        uint32_t t1 = h + sum1 + choose + sha256d_round_constants[i] + w[i];
+        uint32_t sum0 = sha256d_rotr(a, 2) ^ sha256d_rotr(a, 13) ^ sha256d_rotr(a, 22);
+        uint32_t majority = (a & b) | ((a | b) & c);
+        h = g;
+        g = f;
+        f = e;
+        e = d + t1;
+        d = c;
+        c = b;
+        b = a;
+        a = t1 + sum0 + majority;
+    }
+
+    /* Round 60 determines final h (= state[7] - H7) before rounds 61..63. */
+    uint32_t sum1_60 = sha256d_rotr(e, 6) ^ sha256d_rotr(e, 11) ^ sha256d_rotr(e, 25);
+    uint32_t ch_60 = (e & f) ^ (~e & g);
+    uint32_t t1_60 = h + sum1_60 + ch_60 + sha256d_round_constants[60] + w[60];
+    uint32_t e61 = d + t1_60;
+    uint32_t state7 = sha256d_initial_state[7] + e61;
+    if (sha256d_swap_word(state7) > target_top)
+        return false;
+
+    uint32_t sum0_60 = sha256d_rotr(a, 2) ^ sha256d_rotr(a, 13) ^ sha256d_rotr(a, 22);
+    uint32_t maj_60 = (a & b) | ((a | b) & c);
+    h = g;
+    g = f;
+    f = e;
+    e = e61;
+    d = c;
+    c = b;
+    b = a;
+    a = t1_60 + sum0_60 + maj_60;
+
+    for (unsigned i = 61; i < 64; ++i) {
+        w[i] = w[i - 16] + sha256d_sigma0(w[i - 15]) + w[i - 7] + sha256d_sigma1(w[i - 2]);
+        uint32_t sum1 = sha256d_rotr(e, 6) ^ sha256d_rotr(e, 11) ^ sha256d_rotr(e, 25);
+        uint32_t choose = (e & f) ^ (~e & g);
+        uint32_t t1 = h + sum1 + choose + sha256d_round_constants[i] + w[i];
+        uint32_t sum0 = sha256d_rotr(a, 2) ^ sha256d_rotr(a, 13) ^ sha256d_rotr(a, 22);
+        uint32_t majority = (a & b) | ((a | b) & c);
+        h = g;
+        g = f;
+        f = e;
+        e = d + t1;
+        d = c;
+        c = b;
+        b = a;
+        a = t1 + sum0 + majority;
+    }
+
+    sha256d_store_be(out_hash + 0, sha256d_initial_state[0] + a);
+    sha256d_store_be(out_hash + 4, sha256d_initial_state[1] + b);
+    sha256d_store_be(out_hash + 8, sha256d_initial_state[2] + c);
+    sha256d_store_be(out_hash + 12, sha256d_initial_state[3] + d);
+    sha256d_store_be(out_hash + 16, sha256d_initial_state[4] + e);
+    sha256d_store_be(out_hash + 20, sha256d_initial_state[5] + f);
+    sha256d_store_be(out_hash + 24, sha256d_initial_state[6] + g);
+    sha256d_store_be(out_hash + 28, sha256d_initial_state[7] + h);
+    return true;
 }
 
 int sha256d_best_impl(void)
@@ -357,9 +471,28 @@ static uint64_t scan_range(struct scan_work *work, uint32_t nonce,
 {
     uint32_t second[16] = {0};
     uint64_t done = 0;
+    const uint32_t target_top = sha256d_load_be(work->target);
 
     second[8] = UINT32_C(0x80000000);
     second[15] = 256;
+
+#if defined(__aarch64__)
+    if (work->impl == SHA256D_IMPL_NEON && count >= SHA256D_LANES &&
+        !atomic_load_explicit(&work->found, memory_order_relaxed)) {
+        int hit = 0;
+        uint32_t hit_nonce = UINT32_MAX;
+        uint8_t hit_hash[32];
+        uint64_t scanned = sha256d_scan_neon(&work->ctx, nonce, count, stride,
+                                             work->target, &work->found,
+                                             &hit, &hit_nonce, hit_hash);
+        done += scanned;
+        if (hit) {
+            record_hit(work, hit_nonce, hit_hash);
+            return done;
+        }
+        nonce += (uint32_t)scanned * stride;
+    }
+#endif
 
     while (done < count && !atomic_load_explicit(&work->found, memory_order_relaxed)) {
 #if defined(__aarch64__)
@@ -378,36 +511,30 @@ static uint64_t scan_range(struct scan_work *work, uint32_t nonce,
             nonce += 2 * stride;
             continue;
         }
-        if (work->impl == SHA256D_IMPL_NEON && count - done >= SHA256D_LANES) {
-            uint8_t hashes[SHA256D_LANES][32];
-            sha256d_nonces_neon(&work->ctx, nonce, stride, hashes);
-            done += SHA256D_LANES;
-            for (unsigned lane = 0; lane < SHA256D_LANES; ++lane) {
-                if (meets_target(hashes[lane], work->target)) {
-                    record_hit(work, nonce + lane * stride, hashes[lane]);
-                    return done;
-                }
-            }
-            nonce += SHA256D_LANES * stride;
-            continue;
-        }
 #endif
-        uint32_t state[8];
         uint8_t hash[32];
         uint32_t w3 = sha256d_swap_word(nonce);
 #if defined(__aarch64__)
-        if (work->impl == SHA256D_IMPL_ARMV8_CRYPTO)
+        if (work->impl == SHA256D_IMPL_ARMV8_CRYPTO) {
+            uint32_t state[8];
             sha256d_compress_midstate_crypto(&work->ctx, w3, second);
-        else
+            memcpy(state, sha256d_initial_state, sizeof(state));
+            work->compress(state, second);
+            for (unsigned i = 0; i < 8; ++i)
+                sha256d_store_be(hash + 4 * i, state[i]);
+            ++done;
+            if (meets_target(hash, work->target)) {
+                record_hit(work, nonce, hash);
+                break;
+            }
+            nonce += stride;
+            continue;
+        }
 #endif
-            compress_midstate_scalar(&work->ctx, w3, second);
-        memcpy(state, sha256d_initial_state, sizeof(state));
-        work->compress(state, second);
-        for (unsigned i = 0; i < 8; ++i)
-            sha256d_store_be(hash + 4 * i, state[i]);
-
+        compress_midstate_scalar(&work->ctx, w3, second);
         ++done;
-        if (meets_target(hash, work->target)) {
+        if (compress_second_scalar_check(second, target_top, hash) &&
+            meets_target(hash, work->target)) {
             record_hit(work, nonce, hash);
             break;
         }

@@ -3,12 +3,15 @@
 
 #include "sha256d.h"
 
+#include <stdatomic.h>
+
 #if defined(__ELF__)
 #define SHA256D_HIDDEN __attribute__((visibility("hidden")))
 #else
 #define SHA256D_HIDDEN
 #endif
 #define SHA256D_LANES 4
+#define SHA256D_NEON_WIDE_LANES 8
 
 extern SHA256D_HIDDEN const uint32_t sha256d_round_constants[64];
 extern SHA256D_HIDDEN const uint32_t sha256d_initial_state[8];
@@ -24,6 +27,10 @@ struct sha256d_midstate_ctx {
     uint32_t w17;
     uint32_t w18_base;
     uint32_t w19_base;
+    uint32_t w16_k16;
+    uint32_t w17_k17;
+    uint32_t w31_base;
+    uint32_t w32_base;
 };
 
 #if defined(__aarch64__)
@@ -37,9 +44,13 @@ SHA256D_HIDDEN void sha256d_compress_midstate_crypto(const struct sha256d_midsta
 SHA256D_HIDDEN void sha256d_nonces2_crypto(const struct sha256d_midstate_ctx *ctx,
                                            uint32_t nonce, uint32_t stride,
                                            uint8_t hashes[2][32]);
-SHA256D_HIDDEN void sha256d_nonces_neon(const struct sha256d_midstate_ctx *ctx,
-                                        uint32_t nonce, uint32_t stride,
-                                        uint8_t hashes[SHA256D_LANES][32]);
+SHA256D_HIDDEN uint64_t sha256d_scan_neon(const struct sha256d_midstate_ctx *ctx,
+                                          uint32_t nonce, uint32_t count,
+                                          uint32_t stride,
+                                          const uint8_t target[32],
+                                          const atomic_bool *stop_flag,
+                                          int *hit, uint32_t *hit_nonce,
+                                          uint8_t hit_hash[32]);
 #endif
 
 static inline uint32_t sha256d_rotr(uint32_t value, unsigned bits)
