@@ -17,6 +17,7 @@ UNITTEST_MODULES = [
     "tools.test_vectors",
     "tools.test_stratum",
     "tools.test_native_hash",
+    "tools.test_display",
 ]
 
 

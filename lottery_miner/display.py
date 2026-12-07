@@ -162,6 +162,26 @@ def _draw_screen(
     draw.text((0, 48), f"{OLED_SHARES_LABEL} {shares}  {OLED_DEVICE_NAME}", fill=255)
 
 
+def render_oled_frame(draw, device, stats: dict) -> None:
+    """Render one OLED frame from a live-stats dict without requiring I2C."""
+    hash_rate_khs = float(stats.get("hps", 0.0)) / 1000.0
+    temp_c = float(stats.get("temp_c", 0.0))
+    if temp_c <= 0.0:
+        temp_c = get_pi_stats().cpu_temp_c
+    shares = int(stats.get("shares", 0))
+    paused = bool(stats.get("paused", False))
+    thermal = bool(stats.get("thermal_pause", False))
+    _draw_screen(
+        draw,
+        device,
+        hash_rate_khs,
+        temp_c,
+        shares,
+        paused=paused,
+        thermal=thermal,
+    )
+
+
 
 
 
@@ -245,24 +265,8 @@ class OledDisplay:
 
                 stats = self._get_live_stats()
 
-                hash_rate = stats.get("hps", 0.0) / 1000.0
-
-                temp = float(stats.get("temp_c", 0.0))
-
-                if temp <= 0.0:
-
-                    temp = get_pi_stats().cpu_temp_c
-
-                shares = stats.get("shares", 0)
-
-                paused = bool(stats.get("paused", False))
-                thermal = bool(stats.get("thermal_pause", False))
-
                 with self._draw_canvas(self._screen) as draw:
-                    _draw_screen(
-                        draw, self._screen, hash_rate, temp, shares,
-                        paused=paused, thermal=thermal,
-                    )
+                    render_oled_frame(draw, self._screen, stats)
 
             except Exception:
 

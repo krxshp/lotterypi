@@ -111,6 +111,35 @@ def _frame(t: float, n: int, hot: bool, share_pulse: float) -> list[tuple[int, i
     return colors
 
 
+def map_status_to_neo_stats(stats: dict) -> dict:
+    """Map a status.json payload into the live-stats dict read by NeoPixelRing."""
+    paused = bool(stats.get("mining_paused", False))
+    temp_c = float(stats.get("cpu_temp_c", 0.0))
+    return {
+        "hps": 0.0 if paused else float(stats.get("hashes_per_second", 0.0)),
+        "temp_c": temp_c,
+        "shares": int(stats.get("pool_shares_accepted", 0)),
+        "paused": paused,
+        "hot": temp_c >= TEMP_WARN_C,
+    }
+
+
+def step_ring_state(
+    stats: dict, last_shares: int, share_pulse: float
+) -> tuple[bool, int, float]:
+    """Update hot flag and decaying share pulse from one live-stats sample."""
+    temp = float(stats.get("temp_c", 0.0))
+    shares = int(stats.get("shares", 0))
+    hot = temp >= TEMP_WARN_C
+
+    if shares > last_shares:
+        share_pulse = 1.0
+        last_shares = shares
+    share_pulse *= 0.92
+
+    return hot, last_shares, share_pulse
+
+
 class NeoPixelRing:
     """Background thread driving one or more WS2812 strips (ring + Freenove)."""
 
@@ -192,14 +221,9 @@ class NeoPixelRing:
         try:
             while self._running:
                 stats = self._get_live_stats()
-                temp = stats.get("temp_c", 0.0)
-                shares = int(stats.get("shares", 0))
-                hot = temp >= TEMP_WARN_C
-
-                if shares > self._last_shares:
-                    self._share_pulse = 1.0
-                    self._last_shares = shares
-                self._share_pulse *= 0.92
+                hot, self._last_shares, self._share_pulse = step_ring_state(
+                    stats, self._last_shares, self._share_pulse
+                )
 
                 t = time.monotonic() - start
                 for strip, n in self._strips:
@@ -226,19 +250,13 @@ class NeoPixelRing:
 # --- NeoPixel daemon (systemd: python3 -m lottery_miner.neopixel_ring) ---
 
 
-def _neo_live_stats() -> dict:
-    status_file = Path(__file__).resolve().parent.parent / "status.json"
+def _neo_live_stats(status_file: Path | None = None) -> dict:
+    path = status_file or (Path(__file__).resolve().parent.parent / "status.json")
     try:
-        stats = json.loads(status_file.read_text(encoding="utf-8"))
+        stats = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         stats = {}
-    paused = stats.get("mining_paused", False)
-    return {
-        "hps": 0 if paused else stats.get("hashes_per_second", 0),
-        "temp_c": stats.get("cpu_temp_c", 0),
-        "shares": stats.get("pool_shares_accepted", 0),
-        "paused": paused,
-    }
+    return map_status_to_neo_stats(stats)
 
 
 def run_neo_daemon() -> None:

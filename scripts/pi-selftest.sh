@@ -20,8 +20,9 @@ Run the Lottery Pi self-test from the repository root:
   1. Build the native C SHA-256d hasher (make -C native CC=gcc)
   2. Run native C tests (make -C native CC=gcc test)
   3. Run Python unit tests (vectors, Stratum, native hasher)
-  4. Run short C and Python benchmarks (unless --skip-bench is given)
-  5. Probe optional Pi hardware (temperature, status.json, OLED, NeoPixel)
+  4. Run software-only OLED display and NeoPixel ring unit tests
+  5. Run short C and Python benchmarks (unless --skip-bench is given)
+  6. Probe optional Pi hardware (temperature, status.json, OLED, NeoPixel)
 
 Options:
   --skip-bench    Skip native C and Python hashrate benchmarks
@@ -73,6 +74,7 @@ NATIVE_BUILT=0
 ST_BUILD="SKIP";   NOTE_BUILD=""
 ST_CTEST="SKIP";   NOTE_CTEST=""
 ST_PYTEST="SKIP";  NOTE_PYTEST=""
+ST_DISPLAY="SKIP"; NOTE_DISPLAY=""
 ST_CBENCH="SKIP";  NOTE_CBENCH=""
 ST_PYBENCH="SKIP"; NOTE_PYBENCH=""
 
@@ -93,7 +95,7 @@ fi
 # ---------------------------------------------------------------------------
 # 1. Build native hasher
 # ---------------------------------------------------------------------------
-printf '\n--- [1/5] Build native hasher ---\n'
+printf '\n--- [1/6] Build native hasher ---\n'
 if command -v make >/dev/null 2>&1 && command -v gcc >/dev/null 2>&1; then
     # Clean first so a leftover aarch64 or host build cannot be reused on the wrong machine.
     if make -C native CC=gcc clean all; then
@@ -119,7 +121,7 @@ fi
 # ---------------------------------------------------------------------------
 # 2. Native C unit tests
 # ---------------------------------------------------------------------------
-printf '\n--- [2/5] Native C tests ---\n'
+printf '\n--- [2/6] Native C tests ---\n'
 if [ "$NATIVE_BUILT" -eq 1 ]; then
     if make -C native CC=gcc test; then
         ST_CTEST="PASS"
@@ -142,7 +144,7 @@ fi
 # ---------------------------------------------------------------------------
 # 3. Python unit tests
 # ---------------------------------------------------------------------------
-printf '\n--- [3/5] Python unit tests ---\n'
+printf '\n--- [3/6] Python unit tests ---\n'
 if [ -n "$PYTHON" ]; then
     if "$PYTHON" -m unittest tools.test_vectors tools.test_stratum tools.test_native_hash -v; then
         ST_PYTEST="PASS"
@@ -159,9 +161,28 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 4. Native C benchmark
+# 4. Software-only display and NeoPixel tests (no hardware required)
 # ---------------------------------------------------------------------------
-printf '\n--- [4/5] Native C benchmark ---\n'
+printf '\n--- [4/6] Display and NeoPixel software tests ---\n'
+if [ -n "$PYTHON" ]; then
+    if "$PYTHON" -m unittest tools.test_display -v; then
+        ST_DISPLAY="PASS"
+    else
+        ST_DISPLAY="FAIL"
+        NOTE_DISPLAY="tools.test_display failed"
+        SW_FAIL=1
+    fi
+else
+    ST_DISPLAY="FAIL"
+    NOTE_DISPLAY="python3/python not found in PATH"
+    SW_FAIL=1
+    printf 'FAIL: %s\n' "$NOTE_DISPLAY"
+fi
+
+# ---------------------------------------------------------------------------
+# 5. Native C benchmark
+# ---------------------------------------------------------------------------
+printf '\n--- [5/6] Native C benchmark ---\n'
 if [ "$SKIP_BENCH" -eq 1 ]; then
     ST_CBENCH="SKIP"
     NOTE_CBENCH="--skip-bench"
@@ -186,9 +207,9 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 5. Python vs C benchmark
+# 6. Python vs C benchmark
 # ---------------------------------------------------------------------------
-printf '\n--- [5/5] Python bench_hash ---\n'
+printf '\n--- [6/6] Python bench_hash ---\n'
 if [ "$SKIP_BENCH" -eq 1 ]; then
     ST_PYBENCH="SKIP"
     NOTE_PYBENCH="--skip-bench"
@@ -428,6 +449,7 @@ printf '\n=== Summary ===\n'
 print_row "$ST_BUILD"   "native build"       "$NOTE_BUILD"
 print_row "$ST_CTEST"   "native C tests"     "$NOTE_CTEST"
 print_row "$ST_PYTEST"  "python unit tests"  "$NOTE_PYTEST"
+print_row "$ST_DISPLAY" "display/ring tests" "$NOTE_DISPLAY"
 print_row "$ST_CBENCH"  "native C bench"     "$NOTE_CBENCH"
 print_row "$ST_PYBENCH" "python bench_hash"  "$NOTE_PYBENCH"
 print_row "$HW_TEMP"    "hw: vcgencmd temp"  "$NOTE_HW_TEMP"
