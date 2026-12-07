@@ -1,6 +1,11 @@
 #include "sha256d_internal.h"
 
+#if defined(_WIN32)
+#include <process.h>
+#include <windows.h>
+#else
 #include <pthread.h>
+#endif
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -35,29 +40,20 @@ const uint32_t sha256d_initial_state[8] = {
     0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
 };
 
-static uint32_t rotate_right(uint32_t value, unsigned bits)
-{
-    return (value >> bits) | (value << (32 - bits));
-}
-
 static void compress_scalar(uint32_t state[8], const uint32_t block[16])
 {
     uint32_t w[64];
     memcpy(w, block, 16 * sizeof(*w));
-    for (unsigned i = 16; i < 64; ++i) {
-        uint32_t x = w[i - 15], y = w[i - 2];
-        uint32_t s0 = rotate_right(x, 7) ^ rotate_right(x, 18) ^ (x >> 3);
-        uint32_t s1 = rotate_right(y, 17) ^ rotate_right(y, 19) ^ (y >> 10);
-        w[i] = w[i - 16] + s0 + w[i - 7] + s1;
-    }
+    for (unsigned i = 16; i < 64; ++i)
+        w[i] = w[i - 16] + sha256d_sigma0(w[i - 15]) + w[i - 7] + sha256d_sigma1(w[i - 2]);
 
     uint32_t a = state[0], b = state[1], c = state[2], d = state[3];
     uint32_t e = state[4], f = state[5], g = state[6], h = state[7];
     for (unsigned i = 0; i < 64; ++i) {
-        uint32_t sum1 = rotate_right(e, 6) ^ rotate_right(e, 11) ^ rotate_right(e, 25);
+        uint32_t sum1 = sha256d_rotr(e, 6) ^ sha256d_rotr(e, 11) ^ sha256d_rotr(e, 25);
         uint32_t choose = (e & f) ^ (~e & g);
         uint32_t t1 = h + sum1 + choose + sha256d_round_constants[i] + w[i];
-        uint32_t sum0 = rotate_right(a, 2) ^ rotate_right(a, 13) ^ rotate_right(a, 22);
+        uint32_t sum0 = sha256d_rotr(a, 2) ^ sha256d_rotr(a, 13) ^ sha256d_rotr(a, 22);
         uint32_t majority = (a & b) | ((a | b) & c);
         h = g;
         g = f;
@@ -77,6 +73,119 @@ static void compress_scalar(uint32_t state[8], const uint32_t block[16])
     state[5] += f;
     state[6] += g;
     state[7] += h;
+}
+
+static void init_midstate_ctx(struct sha256d_midstate_ctx *ctx,
+                              const uint32_t midstate[8],
+                              const uint8_t tail[16])
+{
+    uint32_t w[3];
+    for (unsigned i = 0; i < 3; ++i)
+        w[i] = sha256d_load_be(tail + 4 * i);
+
+    memcpy(ctx->midstate, midstate, sizeof(ctx->midstate));
+
+    uint32_t a = midstate[0], b = midstate[1], c = midstate[2], d = midstate[3];
+    uint32_t e = midstate[4], f = midstate[5], g = midstate[6], h = midstate[7];
+    for (unsigned i = 0; i < 3; ++i) {
+        uint32_t sum1 = sha256d_rotr(e, 6) ^ sha256d_rotr(e, 11) ^ sha256d_rotr(e, 25);
+        uint32_t choose = (e & f) ^ (~e & g);
+        uint32_t t1 = h + sum1 + choose + sha256d_round_constants[i] + w[i];
+        uint32_t sum0 = sha256d_rotr(a, 2) ^ sha256d_rotr(a, 13) ^ sha256d_rotr(a, 22);
+        uint32_t majority = (a & b) | ((a | b) & c);
+        h = g;
+        g = f;
+        f = e;
+        e = d + t1;
+        d = c;
+        c = b;
+        b = a;
+        a = t1 + sum0 + majority;
+    }
+    ctx->state3[0] = a;
+    ctx->state3[1] = b;
+    ctx->state3[2] = c;
+    ctx->state3[3] = d;
+    ctx->state3[4] = e;
+    ctx->state3[5] = f;
+    ctx->state3[6] = g;
+    ctx->state3[7] = h;
+
+    /* Round 3 depends on W[3] only through t1 = r3_t1_base + W[3]. */
+    uint32_t sum1 = sha256d_rotr(e, 6) ^ sha256d_rotr(e, 11) ^ sha256d_rotr(e, 25);
+    uint32_t choose = (e & f) ^ (~e & g);
+    uint32_t r3_t1_base = h + sum1 + choose + sha256d_round_constants[3];
+    uint32_t sum0 = sha256d_rotr(a, 2) ^ sha256d_rotr(a, 13) ^ sha256d_rotr(a, 22);
+    uint32_t majority = (a & b) | ((a | b) & c);
+    ctx->r3_e_base = d + r3_t1_base;
+    ctx->r3_a_base = r3_t1_base + sum0 + majority;
+
+    /* W[4] = 0x80000000, W[5..14] = 0, W[15] = 640. */
+    ctx->w16 = w[0] + sha256d_sigma0(w[1]);
+    ctx->w17 = w[1] + sha256d_sigma0(w[2]) + sha256d_sigma1(640);
+    ctx->w18_base = w[2] + sha256d_sigma1(ctx->w16);
+    ctx->w19_base = sha256d_sigma0(UINT32_C(0x80000000)) + sha256d_sigma1(ctx->w17);
+}
+
+static void compress_midstate_scalar(const struct sha256d_midstate_ctx *ctx,
+                                     uint32_t w3, uint32_t out[8])
+{
+    uint32_t w[64];
+    w[3] = w3;
+    w[4] = UINT32_C(0x80000000);
+    w[5] = 0; w[6] = 0; w[7] = 0; w[8] = 0; w[9] = 0;
+    w[10] = 0; w[11] = 0; w[12] = 0; w[13] = 0; w[14] = 0;
+    w[15] = 640;
+    w[16] = ctx->w16;
+    w[17] = ctx->w17;
+    w[18] = ctx->w18_base + sha256d_sigma0(w3);
+    w[19] = w3 + ctx->w19_base;
+    w[20] = UINT32_C(0x80000000) + sha256d_sigma1(w[18]);
+    w[21] = sha256d_sigma1(w[19]);
+    w[22] = 640 + sha256d_sigma1(w[20]);
+    w[23] = w[16] + sha256d_sigma1(w[21]);
+    w[24] = w[17] + sha256d_sigma1(w[22]);
+    w[25] = w[18] + sha256d_sigma1(w[23]);
+    w[26] = w[19] + sha256d_sigma1(w[24]);
+    w[27] = w[20] + sha256d_sigma1(w[25]);
+    w[28] = w[21] + sha256d_sigma1(w[26]);
+    w[29] = w[22] + sha256d_sigma1(w[27]);
+    for (unsigned i = 30; i < 64; ++i)
+        w[i] = w[i - 16] + sha256d_sigma0(w[i - 15]) + w[i - 7] + sha256d_sigma1(w[i - 2]);
+
+    uint32_t a = ctx->r3_a_base + w3;
+    uint32_t b = ctx->state3[0];
+    uint32_t c = ctx->state3[1];
+    uint32_t d = ctx->state3[2];
+    uint32_t e = ctx->r3_e_base + w3;
+    uint32_t f = ctx->state3[4];
+    uint32_t g = ctx->state3[5];
+    uint32_t h = ctx->state3[6];
+
+    for (unsigned i = 4; i < 64; ++i) {
+        uint32_t sum1 = sha256d_rotr(e, 6) ^ sha256d_rotr(e, 11) ^ sha256d_rotr(e, 25);
+        uint32_t choose = (e & f) ^ (~e & g);
+        uint32_t t1 = h + sum1 + choose + sha256d_round_constants[i] + w[i];
+        uint32_t sum0 = sha256d_rotr(a, 2) ^ sha256d_rotr(a, 13) ^ sha256d_rotr(a, 22);
+        uint32_t majority = (a & b) | ((a | b) & c);
+        h = g;
+        g = f;
+        f = e;
+        e = d + t1;
+        d = c;
+        c = b;
+        b = a;
+        a = t1 + sum0 + majority;
+    }
+
+    out[0] = ctx->midstate[0] + a;
+    out[1] = ctx->midstate[1] + b;
+    out[2] = ctx->midstate[2] + c;
+    out[3] = ctx->midstate[3] + d;
+    out[4] = ctx->midstate[4] + e;
+    out[5] = ctx->midstate[5] + f;
+    out[6] = ctx->midstate[6] + g;
+    out[7] = ctx->midstate[7] + h;
 }
 
 int sha256d_best_impl(void)
@@ -191,9 +300,8 @@ void sha256d_midstate_from_header(const uint8_t header[80], uint32_t midstate[8]
 }
 
 struct scan_work {
-    const uint32_t *midstate;
+    struct sha256d_midstate_ctx ctx;
     const uint8_t *target;
-    uint32_t block[16];
     int impl;
     sha256d_compress_fn compress;
     atomic_bool found;
@@ -205,15 +313,10 @@ static void init_scan(struct scan_work *work, const uint32_t midstate[8],
                       const uint8_t tail[16], const uint8_t target[32], int impl,
                       uint32_t *found_nonce, uint8_t found_hash[32])
 {
-    work->midstate = midstate;
+    init_midstate_ctx(&work->ctx, midstate, tail);
     work->target = target;
     work->impl = available_impl(impl);
     work->compress = work->impl == SHA256D_IMPL_NEON ? compress_scalar : compressor(work->impl);
-    memset(work->block, 0, sizeof(work->block));
-    for (unsigned i = 0; i < 3; ++i)
-        work->block[i] = sha256d_load_be(tail + 4 * i);
-    work->block[4] = UINT32_C(0x80000000);
-    work->block[15] = 640;
     atomic_init(&work->found, false);
     work->found_nonce = found_nonce;
     work->found_hash = found_hash;
@@ -243,10 +346,9 @@ static void record_hit(struct scan_work *work, uint32_t nonce, const uint8_t has
 static uint64_t scan_range(struct scan_work *work, uint32_t nonce,
                            uint32_t count, uint32_t stride)
 {
-    uint32_t block[16], second[16] = {0};
+    uint32_t second[16] = {0};
     uint64_t done = 0;
 
-    memcpy(block, work->block, sizeof(block));
     second[8] = UINT32_C(0x80000000);
     second[15] = 256;
 
@@ -254,7 +356,7 @@ static uint64_t scan_range(struct scan_work *work, uint32_t nonce,
 #if defined(__aarch64__)
         if (work->impl == SHA256D_IMPL_NEON && count - done >= SHA256D_LANES) {
             uint8_t hashes[SHA256D_LANES][32];
-            sha256d_nonces_neon(work->midstate, block, nonce, stride, hashes);
+            sha256d_nonces_neon(&work->ctx, nonce, stride, hashes);
             done += SHA256D_LANES;
             for (unsigned lane = 0; lane < SHA256D_LANES; ++lane) {
                 if (meets_target(hashes[lane], work->target)) {
@@ -268,9 +370,13 @@ static uint64_t scan_range(struct scan_work *work, uint32_t nonce,
 #endif
         uint32_t state[8];
         uint8_t hash[32];
-        block[3] = sha256d_swap_word(nonce);
-        memcpy(second, work->midstate, sizeof(state));
-        work->compress(second, block);
+        uint32_t w3 = sha256d_swap_word(nonce);
+#if defined(__aarch64__)
+        if (work->impl == SHA256D_IMPL_ARMV8_CRYPTO)
+            sha256d_compress_midstate_crypto(&work->ctx, w3, second);
+        else
+#endif
+            compress_midstate_scalar(&work->ctx, w3, second);
         memcpy(state, sha256d_initial_state, sizeof(state));
         work->compress(state, second);
         for (unsigned i = 0; i < 8; ++i)
@@ -300,15 +406,28 @@ struct scan_thread {
     struct scan_work *work;
     uint32_t start, count, stride;
     uint64_t done;
+#if defined(_WIN32)
+    HANDLE id;
+#else
     pthread_t id;
+#endif
 };
 
+#if defined(_WIN32)
+static unsigned __stdcall scan_worker_win(void *arg)
+{
+    struct scan_thread *thread = arg;
+    thread->done = scan_range(thread->work, thread->start, thread->count, thread->stride);
+    return 0;
+}
+#else
 static void *scan_worker(void *arg)
 {
     struct scan_thread *thread = arg;
     thread->done = scan_range(thread->work, thread->start, thread->count, thread->stride);
     return NULL;
 }
+#endif
 
 uint64_t sha256d_scan_threaded(const uint32_t midstate[8], const uint8_t tail[16],
                                uint32_t nonce_start, uint32_t count,
@@ -336,6 +455,25 @@ uint64_t sha256d_scan_threaded(const uint32_t midstate[8], const uint8_t tail[16
     }
 
     uint32_t launched = 1;
+#if defined(_WIN32)
+    while (launched < workers) {
+        uintptr_t handle = _beginthreadex(NULL, 0, scan_worker_win, &threads[launched], 0, NULL);
+        if (handle == 0)
+            break;
+        threads[launched].id = (HANDLE)handle;
+        ++launched;
+    }
+
+    threads[0].done = scan_range(threads[0].work, threads[0].start,
+                                 threads[0].count, threads[0].stride);
+    for (uint32_t t = launched; t < workers; ++t)
+        threads[t].done = scan_range(threads[t].work, threads[t].start,
+                                     threads[t].count, threads[t].stride);
+    for (uint32_t t = 1; t < launched; ++t) {
+        WaitForSingleObject(threads[t].id, INFINITE);
+        CloseHandle(threads[t].id);
+    }
+#else
     while (launched < workers &&
            pthread_create(&threads[launched].id, NULL, scan_worker, &threads[launched]) == 0)
         ++launched;
@@ -345,6 +483,7 @@ uint64_t sha256d_scan_threaded(const uint32_t midstate[8], const uint8_t tail[16
         scan_worker(&threads[t]);
     for (uint32_t t = 1; t < launched; ++t)
         pthread_join(threads[t].id, NULL);
+#endif
 
     uint64_t done = 0;
     for (uint32_t t = 0; t < workers; ++t)

@@ -7,7 +7,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(_WIN32)
+#include <windows.h>
+#else
 #include <time.h>
+#endif
 
 static int cpuinfo_mentions_qemu(void)
 {
@@ -48,24 +52,40 @@ static const char *run_environment(void)
 #endif
 }
 
+static double monotonic_seconds(void)
+{
+#if defined(_WIN32)
+    LARGE_INTEGER freq, counter;
+    if (!QueryPerformanceFrequency(&freq) || !QueryPerformanceCounter(&counter) ||
+        freq.QuadPart <= 0)
+        return -1.0;
+    return (double)counter.QuadPart / (double)freq.QuadPart;
+#else
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+        return -1.0;
+    return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+#endif
+}
+
 static int bench(int impl, int threads, uint32_t count, const uint32_t midstate[8],
                  const uint8_t tail[16])
 {
-    struct timespec start, end;
     uint8_t target[32] = {0}, hash[32];
     uint32_t nonce;
-    if (clock_gettime(CLOCK_MONOTONIC, &start) != 0) {
-        perror("clock_gettime");
+    double start = monotonic_seconds();
+    if (start < 0.0) {
+        fprintf(stderr, "monotonic clock unavailable\n");
         return 0;
     }
     uint64_t done = sha256d_scan_threaded(midstate, tail, 0, count, target, impl,
                                           threads, &nonce, hash);
-    if (clock_gettime(CLOCK_MONOTONIC, &end) != 0) {
-        perror("clock_gettime");
+    double end = monotonic_seconds();
+    if (end < 0.0) {
+        fprintf(stderr, "monotonic clock unavailable\n");
         return 0;
     }
-    double elapsed = (double)(end.tv_sec - start.tv_sec) +
-                     (double)(end.tv_nsec - start.tv_nsec) * 1e-9;
+    double elapsed = end - start;
     if (done != count || nonce != UINT32_MAX || elapsed <= 0) {
         fprintf(stderr, "%s (%d threads): invalid benchmark run\n", sha256d_impl_name(impl), threads);
         return 0;

@@ -4,8 +4,12 @@ CC = aarch64-linux-gnu-gcc
 endif
 
 CFLAGS ?= -O3 -std=c11 -Wall -Wextra -fPIC
-CC_MACHINE := $(shell $(CC) -dumpmachine 2>/dev/null)
+CC_MACHINE := $(shell $(CC) -dumpmachine)
+ifeq ($(OS),Windows_NT)
+HOST_MACHINE := windows
+else
 HOST_MACHINE := $(shell uname -m)
+endif
 
 OBJECTS := sha256d.o
 ifneq ($(filter aarch64% arm64%,$(CC_MACHINE)),)
@@ -22,20 +26,32 @@ RUNNER ?= SHA256D_QEMU=1 $(QEMU) $(if $(strip $(QEMU_LD_PREFIX)),-L "$(QEMU_LD_P
 endif
 endif
 
+IS_MINGW := $(filter %mingw32 %mingw64,$(CC_MACHINE))
+ifneq ($(IS_MINGW),)
+CFLAGS := $(filter-out -fPIC,$(CFLAGS))
+PTHREAD_FLAGS :=
+RPATH_FLAGS :=
+LINK_LIB := $(OBJECTS)
+else
+PTHREAD_FLAGS := -pthread
+RPATH_FLAGS := -L. -lsha256d -Wl,-rpath,'$$ORIGIN'
+LINK_LIB := libsha256d.so
+endif
+
 .PHONY: all test bench clean
 all: libsha256d.so test_sha256d bench_sha256d
 
 libsha256d.so: $(OBJECTS)
-	$(CC) $(LDFLAGS) -shared -o $@ $^ -pthread $(LDLIBS)
+	$(CC) $(LDFLAGS) -shared -o $@ $^ $(PTHREAD_FLAGS) $(LDLIBS)
 
-test_sha256d: test_sha256d.o libsha256d.so
-	$(CC) $(LDFLAGS) -o $@ $< -L. -lsha256d -Wl,-rpath,'$$ORIGIN' -pthread $(LDLIBS)
+test_sha256d: test_sha256d.o $(LINK_LIB)
+	$(CC) $(LDFLAGS) -o $@ $< $(if $(IS_MINGW),$(OBJECTS),$(RPATH_FLAGS)) $(PTHREAD_FLAGS) $(LDLIBS)
 
-bench_sha256d: bench_sha256d.o libsha256d.so
-	$(CC) $(LDFLAGS) -o $@ $< -L. -lsha256d -Wl,-rpath,'$$ORIGIN' -pthread $(LDLIBS)
+bench_sha256d: bench_sha256d.o $(LINK_LIB)
+	$(CC) $(LDFLAGS) -o $@ $< $(if $(IS_MINGW),$(OBJECTS),$(RPATH_FLAGS)) $(PTHREAD_FLAGS) $(LDLIBS)
 
 %.o: %.c sha256d.h
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(ARCH_FLAGS) -pthread -c -o $@ $<
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(ARCH_FLAGS) $(PTHREAD_FLAGS) -c -o $@ $<
 
 $(OBJECTS): sha256d_internal.h
 

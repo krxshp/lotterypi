@@ -15,16 +15,44 @@ extern SHA256D_HIDDEN const uint32_t sha256d_initial_state[8];
 
 typedef void (*sha256d_compress_fn)(uint32_t state[8], const uint32_t block[16]);
 
+struct sha256d_midstate_ctx {
+    uint32_t midstate[8];
+    uint32_t state3[8];
+    uint32_t r3_a_base;
+    uint32_t r3_e_base;
+    uint32_t w16;
+    uint32_t w17;
+    uint32_t w18_base;
+    uint32_t w19_base;
+};
+
 #if defined(__aarch64__)
 SHA256D_HIDDEN void sha256d_compress_neon(uint32_t state[8],
                                           const uint32_t block[16]);
 SHA256D_HIDDEN void sha256d_compress_crypto(uint32_t state[8],
                                             const uint32_t block[16]);
-SHA256D_HIDDEN void sha256d_nonces_neon(const uint32_t midstate[8],
-                                        const uint32_t block[16],
+SHA256D_HIDDEN void sha256d_compress_midstate_crypto(const struct sha256d_midstate_ctx *ctx,
+                                                     uint32_t w3_word,
+                                                     uint32_t out[8]);
+SHA256D_HIDDEN void sha256d_nonces_neon(const struct sha256d_midstate_ctx *ctx,
                                         uint32_t nonce, uint32_t stride,
                                         uint8_t hashes[SHA256D_LANES][32]);
 #endif
+
+static inline uint32_t sha256d_rotr(uint32_t value, unsigned bits)
+{
+    return (value >> bits) | (value << (32 - bits));
+}
+
+static inline uint32_t sha256d_sigma0(uint32_t x)
+{
+    return sha256d_rotr(x, 7) ^ sha256d_rotr(x, 18) ^ (x >> 3);
+}
+
+static inline uint32_t sha256d_sigma1(uint32_t x)
+{
+    return sha256d_rotr(x, 17) ^ sha256d_rotr(x, 19) ^ (x >> 10);
+}
 
 static inline uint32_t sha256d_load_be(const uint8_t bytes[4])
 {

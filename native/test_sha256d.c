@@ -139,6 +139,128 @@ static void check_scans(int impl, const uint8_t header[80], const uint8_t expect
     require(memcmp(hash, last_hash, sizeof(hash)) == 0, impl, "winning thread nonce and digest agree");
 }
 
+static void set_header_nonce(uint8_t header[80], uint32_t nonce)
+{
+    for (unsigned i = 0; i < 4; ++i)
+        header[76 + i] = (uint8_t)(nonce >> (8 * i));
+}
+
+static void target_from_digest(const uint8_t digest[32], uint8_t target[32])
+{
+    for (unsigned i = 0; i < 32; ++i)
+        target[i] = digest[31 - i];
+}
+
+static void check_scan_vectors_for_header(int impl, const uint8_t base_header[80])
+{
+    static const uint32_t nonces[] = {
+        UINT32_C(0),
+        UINT32_C(1),
+        UINT32_C(2),
+        UINT32_C(3),
+        UINT32_C(4),
+        UINT32_C(7),
+        UINT32_C(255),
+        UINT32_C(256),
+        UINT32_C(65535),
+        UINT32_C(0x12345678),
+        UINT32_C(0x80000000),
+        UINT32_C(2083236888),
+        UINT32_C(2083236889),
+        UINT32_C(2083236892),
+        UINT32_C(2083236893),
+        UINT32_C(2083236894),
+        UINT32_C(2083236897),
+        UINT32_C(2083236898),
+        UINT32_C(0xFFFFFFFB),
+        UINT32_C(0xFFFFFFFC),
+        UINT32_C(0xFFFFFFFE),
+        UINT32_C(0xFFFFFFFF),
+    };
+    uint32_t midstate[8];
+    uint8_t tail[16], max_target[32];
+    sha256d_midstate_from_header(base_header, midstate, tail);
+    memset(max_target, 0xff, sizeof(max_target));
+
+    for (size_t i = 0; i < sizeof(nonces) / sizeof(*nonces); ++i) {
+        uint8_t header[80], ref_hash[32], scalar_hash[32], scan_hash[32];
+        uint32_t found_nonce = 0;
+        memcpy(header, base_header, sizeof(header));
+        set_header_nonce(header, nonces[i]);
+        sha256d_hash_impl(SHA256D_IMPL_SCALAR, header, sizeof(header), scalar_hash);
+        sha256d_hash_impl(impl, header, sizeof(header), ref_hash);
+        require(memcmp(ref_hash, scalar_hash, sizeof(ref_hash)) == 0,
+                impl, "reconstructed header hash matches scalar");
+
+        uint64_t done = sha256d_scan(midstate, tail, nonces[i], 1, 1, max_target,
+                                     impl, &found_nonce, scan_hash);
+        require(done == 1 && found_nonce == nonces[i] &&
+                memcmp(scan_hash, ref_hash, sizeof(scan_hash)) == 0,
+                impl, "scan digest matches sha256d_hash_impl");
+    }
+}
+
+static void check_cross_impl_ranges(const uint8_t genesis[80],
+                                    const uint8_t alt_header[80],
+                                    int has_neon, int has_crypto)
+{
+    static const struct {
+        int use_alt;
+        uint32_t start;
+        uint32_t count;
+        uint32_t stride;
+        uint32_t win_offset;
+    } cases[] = {
+        {0, UINT32_C(2083236888), 12, 1, 5},
+        {0, UINT32_C(2083236881), 8, 4, 3},
+        {0, UINT32_C(0), 10, 1, 6},
+        {0, UINT32_C(0), 10, 4, 5},
+        {0, UINT32_C(0xFFFFFFFA), 12, 1, 5},
+        {0, UINT32_C(0xFFFFFFF3), 8, 4, 3},
+        {1, UINT32_C(100), 11, 1, 7},
+        {1, UINT32_C(100), 11, 4, 6},
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
+        const uint8_t *base = cases[i].use_alt ? alt_header : genesis;
+        uint32_t midstate[8], ref_nonce = 0;
+        uint8_t tail[16], target[32], win_header[80], win_digest[32], ref_hash[32];
+        uint32_t target_nonce = cases[i].start + cases[i].win_offset * cases[i].stride;
+
+        sha256d_midstate_from_header(base, midstate, tail);
+        memcpy(win_header, base, sizeof(win_header));
+        set_header_nonce(win_header, target_nonce);
+        sha256d_hash_impl(SHA256D_IMPL_SCALAR, win_header, sizeof(win_header), win_digest);
+        target_from_digest(win_digest, target);
+
+        memset(ref_hash, 0xa5, sizeof(ref_hash));
+        uint64_t ref_done = sha256d_scan(midstate, tail, cases[i].start, cases[i].count,
+                                         cases[i].stride, target, SHA256D_IMPL_SCALAR,
+                                         &ref_nonce, ref_hash);
+        require(ref_done > 0 && ref_done <= cases[i].count,
+                SHA256D_IMPL_SCALAR, "short range scan hit");
+        set_header_nonce(win_header, ref_nonce);
+        sha256d_hash_impl(SHA256D_IMPL_SCALAR, win_header, sizeof(win_header), win_digest);
+        require(memcmp(ref_hash, win_digest, sizeof(ref_hash)) == 0,
+                SHA256D_IMPL_SCALAR, "short range scan digest matches hash");
+
+        for (int impl = SHA256D_IMPL_NEON; impl <= SHA256D_IMPL_ARMV8_CRYPTO; ++impl) {
+            if ((impl == SHA256D_IMPL_NEON && !has_neon) ||
+                (impl == SHA256D_IMPL_ARMV8_CRYPTO && !has_crypto))
+                continue;
+            uint32_t found_nonce = 0;
+            uint8_t found_hash[32];
+            uint64_t done = sha256d_scan(midstate, tail, cases[i].start, cases[i].count,
+                                         cases[i].stride, target, impl,
+                                         &found_nonce, found_hash);
+            require(done > 0 && done <= cases[i].count &&
+                    found_nonce == ref_nonce &&
+                    memcmp(found_hash, ref_hash, sizeof(found_hash)) == 0,
+                    impl, "short range scan agrees with scalar");
+        }
+    }
+}
+
 int main(void)
 {
     int has_neon = 0, has_crypto = 0;
@@ -151,9 +273,11 @@ int main(void)
                has_neon ? SHA256D_IMPL_NEON : SHA256D_IMPL_SCALAR;
     require(sha256d_best_impl() == best, best, "runtime implementation selection");
 
-    uint8_t header[80], expected[32], actual[32];
+    uint8_t header[80], alt_header[80], expected[32], actual[32];
     decode_hex(genesis_header, header, sizeof(header));
     decode_hex(genesis_digest, expected, sizeof(expected));
+    for (unsigned i = 0; i < sizeof(alt_header); ++i)
+        alt_header[i] = (uint8_t)(i * 37 + 0x5a);
     sha256d_hash(header, sizeof(header), actual);
     require(memcmp(actual, expected, sizeof(actual)) == 0, best, "default genesis hash");
 
@@ -167,7 +291,10 @@ int main(void)
         }
         check_hashes(impl, header);
         check_scans(impl, header, expected);
+        check_scan_vectors_for_header(impl, header);
+        check_scan_vectors_for_header(impl, alt_header);
         printf("%s: passed\n", sha256d_impl_name(impl));
     }
+    check_cross_impl_ranges(header, alt_header, has_neon, has_crypto);
     return EXIT_SUCCESS;
 }
