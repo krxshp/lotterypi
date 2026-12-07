@@ -154,6 +154,7 @@ class MinerStatus:
     pool_difficulty: float = 1.0
     pool_shares_accepted: int = 0
     pool_shares_rejected: int = 0
+    pool_shares_stale: int = 0
     pool_error: str = ""
     pool_job_id: str = ""
     cpu_temp_c: float = 0.0

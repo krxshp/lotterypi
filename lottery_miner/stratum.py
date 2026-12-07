@@ -66,6 +66,7 @@ class StratumClient:
         self._difficulty = 1.0
         self.shares_accepted = 0
         self.shares_rejected = 0
+        self.shares_stale = 0
         self.last_error = ""
         self.connected = False
 
@@ -102,6 +103,7 @@ class StratumClient:
         return msg_id
 
     def _handle_notify(self, params: list) -> None:
+        clean_jobs = bool(params[8]) if len(params) > 8 else False
         with self._job_lock:
             self._job.job_id = params[0]
             self._job.prevhash = params[1]
@@ -111,8 +113,10 @@ class StratumClient:
             self._job.version = params[5]
             self._job.nbits = params[6]
             self._job.ntime = params[7]
-            self._job.clean_jobs = bool(params[8]) if len(params) > 8 else False
+            self._job.clean_jobs = clean_jobs
             self._job.share_target = difficulty_to_target(self._difficulty)
+        if clean_jobs:
+            self.discard_stale_shares(self._share_queue, drop_all=True)
 
     def _handle_set_difficulty(self, params: list) -> None:
         self._difficulty = float(params[0])
@@ -147,8 +151,10 @@ class StratumClient:
             return
 
         if message.get("method") == "mining.notify":
-            self._handle_notify(message.get("params", []))
-            self._emit(pool_job_id=self._job.job_id)
+            params = message.get("params", [])
+            self._handle_notify(params)
+            clean_jobs = bool(params[8]) if len(params) > 8 else False
+            self._emit(pool_job_id=self._job.job_id, pool_clean_jobs=clean_jobs)
             return
 
         if message.get("method") == "mining.set_difficulty":
@@ -271,21 +277,56 @@ class StratumClient:
         self._msg_id = 1
         self.connect()
 
-    def submit_share(self, job_id: str, extranonce2: str, ntime: str, nonce: str) -> None:
-        if not self.connected or not self._authorized:
-            return
+    def discard_stale_shares(
+        self, share_queue: Optional[Queue] = None, drop_all: bool = False
+    ) -> int:
+        queue = self._share_queue if share_queue is None else share_queue
         current_job = self.get_job_snapshot().get("job_id")
-        if current_job and job_id != current_job:
-            return
+        dropped = 0
+        kept = []
+        while True:
+            try:
+                share = queue.get_nowait()
+            except Empty:
+                break
+            if drop_all or not current_job or share.get("job_id") != current_job:
+                dropped += 1
+            else:
+                kept.append(share)
+        for share in kept:
+            queue.put(share)
+        if dropped:
+            with self._job_lock:
+                self.shares_stale += dropped
+                stale = self.shares_stale
+            self._emit(pool_shares_stale=stale)
+        return dropped
+
+    def submit_share(self, job_id: str, extranonce2: str, ntime: str, nonce: str) -> bool:
+        if not self.connected or not self._authorized:
+            return False
+        with self._job_lock:
+            current_job = self._job.job_id
+            if not current_job or job_id != current_job:
+                self.shares_stale += 1
+                stale = self.shares_stale
+                is_stale = True
+            else:
+                is_stale = False
+        if is_stale:
+            self._emit(pool_shares_stale=stale)
+            return False
         self._send(
             "mining.submit",
             [self.username, job_id, extranonce2, ntime, nonce],
         )
+        return True
 
-    def drain_share_queue(self, share_queue: Queue) -> None:
+    def drain_share_queue(self, share_queue: Optional[Queue] = None) -> None:
+        queue = self._share_queue if share_queue is None else share_queue
         while True:
             try:
-                share = share_queue.get_nowait()
+                share = queue.get_nowait()
             except Empty:
                 break
             self.submit_share(

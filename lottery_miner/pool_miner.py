@@ -91,6 +91,7 @@ class PoolMiner:
             "pool_difficulty": 1.0,
             "pool_shares_accepted": 0,
             "pool_shares_rejected": 0,
+            "pool_shares_stale": 0,
             "pool_error": "",
             "pool_job_id": "",
         }
@@ -186,6 +187,8 @@ class PoolMiner:
 
     def _on_pool_update(self, data: dict) -> None:
         self._pool_stats.update(data)
+        if data.get("pool_clean_jobs") and self._share_queue is not None:
+            self._stratum.discard_stale_shares(self._share_queue, drop_all=True)
         if self._job is not None and (
             "pool_job_id" in data or "pool_difficulty" in data
         ):
@@ -253,6 +256,7 @@ class PoolMiner:
             "pool_difficulty": self._pool_stats.get("pool_difficulty", 1.0),
             "pool_shares_accepted": self._stratum.shares_accepted,
             "pool_shares_rejected": self._stratum.shares_rejected,
+            "pool_shares_stale": self._stratum.shares_stale,
             "pool_error": self._pool_stats.get("pool_error", ""),
             "pool_job_id": self._pool_stats.get("pool_job_id", ""),
             "local_ipv4": self._local_ipv4,
