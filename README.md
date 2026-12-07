@@ -46,7 +46,29 @@ bash setup_neopixel.sh
 
 To run in the foreground, use `python3 -m lottery_miner.miner` from `~/lottery-miner`. Use either the foreground command or the service on a given Pi.
 
-Install the systemd units and start them:
+## Install script
+
+Use `scripts/install-lottery-miner.sh` to copy the runtime files and render the systemd unit files with your chosen install prefix. Preview and validate the rendered units on any host (no Raspberry Pi or root required):
+
+```bash
+sh scripts/install-lottery-miner.sh --dry-run --destdir ./tmp-install
+```
+
+Install the system units (`lottery-miner.service` and `lottery-neo.service`) on the Pi:
+
+```bash
+sudo sh scripts/install-lottery-miner.sh --system --prefix /home/lotterypi/lottery-miner
+sudo systemctl enable --now lottery-miner lottery-neo
+```
+
+Or install the user unit (`lottery-miner.user.service`) instead:
+
+```bash
+sh scripts/install-lottery-miner.sh --user --prefix "$HOME/lottery-miner"
+systemctl --user enable --now lottery-miner
+```
+
+The existing manual `cp` steps still work if you prefer to install the units by hand:
 
 ```bash
 mkdir -p ~/.config/systemd/user
@@ -155,7 +177,8 @@ lottery_miner/        miner, stratum client, pool worker, OLED, NeoPixel, and co
 native/               C SHA-256d ABI and native build directory
 tools/                test harness (run_harness.py), unit tests, and bench_hash.py
 lottery_pi_app/       desktop app for controlling the Pi
-systemd/              lottery-miner (user) and lottery-neo (system) units
+systemd/              lottery-miner (system and user) and lottery-neo (system) units
+scripts/              POSIX installer (install-lottery-miner.sh) with dry-run and unit checks
 headless/             first-boot SSH enable file and wpa_supplicant example
 3d prints/            Inventor torch parts, assembly, and STLs (older revs in OldVersions/)
 *.sh, *.ps1           deploy, hardware setup, health checks, start/stop

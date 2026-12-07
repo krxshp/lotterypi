@@ -1,0 +1,21 @@
+[Unit]
+Description=Bitcoin Lottery Miner
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=lotterypi
+WorkingDirectory=/home/lotterypi/lottery-miner
+ExecStartPre=-/bin/bash /home/lotterypi/lottery-miner/pre_start_miner.sh
+ExecStop=-/usr/bin/fuser -k 8765/tcp
+ExecStart=/usr/bin/python3 -m lottery_miner.miner
+Restart=on-failure
+RestartSec=10
+KillMode=control-group
+TimeoutStopSec=20
+Environment=LOTTERY_STATUS_HOST=0.0.0.0
+Environment=LOTTERY_STATUS_PORT=8765
+
+[Install]
+WantedBy=multi-user.target
