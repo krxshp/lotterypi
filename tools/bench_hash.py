@@ -5,17 +5,26 @@ import os
 import platform
 import struct
 import sys
+import threading
 import time
+from multiprocessing import Value
 from pathlib import Path
+from queue import Queue
 
 from lottery_miner.bitcoin import double_sha256, hash_meets_target
 from lottery_miner.config import MINING_BATCH_SIZE
 from lottery_miner.native_hash import (
-    IMPL_ARMV8_CRYPTO,
-    IMPL_SCALAR,
+    ALL_IMPLS,
     MAX_NONCE,
     NativeHashUnavailable,
     load_native_hasher,
+)
+from lottery_miner.stratum import StratumClient
+from lottery_miner.workers import (
+    BatchSizer,
+    PoolJobChannel,
+    native_pool_mining_loop,
+    pool_mining_worker,
 )
 
 
@@ -57,6 +66,78 @@ def detect_environment(force_qemu: bool = False) -> str:
     return f"{platform.system().lower()}-{arch}"
 
 
+def _run_pool_loop_bench(
+    duration: float,
+    native,
+    nthreads: int = 4,
+) -> tuple[str, int, float]:
+    """Measure end-to-end Stratum pool-loop throughput against a local mock pool."""
+    from tools.test_stratum import MockStratumServer, _make_happy_handler
+
+    # High difficulty so the mock pool benchmarks pure mining throughput without share spam.
+    server = MockStratumServer([_make_happy_handler(job_id="bench-job-1", difficulty=1e9)])
+    client = StratumClient("127.0.0.1", server.port, "bench.worker", "x")
+    try:
+        client.connect()
+        if not client.wait_for_job(timeout=3.0):
+            raise RuntimeError("mock pool did not send initial job")
+
+        share_q: Queue = Queue()
+        if native is not None:
+            channel = PoolJobChannel(client.get_job_snapshot())
+            total = 0
+            lock = threading.Lock()
+
+            def on_hashes(n: int) -> None:
+                nonlocal total
+                with lock:
+                    total += n
+
+            sizer = BatchSizer(
+                target_seconds=min(0.5, max(0.2, duration / 3.0)),
+                min_seconds=0.1,
+                max_seconds=2.0,
+                initial_batch_size=262_144,
+                align=max(1, nthreads) * 72,
+            )
+            worker = threading.Thread(
+                target=native_pool_mining_loop,
+                args=(native, nthreads, channel, on_hashes, share_q.put),
+                kwargs={"impl": native.best_impl, "batch_sizer": sizer},
+                daemon=True,
+            )
+            t0 = time.perf_counter()
+            worker.start()
+            time.sleep(duration)
+            channel.request_stop()
+            worker.join(timeout=5.0)
+            elapsed = time.perf_counter() - t0
+            client.drain_share_queue(share_q)
+            return f"native {native.best_impl_name} ({nthreads} threads)", total, elapsed
+
+        # Hashlib fallback path (single-thread in-process pool_mining_worker for clean timing).
+        job = client.get_job_snapshot()
+        version = Value("i", 1)
+        stop = Value("b", False)
+        total_val = Value("Q", 0)
+        worker = threading.Thread(
+            target=pool_mining_worker,
+            args=(0, 1, job, version, stop, total_val, share_q, MINING_BATCH_SIZE),
+            daemon=True,
+        )
+        t0 = time.perf_counter()
+        worker.start()
+        time.sleep(duration)
+        stop.value = True
+        worker.join(timeout=5.0)
+        elapsed = time.perf_counter() - t0
+        client.drain_share_queue(share_q)
+        return "python hashlib fallback (1 thread)", int(total_val.value), elapsed
+    finally:
+        client.disconnect()
+        server.stop()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--count", type=int, default=200_000, help="nonces to hash per backend")
@@ -65,6 +146,17 @@ def main() -> int:
         "--allow-missing-native",
         action="store_true",
         help="exit 0 if libsha256d.so is unavailable (still benchmarks Python hashlib)",
+    )
+    parser.add_argument(
+        "--pool-bench",
+        action="store_true",
+        help="also run an end-to-end pool-loop benchmark against the mock Stratum server",
+    )
+    parser.add_argument(
+        "--pool-seconds",
+        type=float,
+        default=1.5,
+        help="duration in seconds for --pool-bench (default: 1.5)",
     )
     args = parser.parse_args()
     if not 1 <= args.count <= MAX_NONCE:
@@ -88,11 +180,19 @@ def main() -> int:
             parser.exit(1, "Unexpected hit on the benchmark target\n")
     print(f"Python hashlib (1 thread): {args.count / (time.perf_counter() - start):,.0f} H/s", flush=True)
 
+    native = None
     try:
         native = load_native_hasher()
     except NativeHashUnavailable as exc:
         stream = sys.stdout if args.allow_missing_native else sys.stderr
         print(f"C scan unavailable: {exc}", file=stream)
+        if args.pool_bench:
+            label, hashes, elapsed = _run_pool_loop_bench(args.pool_seconds, None)
+            print(
+                f"Pool loop end-to-end ({label}, {environment}): "
+                f"{hashes / max(elapsed, 1e-6):,.0f} H/s ({hashes:,} hashes in {elapsed:.3f} s)",
+                flush=True,
+            )
         return 0 if args.allow_missing_native else 1
 
     if native.sha256d_hash(bytes(header)) != double_sha256(header):
@@ -101,7 +201,7 @@ def main() -> int:
     available = set(native.available_impls())
     print(f"C default backend: {native.best_impl_name}", flush=True)
 
-    for impl in range(IMPL_SCALAR, IMPL_ARMV8_CRYPTO + 1):
+    for impl in ALL_IMPLS:
         name = native.impl_name(impl)
         if impl not in available:
             print(f"C scan ({name}): unavailable", flush=True)
@@ -122,6 +222,14 @@ def main() -> int:
             parser.exit(1, f"Native scan ({name}, 4 threads) ended before exhausting range\n")
         elapsed_4 = time.perf_counter() - start
         print(f"C scan ({name}, 4 threads): {args.count / elapsed_4:,.0f} H/s", flush=True)
+
+    if args.pool_bench:
+        label, hashes, elapsed = _run_pool_loop_bench(args.pool_seconds, native)
+        print(
+            f"Pool loop end-to-end ({label}, {environment}): "
+            f"{hashes / max(elapsed, 1e-6):,.0f} H/s ({hashes:,} hashes in {elapsed:.3f} s)",
+            flush=True,
+        )
 
     return 0
 

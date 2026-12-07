@@ -66,6 +66,19 @@ WORKER_COUNT = 4
 # Hashes per worker loop before checking pause/job updates (8192 is a good Pi default).
 MINING_BATCH_SIZE = 8192
 
+# Native pool scan batching (auto-sized from measured rate to ~0.5-2.0 s).
+# Set POOL_NATIVE_BATCH_SIZE > 0 (or LOTTERY_NATIVE_BATCH_SIZE) to override auto-sizing.
+POOL_BATCH_TARGET_SECONDS = 1.0
+POOL_BATCH_MIN_SECONDS = 0.5
+POOL_BATCH_MAX_SECONDS = 2.0
+POOL_NATIVE_BATCH_SIZE = 0
+
+# Hasher backend: "auto" (NEON on Pi 4), "scalar", "neon", "crypto", or opt-in "neon+scalar".
+POOL_HASH_BACKEND = "auto"
+
+# Rolling average window (seconds) for logged and status.json hashrate.
+HASHRATE_WINDOW_SECONDS = 10.0
+
 # Dashboard and OLED warn you when the CPU hits this temperature (°C)
 TEMP_WARN_C = 80.0
 

@@ -38,6 +38,8 @@ class StratumJob:
     extranonce1: str = ""
     extranonce2_size: int = 4
     share_target: int = DIFF1_TARGET
+    allow_ntime_roll: bool = False
+    max_ntime_roll: int = 0
 
 
 class StratumClient:
@@ -88,6 +90,8 @@ class StratumClient:
                 "extranonce1": self._job.extranonce1,
                 "extranonce2_size": self._job.extranonce2_size,
                 "share_target": self._job.share_target,
+                "allow_ntime_roll": self._job.allow_ntime_roll,
+                "max_ntime_roll": self._job.max_ntime_roll,
             }
 
     def _emit(self, **kwargs) -> None:
@@ -161,6 +165,16 @@ class StratumClient:
             self._handle_set_difficulty(message.get("params", []))
             return
 
+        if message.get("method") == "mining.set_ntime_roll":
+            params = message.get("params", [])
+            allow = bool(params[0]) if params else False
+            max_roll = int(params[1]) if len(params) > 1 else (7000 if allow else 0)
+            with self._job_lock:
+                self._job.allow_ntime_roll = allow
+                self._job.max_ntime_roll = max(0, max_roll) if allow else 0
+            self._emit(pool_allow_ntime_roll=allow)
+            return
+
         result = message.get("result")
         msg_id = message.get("id")
         error = message.get("error")
@@ -179,9 +193,22 @@ class StratumClient:
             return
 
         if msg_id == 1 and isinstance(result, list) and len(result) >= 3:
+            allow_ntime = False
+            max_ntime = 0
+            if isinstance(result[0], list):
+                for entry in result[0]:
+                    if isinstance(entry, list) and entry and entry[0] == "mining.roll_ntime":
+                        allow_ntime = True
+                        if len(entry) > 1 and isinstance(entry[1], int):
+                            max_ntime = max(0, entry[1])
+                        else:
+                            max_ntime = 7000
             with self._job_lock:
                 self._job.extranonce1 = result[1]
                 self._job.extranonce2_size = int(result[2])
+                if allow_ntime:
+                    self._job.allow_ntime_roll = True
+                    self._job.max_ntime_roll = max_ntime
             self._subscribe_ready = True
             self._emit(pool_subscribed=True)
             return
@@ -296,11 +323,17 @@ class StratumClient:
         for share in kept:
             queue.put(share)
         if dropped:
-            with self._job_lock:
-                self.shares_stale += dropped
-                stale = self.shares_stale
-            self._emit(pool_shares_stale=stale)
+            self.record_stale_shares(dropped)
         return dropped
+
+    def record_stale_shares(self, count: int) -> int:
+        if count <= 0:
+            return self.shares_stale
+        with self._job_lock:
+            self.shares_stale += count
+            stale = self.shares_stale
+        self._emit(pool_shares_stale=stale)
+        return stale
 
     def submit_share(self, job_id: str, extranonce2: str, ntime: str, nonce: str) -> bool:
         if not self.connected or not self._authorized:

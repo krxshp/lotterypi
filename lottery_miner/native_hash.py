@@ -11,9 +11,27 @@ MAX_NONCE = (1 << 32) - 1
 IMPL_SCALAR = 0
 IMPL_NEON = 1
 IMPL_ARMV8_CRYPTO = 2
+IMPL_NEON_HYBRID = 3
+ALL_IMPLS = (IMPL_SCALAR, IMPL_NEON, IMPL_ARMV8_CRYPTO, IMPL_NEON_HYBRID)
+_BACKEND_ALIASES = {
+    "scalar": IMPL_SCALAR,
+    "neon": IMPL_NEON,
+    "crypto": IMPL_ARMV8_CRYPTO,
+    "armv8-crypto": IMPL_ARMV8_CRYPTO,
+    "neon+scalar": IMPL_NEON_HYBRID,
+    "neon-hybrid": IMPL_NEON_HYBRID,
+    "hybrid": IMPL_NEON_HYBRID,
+}
 _LIB_NAME = "libsha256d.so"
 _MIDSTATE = ct.c_uint32 * 8
 _BYTES_OUT = ct.POINTER(ct.c_uint8)
+
+
+class _Sha256dHit(ct.Structure):
+    _fields_ = [
+        ("nonce", ct.c_uint32),
+        ("hash", ct.c_uint8 * 32),
+    ]
 
 
 class NativeHashUnavailable(RuntimeError):
@@ -25,6 +43,9 @@ class NativeHasher:
         self._library = library
         library.sha256d_best_impl.argtypes = []
         library.sha256d_best_impl.restype = ct.c_int
+        if hasattr(library, "sha256d_impl_available"):
+            library.sha256d_impl_available.argtypes = [ct.c_int]
+            library.sha256d_impl_available.restype = ct.c_int
         library.sha256d_impl_name.argtypes = [ct.c_int]
         library.sha256d_impl_name.restype = ct.c_char_p
         library.sha256d_hash.argtypes = [ct.c_char_p, ct.c_size_t, _BYTES_OUT]
@@ -45,6 +66,14 @@ class NativeHasher:
                 ct.c_char_p, ct.c_int, ct.c_int, ct.POINTER(ct.c_uint32), _BYTES_OUT,
             ]
             library.sha256d_scan_threaded.restype = ct.c_uint64
+        self.supports_multi_scan = hasattr(library, "sha256d_scan_threaded_multi")
+        if self.supports_multi_scan:
+            library.sha256d_scan_threaded_multi.argtypes = [
+                _MIDSTATE, ct.c_char_p, ct.c_uint32, ct.c_uint32,
+                ct.c_char_p, ct.c_int, ct.c_int, ct.POINTER(ct.c_int),
+                ct.POINTER(_Sha256dHit), ct.c_uint32, ct.POINTER(ct.c_uint32),
+            ]
+            library.sha256d_scan_threaded_multi.restype = ct.c_uint64
         self._impl = library.sha256d_best_impl()
         name = library.sha256d_impl_name(self._impl)
         if not name:
@@ -57,8 +86,27 @@ class NativeHasher:
         return name.decode("ascii") if name else f"impl-{impl}"
 
     def available_impls(self) -> list[int]:
-        """Return runtime-available implementation IDs (e.g. [0], [0, 1], or [0, 1, 2])."""
+        """Return runtime-available implementation IDs (e.g. [0], [0, 1, 3], or [0, 1, 2, 3])."""
+        if hasattr(self._library, "sha256d_impl_available"):
+            return [impl for impl in ALL_IMPLS if self._library.sha256d_impl_available(impl)]
         return list(range(IMPL_SCALAR, self._impl + 1))
+
+    def resolve_impl(self, backend: str | int | None = None) -> int:
+        """Resolve a backend name or ID to an available impl, or raise ValueError."""
+        if backend is None:
+            return self._impl
+        if isinstance(backend, int):
+            target = backend
+        else:
+            key = str(backend).strip().lower()
+            if not key or key == "auto":
+                return self._impl
+            if key not in _BACKEND_ALIASES:
+                raise ValueError(f"unknown SHA-256d backend {backend!r}")
+            target = _BACKEND_ALIASES[key]
+        if target not in self.available_impls():
+            raise ValueError(f"SHA-256d backend {self.impl_name(target)!r} is unavailable")
+        return target
 
     def sha256d_hash(self, data: bytes, impl: int | None = None) -> bytes:
         digest = (ct.c_uint8 * 32)()
@@ -141,6 +189,71 @@ class NativeHasher:
             if hash_meets_target(digest, target_be):
                 return hashed, MAX_NONCE, digest
         return hashed, None, None
+
+    def scan_threaded_multi(
+        self,
+        midstate: ct.Array,
+        tail: bytes,
+        nonce_start: int,
+        count: int,
+        target_be: bytes,
+        nthreads: int = 4,
+        impl: int | None = None,
+        abort_flag: ct.c_int | None = None,
+        max_hits: int = 256,
+    ) -> tuple[int, list[tuple[int, bytes]]]:
+        """Multi-hit, abortable threaded midstate scan across nthreads cores."""
+        if len(tail) != 16 or len(target_be) != 32:
+            raise ValueError("scan_threaded_multi requires a 16-byte tail and 32-byte target")
+        if not (0 <= nonce_start <= MAX_NONCE and 0 <= count <= MAX_NONCE):
+            raise ValueError("scan_threaded_multi start and count must fit in uint32")
+        if count == 0:
+            return 0, []
+        if max_hits < 1:
+            raise ValueError("max_hits must be positive")
+        if abort_flag is not None and abort_flag.value:
+            return 0, []
+
+        selected = self._impl if impl is None else impl
+        if self.supports_multi_scan:
+            hit_buf = (_Sha256dHit * max_hits)()
+            hit_count = ct.c_uint32(0)
+            abort_ptr = ct.byref(abort_flag) if abort_flag is not None else None
+            hashed = int(
+                self._library.sha256d_scan_threaded_multi(
+                    midstate, tail, nonce_start, count, target_be, selected,
+                    nthreads, abort_ptr, hit_buf, max_hits, ct.byref(hit_count),
+                )
+            )
+            hits = [
+                (int(hit_buf[i].nonce), bytes(hit_buf[i].hash))
+                for i in range(int(hit_count.value))
+            ]
+            return hashed, hits
+
+        # Fallback for an older libsha256d.so that lacks sha256d_scan_threaded_multi.
+        total_hashed = 0
+        hits: list[tuple[int, bytes]] = []
+        cur = nonce_start
+        remaining = count
+        while remaining > 0:
+            if abort_flag is not None and abort_flag.value:
+                break
+            hashed, hit_nonce, hit_digest = self.scan_threaded(
+                midstate, tail, cur, remaining, target_be, nthreads=nthreads, impl=selected,
+            )
+            total_hashed += int(hashed)
+            if hit_nonce is None:
+                break
+            hits.append((hit_nonce, hit_digest))
+            if len(hits) >= max_hits:
+                break
+            advanced = (hit_nonce - cur) + 1
+            if advanced >= remaining:
+                break
+            cur = (hit_nonce + 1) & MAX_NONCE
+            remaining -= advanced
+        return total_hashed, hits
 
 
 @lru_cache(maxsize=1)

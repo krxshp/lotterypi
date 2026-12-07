@@ -7,13 +7,20 @@ import threading
 import time
 from multiprocessing import Manager, Process, Queue, Value, cpu_count
 from pathlib import Path
+from queue import Queue as ThreadQueue
 
 from lottery_miner import __version__
 from lottery_miner.bitcoin import format_hash_rate
 from lottery_miner.collector import CollectorJar
 from lottery_miner.config import (
+    HASHRATE_WINDOW_SECONDS,
     MINING_BATCH_SIZE,
+    POOL_BATCH_MAX_SECONDS,
+    POOL_BATCH_MIN_SECONDS,
+    POOL_BATCH_TARGET_SECONDS,
+    POOL_HASH_BACKEND,
     POOL_HOST,
+    POOL_NATIVE_BATCH_SIZE,
     POOL_PASSWORD,
     POOL_PORT,
     POOL_USER,
@@ -22,8 +29,15 @@ from lottery_miner.config import (
     WORKER_COUNT,
 )
 from lottery_miner.display import OledDisplay, read_oled_status
+from lottery_miner.native_hash import NativeHashUnavailable, NativeHasher, load_native_hasher
 from lottery_miner.network import fetch_network_hashrate
-from lottery_miner.workers import pool_mining_worker
+from lottery_miner.workers import (
+    BatchSizer,
+    PoolJobChannel,
+    RollingHashrate,
+    native_pool_mining_loop,
+    pool_mining_worker,
+)
 from lottery_miner.messages import (
     JAR_NOTE_POOL,
     LOG_POOL_CONNECTING,
@@ -56,6 +70,10 @@ STATUS_HOST = os.environ.get("LOTTERY_STATUS_HOST", "0.0.0.0")
 STATUS_PORT = int(os.environ.get("LOTTERY_STATUS_PORT", "8765"))
 LOG_EVERY = int(os.environ.get("LOTTERY_LOG_EVERY", "60"))
 DEFAULT_WORKERS = int(os.environ.get("LOTTERY_WORKERS", WORKER_COUNT)) or cpu_count()
+POOL_BATCH_TARGET_SEC = float(os.environ.get("LOTTERY_BATCH_SECONDS", POOL_BATCH_TARGET_SECONDS))
+POOL_NATIVE_BATCH_OVERRIDE = int(os.environ.get("LOTTERY_NATIVE_BATCH_SIZE", POOL_NATIVE_BATCH_SIZE))
+POOL_BACKEND = os.environ.get("LOTTERY_HASH_BACKEND", POOL_HASH_BACKEND)
+HASHRATE_WINDOW_SEC = float(os.environ.get("LOTTERY_HASHRATE_WINDOW", HASHRATE_WINDOW_SECONDS))
 
 
 class PoolMiner:
@@ -66,11 +84,18 @@ class PoolMiner:
         self._start_time = time.monotonic()
         self._last_total = 0
         self._last_sample = time.monotonic()
+        self._hashrate = RollingHashrate(window_seconds=HASHRATE_WINDOW_SEC)
+        self._hashrate.reset(now=self._last_sample, total_hashes=0)
+        self._hash_count_lock = threading.Lock()
+        self._native_hashes = 0
         self._current_hps = 0.0
         self._cpu_temp_c = 0.0
         self._temp_throttled = False
         self._last_shares = 0
         self._processes: list[Process] = []
+        self._native_thread: threading.Thread | None = None
+        self._job_channel: PoolJobChannel | None = None
+        self._hasher_backend_name = "python (hashlib)"
         self._stop_flag = None
         self._manager = None
         self._job = None
@@ -120,8 +145,40 @@ class PoolMiner:
                 self._stratum.drain_share_queue(self._share_queue)
             time.sleep(0.05)
 
+    def _add_native_hashes(self, count: int) -> None:
+        if count <= 0:
+            return
+        with self._hash_count_lock:
+            self._native_hashes += int(count)
+            mp_count = int(self._total_hashes.value) if self._total_hashes is not None else 0
+            total = self._native_hashes + mp_count
+        self._current_hps = self._hashrate.record(total)
+
+    def _try_load_native_hasher(self) -> tuple[NativeHasher | None, int | None]:
+        try:
+            hasher = load_native_hasher()
+        except NativeHashUnavailable as exc:
+            print(f"[pool] hasher=python (hashlib fallback): {exc}", flush=True)
+            return None, None
+        try:
+            impl = hasher.resolve_impl(POOL_BACKEND)
+        except ValueError as exc:
+            print(
+                f"[pool] requested backend {POOL_BACKEND!r} unavailable ({exc}); "
+                f"falling back to {hasher.best_impl_name}",
+                flush=True,
+            )
+            impl = hasher.best_impl
+        return hasher, impl
+
     def _halt_mining(self) -> None:
         self._display_shares = max(self._display_shares, self._stratum.shares_accepted)
+        if self._job_channel is not None:
+            self._job_channel.request_stop()
+        if self._native_thread is not None:
+            self._native_thread.join(timeout=5)
+            self._native_thread = None
+        self._job_channel = None
         if self._stop_flag is not None:
             self._stop_flag.value = True
         for proc in self._processes:
@@ -131,6 +188,7 @@ class PoolMiner:
         self._processes.clear()
         self._stratum.disconnect()
         self._current_hps = 0.0
+        self._hashrate.reset(total_hashes=self._total_hashes_value())
         self._mining_active = False
 
     def _bootstrap_mining(self) -> bool:
@@ -153,6 +211,41 @@ class PoolMiner:
 
         time.sleep(0.5)
 
+        hasher, impl = self._try_load_native_hasher()
+        if hasher is not None and impl is not None:
+            self._hasher_backend_name = f"native ({hasher.impl_name(impl)}, {DEFAULT_WORKERS} threads)"
+            print(f"[pool] hasher={self._hasher_backend_name}", flush=True)
+            self._job_channel = PoolJobChannel(self._stratum.get_job_snapshot())
+            self._share_queue = ThreadQueue()
+            sizer = BatchSizer(
+                target_seconds=POOL_BATCH_TARGET_SEC,
+                min_seconds=POOL_BATCH_MIN_SECONDS,
+                max_seconds=POOL_BATCH_MAX_SECONDS,
+                fixed_batch_size=POOL_NATIVE_BATCH_OVERRIDE,
+                align=max(1, DEFAULT_WORKERS) * 72,
+            )
+            self._hashrate.reset(total_hashes=self._total_hashes_value())
+            self._native_thread = threading.Thread(
+                target=native_pool_mining_loop,
+                args=(
+                    hasher,
+                    DEFAULT_WORKERS,
+                    self._job_channel,
+                    self._add_native_hashes,
+                    self._share_queue.put,
+                ),
+                kwargs={
+                    "impl": impl,
+                    "batch_sizer": sizer,
+                    "on_stale_hits": self._stratum.record_stale_shares,
+                },
+                daemon=True,
+            )
+            self._native_thread.start()
+            self._mining_active = True
+            return True
+
+        self._hasher_backend_name = f"python (hashlib, {DEFAULT_WORKERS} processes)"
         if self._manager is None:
             self._manager = Manager()
         self._job = self._manager.dict(self._stratum.get_job_snapshot())
@@ -163,6 +256,7 @@ class PoolMiner:
         self._stop_flag = Value("b", False)
         if self._total_hashes is None:
             self._total_hashes = Value("Q", 0)
+        self._hashrate.reset(total_hashes=self._total_hashes_value())
 
         for worker_id in range(DEFAULT_WORKERS):
             proc = Process(
@@ -187,15 +281,28 @@ class PoolMiner:
 
     def _on_pool_update(self, data: dict) -> None:
         self._pool_stats.update(data)
-        if data.get("pool_clean_jobs") and self._share_queue is not None:
+        clean_jobs = bool(data.get("pool_clean_jobs"))
+        disconnected = data.get("pool_connected") is False
+        channel = getattr(self, "_job_channel", None)
+        if (clean_jobs or disconnected) and channel is not None:
+            channel.update_job(self._stratum.get_job_snapshot(), clean_jobs=True)
+        if clean_jobs and self._share_queue is not None:
             self._stratum.discard_stale_shares(self._share_queue, drop_all=True)
-        if self._job is not None and (
-            "pool_job_id" in data or "pool_difficulty" in data
+        if (
+            "pool_job_id" in data
+            or "pool_difficulty" in data
+            or "pool_allow_ntime_roll" in data
         ):
-            self._sync_job(force=True)
+            if channel is not None and not clean_jobs and not disconnected:
+                channel.update_job(self._stratum.get_job_snapshot(), clean_jobs=False)
+            if getattr(self, "_job", None) is not None:
+                self._sync_job(force=True)
 
     def stop(self, *_args) -> None:
         self._running = False
+        channel = getattr(self, "_job_channel", None)
+        if channel is not None:
+            channel.request_stop()
         if self._stop_flag is not None:
             self._stop_flag.value = True
         self._stratum.disconnect()
@@ -218,6 +325,9 @@ class PoolMiner:
         }
 
     def _sync_job(self, force: bool = False) -> None:
+        channel = getattr(self, "_job_channel", None)
+        if channel is not None and force:
+            channel.update_job(self._stratum.get_job_snapshot(), clean_jobs=True)
         if self._job is None or self._job_version is None:
             return
         with self._job_version.get_lock():
@@ -227,9 +337,10 @@ class PoolMiner:
                 self._job_version.value += 1
 
     def _total_hashes_value(self) -> int:
-        if self._total_hashes is None:
-            return 0
-        return int(self._total_hashes.value)
+        native_count = int(getattr(self, "_native_hashes", 0))
+        mp_hashes = getattr(self, "_total_hashes", None)
+        mp_count = int(mp_hashes.value) if mp_hashes is not None else 0
+        return native_count + mp_count
 
     def _publish(self, **kwargs) -> None:
         uptime = time.monotonic() - self._start_time
@@ -270,8 +381,12 @@ class PoolMiner:
     def _sample_hashrate(self) -> None:
         now = time.monotonic()
         total = self._total_hashes_value()
-        elapsed = max(now - self._last_sample, 0.001)
-        self._current_hps = (total - self._last_total) / elapsed
+        hashrate = getattr(self, "_hashrate", None)
+        if hashrate is not None:
+            self._current_hps = hashrate.record(total, now=now)
+        else:
+            elapsed = max(now - self._last_sample, 0.001)
+            self._current_hps = (total - self._last_total) / elapsed
         self._last_total = total
         self._last_sample = now
 
