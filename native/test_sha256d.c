@@ -90,6 +90,13 @@ static void check_hashes(int impl, const uint8_t header[80])
     check_hash(impl, NULL, 0, "5df6e0e2761359d30a8275058e299fcc0381534545f55cf43e41983f5d4c9456");
     check_hash(impl, (const uint8_t *)"abc", 3,
                "4f8b42c22dd3729b519ba6f68d2da7cc5b2d606d05daed5ad5128cc03e6c6358");
+    check_hash(impl,
+               (const uint8_t *)"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", 56,
+               "0cffe17f68954dac3a84fb1458bd5ec99209449749b2b308b7cb55812f9563af");
+    check_hash(impl,
+               (const uint8_t *)"abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmno"
+                                "ijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu", 112,
+               "accd7bd1cb0fcbd85cf0ba5ba96945127776373a7d47891eb43ed6b1e2ee60fe");
     check_hash(impl, header, 80, genesis_digest);
     for (size_t i = 0; i < sizeof(vectors) / sizeof(*vectors); ++i)
         check_hash(impl, data, vectors[i].len, vectors[i].digest);
@@ -424,6 +431,15 @@ static void check_historical_block(int impl, const uint8_t header[80],
     sha256d_midstate_from_header(header, midstate, tail);
     target_from_digest(expected, target);
 
+    for (unsigned lane = 0; lane < 4; ++lane) {
+        uint64_t done = sha256d_scan(midstate, tail, block_nonce - lane * 3, 4, 3,
+                                     target, impl, &nonce, hash);
+        uint64_t expected_done = (impl == SHA256D_IMPL_NEON || impl == SHA256D_IMPL_NEON_HYBRID) ? 4 : lane + 1;
+        require(done == expected_done && nonce == block_nonce &&
+                memcmp(hash, expected, sizeof(hash)) == 0,
+                impl, "block 125552 midstate scan every 4-way lane");
+    }
+
     for (unsigned lane = 0; lane < 8; ++lane) {
         uint64_t done = sha256d_scan(midstate, tail, block_nonce - lane * 3, 8, 3,
                                      target, impl, &nonce, hash);
@@ -448,12 +464,146 @@ static void check_historical_block(int impl, const uint8_t header[80],
                 impl, "block 125552 midstate scan every 9-way lane");
     }
 
+    /* Block 125552 placed at the end of every batch tail size 1..19. */
+    for (uint32_t count = 1; count <= 19; ++count) {
+        uint64_t done = sha256d_scan(midstate, tail, block_nonce - (count - 1), count, 1,
+                                     target, impl, &nonce, hash);
+        require(done == count && nonce == block_nonce &&
+                memcmp(hash, expected, sizeof(hash)) == 0,
+                impl, "block 125552 at end of batch tail size");
+    }
+
+    /* Top-word match false positive (target - 1) across 1-, 4-, 8-, and 9-nonce batches. */
+    --target[31];
+    static const uint32_t fp_counts[] = { 1, 4, 8, 9 };
+    for (size_t i = 0; i < sizeof(fp_counts) / sizeof(*fp_counts); ++i) {
+        uint32_t cnt = fp_counts[i];
+        memset(hash, 0x5a, sizeof(hash));
+        uint64_t done = sha256d_scan(midstate, tail, block_nonce - (cnt - 1), cnt, 1,
+                                     target, impl, &nonce, hash);
+        require(done == cnt && nonce == UINT32_MAX && hash[0] == 0x5a,
+                impl, "block 125552 round-60 false positive rejected");
+    }
+    ++target[31];
+
     for (unsigned t = 0; t < 4; ++t) {
         uint64_t done = sha256d_scan_threaded(midstate, tail, block_nonce - 16 - t, 23,
                                               target, impl, 4, &nonce, hash);
         require(done > 0 && done <= 23 && nonce == block_nonce &&
                 memcmp(hash, expected, sizeof(hash)) == 0,
                 impl, "block 125552 4-thread scan in every shard");
+    }
+}
+
+static uint32_t test_xorshift32(uint32_t *state)
+{
+    uint32_t x = *state;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    *state = x;
+    return x;
+}
+
+static void decrement_be32(uint8_t target[32])
+{
+    for (int i = 31; i >= 0; --i) {
+        if (target[i] != 0) {
+            --target[i];
+            return;
+        }
+        target[i] = 0xff;
+    }
+}
+
+/*
+ * Verify random 80-byte headers across every batch tail size (1..27) and
+ * multiple strides against the un-specialized scalar SHA-256d reference.
+ */
+static void check_random_headers_and_tails(int impl)
+{
+    static const uint32_t strides[] = { 1, 3, 4 };
+    uint32_t rng = UINT32_C(0x9e3779b9);
+    uint8_t max_target[32];
+    memset(max_target, 0xff, sizeof(max_target));
+
+    for (unsigned trial = 0; trial < 12; ++trial) {
+        uint8_t base_header[80], tail[16];
+        uint32_t midstate[8];
+        for (unsigned i = 0; i < sizeof(base_header); ++i)
+            base_header[i] = (uint8_t)test_xorshift32(&rng);
+
+        /* Full 80-byte hash must agree with scalar reference. */
+        uint8_t ref_full[32], impl_full[32];
+        sha256d_hash_impl(SHA256D_IMPL_SCALAR, base_header, sizeof(base_header), ref_full);
+        sha256d_hash_impl(impl, base_header, sizeof(base_header), impl_full);
+        require(memcmp(impl_full, ref_full, sizeof(ref_full)) == 0,
+                impl, "random header sha256d_hash_impl matches scalar");
+
+        sha256d_midstate_from_header(base_header, midstate, tail);
+        uint32_t start = (trial == 0) ? UINT32_C(0xFFFFFFF7) : test_xorshift32(&rng);
+        uint32_t stride = strides[trial % (sizeof(strides) / sizeof(*strides))];
+
+        /* Precompute scalar reference digests for 27 nonces in this sequence. */
+        uint8_t ref_digests[27][32];
+        for (uint32_t i = 0; i < 27; ++i)
+            hash_with_nonce(SHA256D_IMPL_SCALAR, base_header, start + i * stride, ref_digests[i]);
+
+        /* Check every batch tail size 1..27 (covers mod 4, mod 8, and mod 9 tails). */
+        for (uint32_t count = 1; count <= 27; ++count) {
+            /* Find the unique minimum digest in [0..count-1] for exact target testing. */
+            uint32_t min_idx = 0;
+            uint8_t min_target[32];
+            target_from_digest(ref_digests[0], min_target);
+            for (uint32_t i = 1; i < count; ++i) {
+                if (digest_meets_target(ref_digests[i], min_target)) {
+                    min_idx = i;
+                    target_from_digest(ref_digests[i], min_target);
+                }
+            }
+
+            uint32_t found_nonce = 0;
+            uint8_t found_hash[32];
+            uint64_t done = sha256d_scan(midstate, tail, start, count, stride,
+                                         min_target, impl, &found_nonce, found_hash);
+            uint32_t expected_nonce = start + min_idx * stride;
+            require(done > 0 && done <= count &&
+                    found_nonce == expected_nonce &&
+                    memcmp(found_hash, ref_digests[min_idx], 32) == 0,
+                    impl, "random header exact hit matches scalar reference");
+
+            /* One ULP below minimum target: top word still matches -> round-60 false positive. */
+            uint8_t miss_target[32];
+            memcpy(miss_target, min_target, sizeof(miss_target));
+            decrement_be32(miss_target);
+            memset(found_hash, 0x3c, sizeof(found_hash));
+            done = sha256d_scan(midstate, tail, start, count, stride,
+                                miss_target, impl, &found_nonce, found_hash);
+            require(done == count && found_nonce == UINT32_MAX && found_hash[0] == 0x3c,
+                    impl, "random header round-60 false positive rejected");
+        }
+
+        /* Collect every digest across 1..27 via multi-hit threaded scan (1 and 4 threads). */
+        if (stride == 1) {
+            sha256d_hit_t hits[32];
+            uint32_t hit_count = 0;
+            static const uint32_t tail_counts[] = { 1, 3, 4, 7, 8, 9, 11, 12, 15, 16, 17, 19, 27 };
+            for (size_t ci = 0; ci < sizeof(tail_counts) / sizeof(*tail_counts); ++ci) {
+                uint32_t count = tail_counts[ci];
+                for (int nt = 1; nt <= 4; nt += 3) {
+                    uint64_t done = sha256d_scan_threaded_multi(midstate, tail, start, count,
+                                                                max_target, impl, nt, NULL,
+                                                                hits, 32, &hit_count);
+                    require(done == count && hit_count == count,
+                            impl, "random header multi-hit tail count");
+                    for (uint32_t i = 0; i < count; ++i) {
+                        require(hits[i].nonce == start + i &&
+                                memcmp(hits[i].hash, ref_digests[i], 32) == 0,
+                                impl, "random header multi-hit digest matches scalar");
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -715,6 +865,7 @@ int main(void)
         check_consecutive_nonce_scans(impl, header, 1);
         check_consecutive_nonce_scans(impl, alt_header, 0);
         check_multi_hit_and_abort(impl, header, expected, blk125552, blk125552_exp);
+        check_random_headers_and_tails(impl);
         printf("%s: passed\n", sha256d_impl_name(impl));
     }
     check_cross_impl_ranges(header, alt_header, has_neon, has_crypto);

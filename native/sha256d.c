@@ -129,186 +129,399 @@ static void init_midstate_ctx(struct sha256d_midstate_ctx *ctx,
     ctx->r3_e_base = d + r3_t1_base;
     ctx->r3_a_base = r3_t1_base + sum0 + majority;
 
+    /* Rounds 4..6 have fixed h and constant padding words W[4..6]. */
+    ctx->r4_hk = ctx->state3[6] + sha256d_round_constants[4] + UINT32_C(0x80000000);
+    ctx->r5_hk = ctx->state3[5] + sha256d_round_constants[5];
+    ctx->r6_hk = ctx->state3[4] + sha256d_round_constants[6];
+    ctx->r4_bc_xor = ctx->state3[0] ^ ctx->state3[1];
+    ctx->r4_bc_and = ctx->state3[0] & ctx->state3[1];
+    ctx->r4_fg_xor = ctx->state3[4] ^ ctx->state3[5];
+
     /* W[4] = 0x80000000, W[5..14] = 0, W[15] = 640. */
     ctx->w16 = w[0] + sha256d_sigma0(w[1]);
-    ctx->w17 = w[1] + sha256d_sigma0(w[2]) + sha256d_sigma1(640);
+    ctx->w17 = w[1] + sha256d_sigma0(w[2]) + SHA256D_SIGMA1_640;
     ctx->w18_base = w[2] + sha256d_sigma1(ctx->w16);
-    ctx->w19_base = sha256d_sigma0(UINT32_C(0x80000000)) + sha256d_sigma1(ctx->w17);
+    ctx->w19_base = SHA256D_SIGMA0_0x80000000 + sha256d_sigma1(ctx->w17);
     ctx->w16_k16 = ctx->w16 + sha256d_round_constants[16];
     ctx->w17_k17 = ctx->w17 + sha256d_round_constants[17];
+    ctx->w18_k18 = ctx->w18_base + sha256d_round_constants[18];
+    ctx->w19_k19 = ctx->w19_base + sha256d_round_constants[19];
+    ctx->w16_k23 = ctx->w16 + sha256d_round_constants[23];
+    ctx->w17_k24 = ctx->w17 + sha256d_round_constants[24];
     ctx->w31_base = 640 + sha256d_sigma0(ctx->w16);
     ctx->w32_base = ctx->w16 + sha256d_sigma0(ctx->w17);
+    ctx->w31_k31 = ctx->w31_base + sha256d_round_constants[31];
+    ctx->w32_k32 = ctx->w32_base + sha256d_round_constants[32];
 }
 
-static void compress_midstate_scalar(const struct sha256d_midstate_ctx *ctx,
-                                     uint32_t w3, uint32_t out[8])
+static inline uint32_t scalar_sum0(uint32_t x)
 {
-    uint32_t w[64];
-    w[3] = w3;
-    w[4] = UINT32_C(0x80000000);
-    w[5] = 0; w[6] = 0; w[7] = 0; w[8] = 0; w[9] = 0;
-    w[10] = 0; w[11] = 0; w[12] = 0; w[13] = 0; w[14] = 0;
-    w[15] = 640;
-    w[16] = ctx->w16;
-    w[17] = ctx->w17;
-    w[18] = ctx->w18_base + sha256d_sigma0(w3);
-    w[19] = w3 + ctx->w19_base;
-    w[20] = UINT32_C(0x80000000) + sha256d_sigma1(w[18]);
-    w[21] = sha256d_sigma1(w[19]);
-    w[22] = 640 + sha256d_sigma1(w[20]);
-    w[23] = w[16] + sha256d_sigma1(w[21]);
-    w[24] = w[17] + sha256d_sigma1(w[22]);
-    w[25] = w[18] + sha256d_sigma1(w[23]);
-    w[26] = w[19] + sha256d_sigma1(w[24]);
-    w[27] = w[20] + sha256d_sigma1(w[25]);
-    w[28] = w[21] + sha256d_sigma1(w[26]);
-    w[29] = w[22] + sha256d_sigma1(w[27]);
-    w[30] = UINT32_C(0x00a00055) + w[23] + sha256d_sigma1(w[28]);
-    w[31] = ctx->w31_base + w[24] + sha256d_sigma1(w[29]);
-    w[32] = ctx->w32_base + w[25] + sha256d_sigma1(w[30]);
-    for (unsigned i = 33; i < 64; ++i)
-        w[i] = w[i - 16] + sha256d_sigma0(w[i - 15]) + w[i - 7] + sha256d_sigma1(w[i - 2]);
+    return sha256d_rotr(x, 2) ^ sha256d_rotr(x, 13) ^ sha256d_rotr(x, 22);
+}
 
-    uint32_t a = ctx->r3_a_base + w3;
-    uint32_t b = ctx->state3[0];
-    uint32_t c = ctx->state3[1];
-    uint32_t d = ctx->state3[2];
-    uint32_t e = ctx->r3_e_base + w3;
-    uint32_t f = ctx->state3[4];
-    uint32_t g = ctx->state3[5];
-    uint32_t h = ctx->state3[6];
+static inline uint32_t scalar_sum1(uint32_t x)
+{
+    return sha256d_rotr(x, 6) ^ sha256d_rotr(x, 11) ^ sha256d_rotr(x, 25);
+}
 
-    for (unsigned i = 4; i < 64; ++i) {
-        uint32_t sum1 = sha256d_rotr(e, 6) ^ sha256d_rotr(e, 11) ^ sha256d_rotr(e, 25);
-        uint32_t choose = (e & f) ^ (~e & g);
-        uint32_t t1 = h + sum1 + choose + sha256d_round_constants[i] + w[i];
-        uint32_t sum0 = sha256d_rotr(a, 2) ^ sha256d_rotr(a, 13) ^ sha256d_rotr(a, 22);
-        uint32_t majority = (a & b) | ((a | b) & c);
-        h = g;
-        g = f;
-        f = e;
-        e = d + t1;
-        d = c;
-        c = b;
-        b = a;
-        a = t1 + sum0 + majority;
-    }
+#define SCALAR_W_STEP(w, s) \
+    ((w)[(s)] += sha256d_sigma0((w)[((s) + 1) & 15]) + \
+                 (w)[((s) + 9) & 15] + sha256d_sigma1((w)[((s) + 14) & 15]))
 
-    out[0] = ctx->midstate[0] + a;
-    out[1] = ctx->midstate[1] + b;
-    out[2] = ctx->midstate[2] + c;
-    out[3] = ctx->midstate[3] + d;
-    out[4] = ctx->midstate[4] + e;
-    out[5] = ctx->midstate[5] + f;
-    out[6] = ctx->midstate[6] + g;
-    out[7] = ctx->midstate[7] + h;
+#define SCALAR_ROUND_BC(a, b, c, d, e, f, g, h, wk, bcx) do { \
+    uint32_t _ch = (g) ^ ((e) & ((f) ^ (g))); \
+    uint32_t _t1 = (h) + (wk) + _ch + scalar_sum1(e); \
+    uint32_t _abx = (a) ^ (b); \
+    uint32_t _maj = (b) ^ (_abx & (bcx)); \
+    (bcx) = _abx; \
+    (d) += _t1; \
+    (h) = _t1 + scalar_sum0(a) + _maj; \
+} while (0)
+
+#define SCALAR_ROUND_HK_BC(a, b, c, d, e, f, g, h, hwk, bcx) do { \
+    uint32_t _ch = (g) ^ ((e) & ((f) ^ (g))); \
+    uint32_t _t1 = (hwk) + _ch + scalar_sum1(e); \
+    uint32_t _abx = (a) ^ (b); \
+    uint32_t _maj = (b) ^ (_abx & (bcx)); \
+    (bcx) = _abx; \
+    (d) += _t1; \
+    (h) = _t1 + scalar_sum0(a) + _maj; \
+} while (0)
+
+#define SCALAR_ROUND_CONST_STATE(a, d, e, h, hwk, bc_and, bc_xor, g_val, fg_xor) do { \
+    uint32_t _ch = (g_val) ^ ((e) & (fg_xor)); \
+    uint32_t _t1 = (hwk) + _ch + scalar_sum1(e); \
+    uint32_t _maj = (bc_and) | ((a) & (bc_xor)); \
+    (d) += _t1; \
+    (h) = _t1 + scalar_sum0(a) + _maj; \
+} while (0)
+
+#define SCALAR_FULL_ROUND(a, b, c, d, e, f, g, h, w, s, r) do { \
+    SCALAR_W_STEP((w), (s)); \
+    uint32_t _ch = (g) ^ ((e) & ((f) ^ (g))); \
+    uint32_t _t1 = (h) + ((w)[(s)] + sha256d_round_constants[(r)]) + _ch + scalar_sum1(e); \
+    uint32_t _maj = ((a) & ((b) | (c))) | ((b) & (c)); \
+    (d) += _t1; \
+    (h) = _t1 + scalar_sum0(a) + _maj; \
+} while (0)
+
+#define SCALAR_FULL_ROUND_BC(a, b, c, d, e, f, g, h, w, s, kp, r, bcx) do { \
+    SCALAR_W_STEP((w), (s)); \
+    SCALAR_ROUND_BC(a, b, c, d, e, f, g, h, (w)[(s)] + (kp)[(r)], (bcx)); \
+} while (0)
+
+#define SCALAR_FULL_8_LO_BC(w, kp, r, bcx) do { \
+    SCALAR_FULL_ROUND_BC(a, b, c, d, e, f, g, h, (w), 0, (kp), (r) + 0, (bcx)); \
+    SCALAR_FULL_ROUND_BC(h, a, b, c, d, e, f, g, (w), 1, (kp), (r) + 1, (bcx)); \
+    SCALAR_FULL_ROUND_BC(g, h, a, b, c, d, e, f, (w), 2, (kp), (r) + 2, (bcx)); \
+    SCALAR_FULL_ROUND_BC(f, g, h, a, b, c, d, e, (w), 3, (kp), (r) + 3, (bcx)); \
+    SCALAR_FULL_ROUND_BC(e, f, g, h, a, b, c, d, (w), 4, (kp), (r) + 4, (bcx)); \
+    SCALAR_FULL_ROUND_BC(d, e, f, g, h, a, b, c, (w), 5, (kp), (r) + 5, (bcx)); \
+    SCALAR_FULL_ROUND_BC(c, d, e, f, g, h, a, b, (w), 6, (kp), (r) + 6, (bcx)); \
+    SCALAR_FULL_ROUND_BC(b, c, d, e, f, g, h, a, (w), 7, (kp), (r) + 7, (bcx)); \
+} while (0)
+
+#define SCALAR_FULL_8_HI_BC(w, kp, r, bcx) do { \
+    SCALAR_FULL_ROUND_BC(a, b, c, d, e, f, g, h, (w),  8, (kp), (r) + 0, (bcx)); \
+    SCALAR_FULL_ROUND_BC(h, a, b, c, d, e, f, g, (w),  9, (kp), (r) + 1, (bcx)); \
+    SCALAR_FULL_ROUND_BC(g, h, a, b, c, d, e, f, (w), 10, (kp), (r) + 2, (bcx)); \
+    SCALAR_FULL_ROUND_BC(f, g, h, a, b, c, d, e, (w), 11, (kp), (r) + 3, (bcx)); \
+    SCALAR_FULL_ROUND_BC(e, f, g, h, a, b, c, d, (w), 12, (kp), (r) + 4, (bcx)); \
+    SCALAR_FULL_ROUND_BC(d, e, f, g, h, a, b, c, (w), 13, (kp), (r) + 5, (bcx)); \
+    SCALAR_FULL_ROUND_BC(c, d, e, f, g, h, a, b, (w), 14, (kp), (r) + 6, (bcx)); \
+    SCALAR_FULL_ROUND_BC(b, c, d, e, f, g, h, a, (w), 15, (kp), (r) + 7, (bcx)); \
+} while (0)
+
+#define SCALAR_PARTIAL_ROUND(d, e, f, g, h, w, s, k_val) do { \
+    SCALAR_W_STEP((w), (s)); \
+    uint32_t _ch = (g) ^ ((e) & ((f) ^ (g))); \
+    uint32_t _t1 = (h) + ((w)[(s)] + (k_val)) + _ch + scalar_sum1(e); \
+    (d) += _t1; \
+    (h) = _t1; \
+} while (0)
+
+/*
+ * Cold path invoked only when a nonce passes the round-60 top-word check.
+ * Reconstructs A57..A61 from the saved T1 values and finishes rounds 61..63.
+ */
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
+static void finish_second_scalar(uint32_t a, uint32_t b, uint32_t c, uint32_t d,
+                                 uint32_t e, uint32_t f, uint32_t g, uint32_t h,
+                                 const uint32_t w_in[16], uint8_t out_hash[32])
+{
+    uint32_t w[16];
+    memcpy(w, w_in, sizeof(w));
+
+    /*
+     * Inputs: a=E60, b=E59, c=E58, d=T1_60+H7, e=T1_59, f=T1_58, g=T1_57, h=E61+H7.
+     * Since E_{r+1} = D_r + T1_r and D_60=A57, D_59=B57, D_58=C57, we recover A57..C57.
+     */
+    uint32_t a57 = h - d;
+    uint32_t b57 = a - e;
+    uint32_t c57 = b - f;
+    h -= SHA256D_H7;
+    d -= SHA256D_H7;
+
+    uint32_t a58 = g + scalar_sum0(a57) + ((a57 & (b57 | c57)) | (b57 & c57));
+    uint32_t a59 = f + scalar_sum0(a58) + ((a58 & (a57 | b57)) | (a57 & b57));
+    uint32_t a60 = e + scalar_sum0(a59) + ((a59 & (a58 | a57)) | (a58 & a57));
+    uint32_t a61 = d + scalar_sum0(a60) + ((a60 & (a59 | a58)) | (a59 & a58));
+
+    /* State entering round 61: tuple (d, e, f, g, h, a, b, c) = (A61..H61). */
+    d = a61;
+    e = a60;
+    f = a59;
+    g = a58;
+
+    SCALAR_FULL_ROUND(d, e, f, g, h, a, b, c, w, 13, 61);
+    SCALAR_FULL_ROUND(c, d, e, f, g, h, a, b, w, 14, 62);
+    SCALAR_FULL_ROUND(b, c, d, e, f, g, h, a, w, 15, 63);
+
+    sha256d_store_be(out_hash + 0,  SHA256D_H0 + a);
+    sha256d_store_be(out_hash + 4,  SHA256D_H1 + b);
+    sha256d_store_be(out_hash + 8,  SHA256D_H2 + c);
+    sha256d_store_be(out_hash + 12, SHA256D_H3 + d);
+    sha256d_store_be(out_hash + 16, SHA256D_H4 + e);
+    sha256d_store_be(out_hash + 20, SHA256D_H5 + f);
+    sha256d_store_be(out_hash + 24, SHA256D_H6 + g);
+    sha256d_store_be(out_hash + 28, SHA256D_H7 + h);
 }
 
 /*
- * Specialized second SHA-256 pass for a 32-byte digest block:
- * W[8] = 0x80000000, W[9..14] = 0, W[15] = 256.
- * Rejects early after round 60 when bswap32(state[7]) > target_top.
+ * Specialized scalar SHA-256d nonce evaluation from precomputed midstate context.
+ * Uses folded constant schedules for both passes, carried (b ^ c) majority,
+ * table-loaded round constants (offloading integer ALU pipes onto the load pipe),
+ * and early rejection at Pass 2 round 60 without computing Sum0/Maj for rounds 57..60.
  */
-static bool compress_second_scalar_check(const uint32_t digest1[8],
-                                         uint32_t target_top,
-                                         uint8_t out_hash[32])
+static inline bool eval_nonce_scalar_check(const struct sha256d_midstate_ctx *ctx,
+                                           const uint32_t *kp,
+                                           uint32_t w3, uint32_t target_top,
+                                           uint8_t out_hash[32])
 {
-    uint32_t w[64];
-    memcpy(w, digest1, 8 * sizeof(*w));
-    w[8] = UINT32_C(0x80000000);
-    w[9] = 0; w[10] = 0; w[11] = 0; w[12] = 0; w[13] = 0; w[14] = 0;
-    w[15] = 256;
-    w[16] = w[0] + sha256d_sigma0(w[1]);
-    w[17] = w[1] + sha256d_sigma0(w[2]) + UINT32_C(0x00a00000);
-    w[18] = w[2] + sha256d_sigma0(w[3]) + sha256d_sigma1(w[16]);
-    w[19] = w[3] + sha256d_sigma0(w[4]) + sha256d_sigma1(w[17]);
-    w[20] = w[4] + sha256d_sigma0(w[5]) + sha256d_sigma1(w[18]);
-    w[21] = w[5] + sha256d_sigma0(w[6]) + sha256d_sigma1(w[19]);
-    w[22] = w[6] + sha256d_sigma0(w[7]) + 256 + sha256d_sigma1(w[20]);
-    w[23] = w[7] + UINT32_C(0x11002000) + w[16] + sha256d_sigma1(w[21]);
-    w[24] = UINT32_C(0x80000000) + w[17] + sha256d_sigma1(w[22]);
-    w[25] = w[18] + sha256d_sigma1(w[23]);
-    w[26] = w[19] + sha256d_sigma1(w[24]);
-    w[27] = w[20] + sha256d_sigma1(w[25]);
-    w[28] = w[21] + sha256d_sigma1(w[26]);
-    w[29] = w[22] + sha256d_sigma1(w[27]);
-    w[30] = UINT32_C(0x00400022) + w[23] + sha256d_sigma1(w[28]);
-    w[31] = 256 + sha256d_sigma0(w[16]) + w[24] + sha256d_sigma1(w[29]);
-    for (unsigned i = 32; i <= 60; ++i)
-        w[i] = w[i - 16] + sha256d_sigma0(w[i - 15]) + w[i - 7] + sha256d_sigma1(w[i - 2]);
+    uint32_t w[16];
 
-    /* Round 0 precomputed from sha256d_initial_state. */
-    uint32_t a = UINT32_C(0xfc08884d) + w[0];
-    uint32_t b = sha256d_initial_state[0];
-    uint32_t c = sha256d_initial_state[1];
-    uint32_t d = sha256d_initial_state[2];
-    uint32_t e = UINT32_C(0x98c7e2a2) + w[0];
-    uint32_t f = sha256d_initial_state[4];
-    uint32_t g = sha256d_initial_state[5];
-    uint32_t h = sha256d_initial_state[6];
+    /* Pass 1 state entering round 4: tuple (e, f, g, h, a, b, c, d). */
+    uint32_t e = ctx->r3_a_base + w3;
+    uint32_t f = ctx->state3[0];
+    uint32_t g = ctx->state3[1];
+    uint32_t h = ctx->state3[2];
+    uint32_t a = ctx->r3_e_base + w3;
+    uint32_t b = ctx->state3[4];
+    uint32_t c = ctx->state3[5];
+    uint32_t d = 0;
 
-    for (unsigned i = 1; i < 60; ++i) {
-        uint32_t sum1 = sha256d_rotr(e, 6) ^ sha256d_rotr(e, 11) ^ sha256d_rotr(e, 25);
-        uint32_t choose = (e & f) ^ (~e & g);
-        uint32_t t1 = h + sum1 + choose + sha256d_round_constants[i] + w[i];
-        uint32_t sum0 = sha256d_rotr(a, 2) ^ sha256d_rotr(a, 13) ^ sha256d_rotr(a, 22);
-        uint32_t majority = (a & b) | ((a | b) & c);
-        h = g;
-        g = f;
-        f = e;
-        e = d + t1;
-        d = c;
-        c = b;
-        b = a;
-        a = t1 + sum0 + majority;
+    /* Pass 1 rounds 4..17: fixed padding and precomputed W[16..17] folded into constants. */
+    SCALAR_ROUND_CONST_STATE(e, h, a, d, ctx->r4_hk, ctx->r4_bc_and, ctx->r4_bc_xor, c, ctx->r4_fg_xor);
+    uint32_t bcx = e ^ f;
+    SCALAR_ROUND_HK_BC(d, e, f, g, h, a, b, c, ctx->r5_hk, bcx);
+    SCALAR_ROUND_HK_BC(c, d, e, f, g, h, a, b, ctx->r6_hk, bcx);
+    SCALAR_ROUND_BC(b, c, d, e, f, g, h, a, kp[7], bcx);
+
+    SCALAR_ROUND_BC(a, b, c, d, e, f, g, h, kp[8], bcx);
+    SCALAR_ROUND_BC(h, a, b, c, d, e, f, g, kp[9], bcx);
+    SCALAR_ROUND_BC(g, h, a, b, c, d, e, f, kp[10], bcx);
+    SCALAR_ROUND_BC(f, g, h, a, b, c, d, e, kp[11], bcx);
+    SCALAR_ROUND_BC(e, f, g, h, a, b, c, d, kp[12], bcx);
+    SCALAR_ROUND_BC(d, e, f, g, h, a, b, c, kp[13], bcx);
+    SCALAR_ROUND_BC(c, d, e, f, g, h, a, b, kp[14], bcx);
+    SCALAR_ROUND_BC(b, c, d, e, f, g, h, a, kp[15] + 640, bcx);
+
+    SCALAR_ROUND_BC(a, b, c, d, e, f, g, h, ctx->w16_k16, bcx);
+    SCALAR_ROUND_BC(h, a, b, c, d, e, f, g, ctx->w17_k17, bcx);
+
+    /* Pass 1 rounds 18..33: sparse message schedule from W[3] and precomputed bases. */
+    uint32_t s0_w3 = sha256d_sigma0(w3);
+    w[2] = ctx->w18_base + s0_w3;
+    SCALAR_ROUND_BC(g, h, a, b, c, d, e, f, ctx->w18_k18 + s0_w3, bcx);
+
+    w[3] = ctx->w19_base + w3;
+    SCALAR_ROUND_BC(f, g, h, a, b, c, d, e, ctx->w19_k19 + w3, bcx);
+
+    uint32_t t = sha256d_sigma1(w[2]);
+    w[4] = UINT32_C(0x80000000) + t;
+    SCALAR_ROUND_BC(e, f, g, h, a, b, c, d, (kp[20] + UINT32_C(0x80000000)) + t, bcx);
+
+    w[5] = sha256d_sigma1(w[3]);
+    SCALAR_ROUND_BC(d, e, f, g, h, a, b, c, w[5] + kp[21], bcx);
+
+    t = sha256d_sigma1(w[4]);
+    w[6] = 640 + t;
+    SCALAR_ROUND_BC(c, d, e, f, g, h, a, b, (kp[22] + 640) + t, bcx);
+
+    t = sha256d_sigma1(w[5]);
+    w[7] = ctx->w16 + t;
+    SCALAR_ROUND_BC(b, c, d, e, f, g, h, a, ctx->w16_k23 + t, bcx);
+
+    t = sha256d_sigma1(w[6]);
+    w[8] = ctx->w17 + t;
+    SCALAR_ROUND_BC(a, b, c, d, e, f, g, h, ctx->w17_k24 + t, bcx);
+
+    w[9] = w[2] + sha256d_sigma1(w[7]);
+    SCALAR_ROUND_BC(h, a, b, c, d, e, f, g, w[9] + kp[25], bcx);
+
+    w[10] = w[3] + sha256d_sigma1(w[8]);
+    SCALAR_ROUND_BC(g, h, a, b, c, d, e, f, w[10] + kp[26], bcx);
+
+    w[11] = w[4] + sha256d_sigma1(w[9]);
+    SCALAR_ROUND_BC(f, g, h, a, b, c, d, e, w[11] + kp[27], bcx);
+
+    w[12] = w[5] + sha256d_sigma1(w[10]);
+    SCALAR_ROUND_BC(e, f, g, h, a, b, c, d, w[12] + kp[28], bcx);
+
+    w[13] = w[6] + sha256d_sigma1(w[11]);
+    SCALAR_ROUND_BC(d, e, f, g, h, a, b, c, w[13] + kp[29], bcx);
+
+    t = w[7] + sha256d_sigma1(w[12]);
+    w[14] = SHA256D_SIGMA0_640 + t;
+    SCALAR_ROUND_BC(c, d, e, f, g, h, a, b, (kp[30] + SHA256D_SIGMA0_640) + t, bcx);
+
+    t = w[8] + sha256d_sigma1(w[13]);
+    w[15] = ctx->w31_base + t;
+    SCALAR_ROUND_BC(b, c, d, e, f, g, h, a, ctx->w31_k31 + t, bcx);
+
+    t = w[9] + sha256d_sigma1(w[14]);
+    w[0] = ctx->w32_base + t;
+    SCALAR_ROUND_BC(a, b, c, d, e, f, g, h, ctx->w32_k32 + t, bcx);
+
+    w[1] = ctx->w17 + sha256d_sigma0(w[2]) + w[10] + sha256d_sigma1(w[15]);
+    SCALAR_ROUND_BC(h, a, b, c, d, e, f, g, w[1] + kp[33], bcx);
+
+    /* Pass 1 rounds 34..63. */
+    SCALAR_FULL_ROUND_BC(g, h, a, b, c, d, e, f, w, 2, kp, 34, bcx);
+    SCALAR_FULL_ROUND_BC(f, g, h, a, b, c, d, e, w, 3, kp, 35, bcx);
+    SCALAR_FULL_ROUND_BC(e, f, g, h, a, b, c, d, w, 4, kp, 36, bcx);
+    SCALAR_FULL_ROUND_BC(d, e, f, g, h, a, b, c, w, 5, kp, 37, bcx);
+    SCALAR_FULL_ROUND_BC(c, d, e, f, g, h, a, b, w, 6, kp, 38, bcx);
+    SCALAR_FULL_ROUND_BC(b, c, d, e, f, g, h, a, w, 7, kp, 39, bcx);
+
+    SCALAR_FULL_8_HI_BC(w, kp, 40, bcx);
+    SCALAR_FULL_8_LO_BC(w, kp, 48, bcx);
+    SCALAR_FULL_8_HI_BC(w, kp, 56, bcx);
+
+    /* Feed Pass 1 digest directly into Pass 2 W[0..7]. */
+    w[0] = ctx->midstate[0] + a;
+    w[1] = ctx->midstate[1] + b;
+    w[2] = ctx->midstate[2] + c;
+    w[3] = ctx->midstate[3] + d;
+    w[4] = ctx->midstate[4] + e;
+    w[5] = ctx->midstate[5] + f;
+    w[6] = ctx->midstate[6] + g;
+    w[7] = ctx->midstate[7] + h;
+
+    /* Pass 2 round 0 precomputed; enter round 1 with tuple (h, a, b, c, d, e, f, g). */
+    h = SHA256D_PASS2_R0_A_BASE + w[0];
+    a = SHA256D_H0;
+    b = SHA256D_H1;
+    c = SHA256D_H2;
+    d = SHA256D_PASS2_R0_E_BASE + w[0];
+    e = SHA256D_H4;
+    f = SHA256D_H5;
+    g = 0;
+
+    /* Pass 2 rounds 1..7: H6+K1, H5+K2, H4+K3 folded into constants. */
+    SCALAR_ROUND_CONST_STATE(h, c, d, g, SHA256D_PASS2_R1_HK + w[1],
+                             SHA256D_PASS2_R1_BC_AND, SHA256D_PASS2_R1_BC_XOR,
+                             SHA256D_H5, SHA256D_PASS2_R1_FG_XOR);
+    bcx = h ^ a;
+    SCALAR_ROUND_HK_BC(g, h, a, b, c, d, e, f, SHA256D_PASS2_R2_HK + w[2], bcx);
+    SCALAR_ROUND_HK_BC(f, g, h, a, b, c, d, e, SHA256D_PASS2_R3_HK + w[3], bcx);
+    SCALAR_ROUND_BC(e, f, g, h, a, b, c, d, w[4] + kp[4], bcx);
+    SCALAR_ROUND_BC(d, e, f, g, h, a, b, c, w[5] + kp[5], bcx);
+    SCALAR_ROUND_BC(c, d, e, f, g, h, a, b, w[6] + kp[6], bcx);
+    SCALAR_ROUND_BC(b, c, d, e, f, g, h, a, w[7] + kp[7], bcx);
+
+    /* Pass 2 rounds 8..15: constant padding W[8..15] folded into K[8..15]. */
+    SCALAR_ROUND_BC(a, b, c, d, e, f, g, h, SHA256D_PASS2_K8_W8, bcx);
+    SCALAR_ROUND_BC(h, a, b, c, d, e, f, g, kp[9], bcx);
+    SCALAR_ROUND_BC(g, h, a, b, c, d, e, f, kp[10], bcx);
+    SCALAR_ROUND_BC(f, g, h, a, b, c, d, e, kp[11], bcx);
+    SCALAR_ROUND_BC(e, f, g, h, a, b, c, d, kp[12], bcx);
+    SCALAR_ROUND_BC(d, e, f, g, h, a, b, c, kp[13], bcx);
+    SCALAR_ROUND_BC(c, d, e, f, g, h, a, b, kp[14], bcx);
+    SCALAR_ROUND_BC(b, c, d, e, f, g, h, a, SHA256D_PASS2_K15_W15, bcx);
+
+    /* Pass 2 rounds 16..31: sparse message schedule for constant padding W[8..15]. */
+    w[0] += sha256d_sigma0(w[1]);
+    SCALAR_ROUND_BC(a, b, c, d, e, f, g, h, w[0] + kp[16], bcx);
+
+    t = w[1] + sha256d_sigma0(w[2]);
+    w[1] = t + SHA256D_SIGMA1_256;
+    SCALAR_ROUND_BC(h, a, b, c, d, e, f, g, t + (kp[17] + SHA256D_SIGMA1_256), bcx);
+
+    w[2] += sha256d_sigma0(w[3]) + sha256d_sigma1(w[0]);
+    SCALAR_ROUND_BC(g, h, a, b, c, d, e, f, w[2] + kp[18], bcx);
+
+    w[3] += sha256d_sigma0(w[4]) + sha256d_sigma1(w[1]);
+    SCALAR_ROUND_BC(f, g, h, a, b, c, d, e, w[3] + kp[19], bcx);
+
+    w[4] += sha256d_sigma0(w[5]) + sha256d_sigma1(w[2]);
+    SCALAR_ROUND_BC(e, f, g, h, a, b, c, d, w[4] + kp[20], bcx);
+
+    w[5] += sha256d_sigma0(w[6]) + sha256d_sigma1(w[3]);
+    SCALAR_ROUND_BC(d, e, f, g, h, a, b, c, w[5] + kp[21], bcx);
+
+    t = w[6] + sha256d_sigma0(w[7]) + sha256d_sigma1(w[4]);
+    w[6] = t + 256;
+    SCALAR_ROUND_BC(c, d, e, f, g, h, a, b, t + (kp[22] + 256), bcx);
+
+    t = w[7] + w[0] + sha256d_sigma1(w[5]);
+    w[7] = t + SHA256D_SIGMA0_0x80000000;
+    SCALAR_ROUND_BC(b, c, d, e, f, g, h, a, t + (kp[23] + SHA256D_SIGMA0_0x80000000), bcx);
+
+    t = w[1] + sha256d_sigma1(w[6]);
+    w[8] = t + UINT32_C(0x80000000);
+    SCALAR_ROUND_BC(a, b, c, d, e, f, g, h, t + (kp[24] + UINT32_C(0x80000000)), bcx);
+
+    w[9] = w[2] + sha256d_sigma1(w[7]);
+    SCALAR_ROUND_BC(h, a, b, c, d, e, f, g, w[9] + kp[25], bcx);
+
+    w[10] = w[3] + sha256d_sigma1(w[8]);
+    SCALAR_ROUND_BC(g, h, a, b, c, d, e, f, w[10] + kp[26], bcx);
+
+    w[11] = w[4] + sha256d_sigma1(w[9]);
+    SCALAR_ROUND_BC(f, g, h, a, b, c, d, e, w[11] + kp[27], bcx);
+
+    w[12] = w[5] + sha256d_sigma1(w[10]);
+    SCALAR_ROUND_BC(e, f, g, h, a, b, c, d, w[12] + kp[28], bcx);
+
+    w[13] = w[6] + sha256d_sigma1(w[11]);
+    SCALAR_ROUND_BC(d, e, f, g, h, a, b, c, w[13] + kp[29], bcx);
+
+    t = w[7] + sha256d_sigma1(w[12]);
+    w[14] = t + SHA256D_SIGMA0_256;
+    SCALAR_ROUND_BC(c, d, e, f, g, h, a, b, t + (kp[30] + SHA256D_SIGMA0_256), bcx);
+
+    t = sha256d_sigma0(w[0]) + w[8] + sha256d_sigma1(w[13]);
+    w[15] = t + 256;
+    SCALAR_ROUND_BC(b, c, d, e, f, g, h, a, t + (kp[31] + 256), bcx);
+
+    /* Pass 2 rounds 32..56. */
+    SCALAR_FULL_8_LO_BC(w, kp, 32, bcx);
+    SCALAR_FULL_8_HI_BC(w, kp, 40, bcx);
+    SCALAR_FULL_8_LO_BC(w, kp, 48, bcx);
+    SCALAR_FULL_ROUND_BC(a, b, c, d, e, f, g, h, w, 8, kp, 56, bcx);
+
+    /*
+     * Pass 2 rounds 57..60 partial updates: only the E/T1 chain affects final state[7].
+     * H7 is folded into K[60], so h becomes state[7] = H7 + E61 directly.
+     */
+    SCALAR_PARTIAL_ROUND(c, d, e, f, g, w,  9, kp[57]);
+    SCALAR_PARTIAL_ROUND(b, c, d, e, f, w, 10, kp[58]);
+    SCALAR_PARTIAL_ROUND(a, b, c, d, e, w, 11, kp[59]);
+    SCALAR_PARTIAL_ROUND(h, a, b, c, d, w, 12, SHA256D_PASS2_K60_H7);
+
+    if (SHA256D_UNLIKELY(sha256d_swap_word(h) <= target_top)) {
+        uint32_t w_cold[16] = {
+            w[0],  w[1],  w[2],  w[3],  w[4],  w[5],  w[6],  w[7],
+            w[8],  w[9],  w[10], w[11], w[12], w[13], w[14], w[15],
+        };
+        finish_second_scalar(a, b, c, d, e, f, g, h, w_cold, out_hash);
+        return true;
     }
 
-    /* Round 60 determines final h (= state[7] - H7) before rounds 61..63. */
-    uint32_t sum1_60 = sha256d_rotr(e, 6) ^ sha256d_rotr(e, 11) ^ sha256d_rotr(e, 25);
-    uint32_t ch_60 = (e & f) ^ (~e & g);
-    uint32_t t1_60 = h + sum1_60 + ch_60 + sha256d_round_constants[60] + w[60];
-    uint32_t e61 = d + t1_60;
-    uint32_t state7 = sha256d_initial_state[7] + e61;
-    if (sha256d_swap_word(state7) > target_top)
-        return false;
-
-    uint32_t sum0_60 = sha256d_rotr(a, 2) ^ sha256d_rotr(a, 13) ^ sha256d_rotr(a, 22);
-    uint32_t maj_60 = (a & b) | ((a | b) & c);
-    h = g;
-    g = f;
-    f = e;
-    e = e61;
-    d = c;
-    c = b;
-    b = a;
-    a = t1_60 + sum0_60 + maj_60;
-
-    for (unsigned i = 61; i < 64; ++i) {
-        w[i] = w[i - 16] + sha256d_sigma0(w[i - 15]) + w[i - 7] + sha256d_sigma1(w[i - 2]);
-        uint32_t sum1 = sha256d_rotr(e, 6) ^ sha256d_rotr(e, 11) ^ sha256d_rotr(e, 25);
-        uint32_t choose = (e & f) ^ (~e & g);
-        uint32_t t1 = h + sum1 + choose + sha256d_round_constants[i] + w[i];
-        uint32_t sum0 = sha256d_rotr(a, 2) ^ sha256d_rotr(a, 13) ^ sha256d_rotr(a, 22);
-        uint32_t majority = (a & b) | ((a | b) & c);
-        h = g;
-        g = f;
-        f = e;
-        e = d + t1;
-        d = c;
-        c = b;
-        b = a;
-        a = t1 + sum0 + majority;
-    }
-
-    sha256d_store_be(out_hash + 0, sha256d_initial_state[0] + a);
-    sha256d_store_be(out_hash + 4, sha256d_initial_state[1] + b);
-    sha256d_store_be(out_hash + 8, sha256d_initial_state[2] + c);
-    sha256d_store_be(out_hash + 12, sha256d_initial_state[3] + d);
-    sha256d_store_be(out_hash + 16, sha256d_initial_state[4] + e);
-    sha256d_store_be(out_hash + 20, sha256d_initial_state[5] + f);
-    sha256d_store_be(out_hash + 24, sha256d_initial_state[6] + g);
-    sha256d_store_be(out_hash + 28, sha256d_initial_state[7] + h);
-    return true;
+    return false;
 }
 
 int sha256d_best_impl(void)
@@ -536,15 +749,42 @@ static int on_scan_hit(void *user, uint32_t nonce, const uint8_t hash[32])
     return 1;
 }
 
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
+static uint64_t scan_scalar_range(struct scan_work *work, uint32_t nonce,
+                                  uint32_t count, uint32_t stride,
+                                  uint32_t target_top)
+{
+    uint64_t done = 0;
+    const struct sha256d_midstate_ctx *ctx = &work->ctx;
+    const uint32_t *kp = sha256d_round_constants;
+#if defined(__GNUC__)
+    __asm__("" : "+r"(kp));
+#endif
+    while (done < count && !sha256d_should_stop(&work->stop, work->abort_flag)) {
+        uint8_t hash[32];
+        uint32_t w3 = sha256d_swap_word(nonce);
+        ++done;
+        if (SHA256D_UNLIKELY(eval_nonce_scalar_check(ctx, kp, w3, target_top, hash)) &&
+            meets_target(hash, work->target) &&
+            on_scan_hit(work, nonce, hash))
+            break;
+        nonce += stride;
+    }
+    return done;
+}
+
 static uint64_t scan_range(struct scan_work *work, uint32_t nonce,
                            uint32_t count, uint32_t stride)
 {
+#if defined(__aarch64__)
     uint32_t second[16] = {0};
-    uint64_t done = 0;
-    const uint32_t target_top = sha256d_load_be(work->target);
-
     second[8] = UINT32_C(0x80000000);
     second[15] = 256;
+#endif
+    uint64_t done = 0;
+    const uint32_t target_top = sha256d_load_be(work->target);
 
 #if defined(__aarch64__)
     if ((work->impl == SHA256D_IMPL_NEON || work->impl == SHA256D_IMPL_NEON_HYBRID) &&
@@ -565,29 +805,25 @@ static uint64_t scan_range(struct scan_work *work, uint32_t nonce,
             return done;
         nonce += (uint32_t)scanned * stride;
     }
-#endif
 
-    while (done < count && !sha256d_should_stop(&work->stop, work->abort_flag)) {
-#if defined(__aarch64__)
-        if (work->impl == SHA256D_IMPL_ARMV8_CRYPTO && count - done >= 2) {
-            uint8_t hashes[2][32];
-            sha256d_nonces2_crypto(&work->ctx, nonce, stride, hashes);
-            if (meets_target(hashes[0], work->target) &&
-                on_scan_hit(work, nonce, hashes[0]))
-                return done + 1;
-            if (meets_target(hashes[1], work->target) &&
-                on_scan_hit(work, nonce + stride, hashes[1]))
-                return done + 2;
-            done += 2;
-            nonce += 2 * stride;
-            continue;
-        }
-#endif
-        uint8_t hash[32];
-        uint32_t w3 = sha256d_swap_word(nonce);
-#if defined(__aarch64__)
-        if (work->impl == SHA256D_IMPL_ARMV8_CRYPTO) {
+    if (work->impl == SHA256D_IMPL_ARMV8_CRYPTO) {
+        while (done < count && !sha256d_should_stop(&work->stop, work->abort_flag)) {
+            if (count - done >= 2) {
+                uint8_t hashes[2][32];
+                sha256d_nonces2_crypto(&work->ctx, nonce, stride, hashes);
+                if (meets_target(hashes[0], work->target) &&
+                    on_scan_hit(work, nonce, hashes[0]))
+                    return done + 1;
+                if (meets_target(hashes[1], work->target) &&
+                    on_scan_hit(work, nonce + stride, hashes[1]))
+                    return done + 2;
+                done += 2;
+                nonce += 2 * stride;
+                continue;
+            }
+            uint8_t hash[32];
             uint32_t state[8];
+            uint32_t w3 = sha256d_swap_word(nonce);
             sha256d_compress_midstate_crypto(&work->ctx, w3, second);
             memcpy(state, sha256d_initial_state, sizeof(state));
             work->compress(state, second);
@@ -598,17 +834,13 @@ static uint64_t scan_range(struct scan_work *work, uint32_t nonce,
                 on_scan_hit(work, nonce, hash))
                 break;
             nonce += stride;
-            continue;
         }
-#endif
-        compress_midstate_scalar(&work->ctx, w3, second);
-        ++done;
-        if (compress_second_scalar_check(second, target_top, hash) &&
-            meets_target(hash, work->target) &&
-            on_scan_hit(work, nonce, hash))
-            break;
-        nonce += stride;
+        return done;
     }
+#endif
+
+    if (done < count && !sha256d_should_stop(&work->stop, work->abort_flag))
+        done += scan_scalar_range(work, nonce, (uint32_t)(count - done), stride, target_top);
     return done;
 }
 

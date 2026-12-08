@@ -10,6 +10,11 @@
 #else
 #define SHA256D_HIDDEN
 #endif
+#if defined(__GNUC__)
+#define SHA256D_UNLIKELY(x) __builtin_expect(!!(x), 0)
+#else
+#define SHA256D_UNLIKELY(x) (x)
+#endif
 #define SHA256D_LANES 4
 #define SHA256D_NEON_WIDE_LANES 8
 #define SHA256D_NEON_HYBRID_LANES 9
@@ -35,15 +40,54 @@ struct sha256d_midstate_ctx {
     uint32_t state3[8];
     uint32_t r3_a_base;
     uint32_t r3_e_base;
+    uint32_t r4_hk;
+    uint32_t r5_hk;
+    uint32_t r6_hk;
+    uint32_t r4_bc_xor;
+    uint32_t r4_bc_and;
+    uint32_t r4_fg_xor;
     uint32_t w16;
     uint32_t w17;
     uint32_t w18_base;
     uint32_t w19_base;
     uint32_t w16_k16;
     uint32_t w17_k17;
+    uint32_t w18_k18;
+    uint32_t w19_k19;
+    uint32_t w16_k23;
+    uint32_t w17_k24;
     uint32_t w31_base;
     uint32_t w32_base;
+    uint32_t w31_k31;
+    uint32_t w32_k32;
 };
+
+#define SHA256D_H0 UINT32_C(0x6a09e667)
+#define SHA256D_H1 UINT32_C(0xbb67ae85)
+#define SHA256D_H2 UINT32_C(0x3c6ef372)
+#define SHA256D_H3 UINT32_C(0xa54ff53a)
+#define SHA256D_H4 UINT32_C(0x510e527f)
+#define SHA256D_H5 UINT32_C(0x9b05688c)
+#define SHA256D_H6 UINT32_C(0x1f83d9ab)
+#define SHA256D_H7 UINT32_C(0x5be0cd19)
+
+#define SHA256D_SIGMA0_640        UINT32_C(0x00a00055)
+#define SHA256D_SIGMA1_640        UINT32_C(0x01100000)
+#define SHA256D_SIGMA0_0x80000000 UINT32_C(0x11002000)
+#define SHA256D_SIGMA0_256        UINT32_C(0x00400022)
+#define SHA256D_SIGMA1_256        UINT32_C(0x00a00000)
+
+#define SHA256D_PASS2_R0_E_BASE   UINT32_C(0x98c7e2a2)
+#define SHA256D_PASS2_R0_A_BASE   UINT32_C(0xfc08884d)
+#define SHA256D_PASS2_R1_HK       UINT32_C(0x90bb1e3c)
+#define SHA256D_PASS2_R2_HK       UINT32_C(0x50c6645b)
+#define SHA256D_PASS2_R3_HK       UINT32_C(0x3ac42e24)
+#define SHA256D_PASS2_R1_BC_XOR   UINT32_C(0xd16e48e2)
+#define SHA256D_PASS2_R1_BC_AND   UINT32_C(0x2a01a605)
+#define SHA256D_PASS2_R1_FG_XOR   UINT32_C(0xca0b3af3)
+#define SHA256D_PASS2_K8_W8       UINT32_C(0x5807aa98)
+#define SHA256D_PASS2_K15_W15     UINT32_C(0xc19bf274)
+#define SHA256D_PASS2_K60_H7      UINT32_C(0xec9fcd13)
 
 #if defined(__aarch64__)
 SHA256D_HIDDEN void sha256d_compress_neon(uint32_t state[8],
