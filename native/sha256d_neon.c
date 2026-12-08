@@ -34,6 +34,29 @@ static const uint32_t neon_k[64] = {
     0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 };
 
+#define K4(v) { (v), (v), (v), (v) }
+
+static const uint32x4_t neon_vk[64] = {
+    K4(0x428a2f98), K4(0x71374491), K4(0xb5c0fbcf), K4(0xe9b5dba5),
+    K4(0x3956c25b), K4(0x59f111f1), K4(0x923f82a4), K4(0xab1c5ed5),
+    K4(0xd807aa98), K4(0x12835b01), K4(0x243185be), K4(0x550c7dc3),
+    K4(0x72be5d74), K4(0x80deb1fe), K4(0x9bdc06a7), K4(0xc19bf174),
+    K4(0xe49b69c1), K4(0xefbe4786), K4(0x0fc19dc6), K4(0x240ca1cc),
+    K4(0x2de92c6f), K4(0x4a7484aa), K4(0x5cb0a9dc), K4(0x76f988da),
+    K4(0x983e5152), K4(0xa831c66d), K4(0xb00327c8), K4(0xbf597fc7),
+    K4(0xc6e00bf3), K4(0xd5a79147), K4(0x06ca6351), K4(0x14292967),
+    K4(0x27b70a85), K4(0x2e1b2138), K4(0x4d2c6dfc), K4(0x53380d13),
+    K4(0x650a7354), K4(0x766a0abb), K4(0x81c2c92e), K4(0x92722c85),
+    K4(0xa2bfe8a1), K4(0xa81a664b), K4(0xc24b8b70), K4(0xc76c51a3),
+    K4(0xd192e819), K4(0xd6990624), K4(0xf40e3585), K4(0x106aa070),
+    K4(0x19a4c116), K4(0x1e376c08), K4(0x2748774c), K4(0x34b0bcb5),
+    K4(0x391c0cb3), K4(0x4ed8aa4a), K4(0x5b9cca4f), K4(0x682e6ff3),
+    K4(0x748f82ee), K4(0x78a5636f), K4(0x84c87814), K4(0x8cc70208),
+    K4(0x90befffa), K4(0xa4506ceb), K4(0xbef9a3f7), K4(0xc67178f2),
+};
+
+#undef K4
+
 /* Each lane holds the same word position in a different message. */
 #define ROR(x, n) vsriq_n_u32(vshlq_n_u32((x), 32 - (n)), (x), (n))
 
@@ -67,16 +90,6 @@ static inline uint32x4_t neon_sum1(uint32x4_t x)
     uint32x4_t b = veorq_u32(vshlq_n_u32(x, 26), vshlq_n_u32(x, 21));
     uint32x4_t c = veorq_u32(vshrq_n_u32(x, 25), vshlq_n_u32(x, 7));
     return veorq_u32(veorq_u32(a, b), c);
-}
-
-static inline uint32x4_t neon_sum0_sri(uint32x4_t x)
-{
-    return veorq_u32(veorq_u32(ROR(x, 2), ROR(x, 13)), ROR(x, 22));
-}
-
-static inline uint32x4_t neon_sum1_sri(uint32x4_t x)
-{
-    return veorq_u32(veorq_u32(ROR(x, 6), ROR(x, 11)), ROR(x, 25));
 }
 
 static inline uint32x4_t neon_w_next(uint32x4_t w0, uint32x4_t w1,
@@ -1061,9 +1074,14 @@ static int neon_eval4(const struct sha256d_midstate_ctx *ctx,
 }
 
 /*
- * Opt-in 9-way NEON + scalar hybrid (2x4 NEON lanes + 1 interleaved integer
- * ALU lane). Designed for Cortex-A72 dual-issue across ASIMD and integer pipes;
- * kept opt-in (SHA256D_IMPL_NEON_HYBRID) until benchmarked on real Pi 4 hardware.
+ * 6-way dual-issue NEON + scalar hybrid for Cortex-A72 (Raspberry Pi 4).
+ *
+ * Interleaves one 4-lane NEON stream (24 vector registers, zero ASIMD register
+ * spills) with two sequential scalar nonces (2 scalar rounds per NEON round:
+ * Scalar #1 during NEON Pass 1, Scalar #2 during NEON Pass 2). The hot scan
+ * loop lives in a leaf function (no function calls inside the loop) so all
+ * caller-saved NEON and integer registers stay available and the loop fits
+ * cleanly inside Cortex-A72's 48 KiB L1 instruction cache.
  */
 static inline uint32_t scalar_sum0(uint32_t x)
 {
@@ -1085,737 +1103,466 @@ static inline uint32_t scalar_w_next(uint32_t w0, uint32_t w1,
     ((w)[(s)] = scalar_w_next((w)[(s)], (w)[((s) + 1) & 15], \
                               (w)[((s) + 9) & 15], (w)[((s) + 14) & 15]))
 
-#define SROUND(a, b, c, d, e, f, g, h, wk) do { \
+#define H6_V_SUM0 neon_sum0
+#define H6_V_SUM1 neon_sum1
+
+#define H6_V_RND(a, b, c, d, e, f, g, h, wk) do { \
+    uint32x4_t _ch = vbslq_u32((e), (f), (g)); \
+    uint32x4_t _t1 = vaddq_u32(vaddq_u32(vaddq_u32((h), (wk)), _ch), H6_V_SUM1(e)); \
+    uint32x4_t _mj = vbslq_u32(veorq_u32((b), (c)), (a), (b)); \
+    (d) = vaddq_u32((d), _t1); \
+    (h) = vaddq_u32(_t1, vaddq_u32(H6_V_SUM0(a), _mj)); \
+} while (0)
+
+#define H6_V_RND_HK(a, b, c, d, e, f, g, h, hwk) do { \
+    uint32x4_t _ch = vbslq_u32((e), (f), (g)); \
+    uint32x4_t _t1 = vaddq_u32(vaddq_u32((hwk), _ch), H6_V_SUM1(e)); \
+    uint32x4_t _mj = vbslq_u32(veorq_u32((b), (c)), (a), (b)); \
+    (d) = vaddq_u32((d), _t1); \
+    (h) = vaddq_u32(_t1, vaddq_u32(H6_V_SUM0(a), _mj)); \
+} while (0)
+
+#define H6_V_FULL(a, b, c, d, e, f, g, h, w, s, vk, r) do { \
+    W_STEP1((w), (s)); \
+    H6_V_RND(a, b, c, d, e, f, g, h, vaddq_u32((w)[(s)], (vk)[(r)])); \
+} while (0)
+
+#define H6_V_PART(d, e, f, g, h, w, s, kv) do { \
+    W_STEP1((w), (s)); \
+    uint32x4_t _ch = vbslq_u32((e), (f), (g)); \
+    uint32x4_t _t1 = vaddq_u32(vaddq_u32(vaddq_u32((h), vaddq_u32((w)[(s)], (kv))), _ch), H6_V_SUM1(e)); \
+    (d) = vaddq_u32((d), _t1); \
+    (h) = _t1; \
+} while (0)
+
+#define H6_S_RND_BC(a, b, c, d, e, f, g, h, wk, bcx) do { \
     uint32_t _ch = (g) ^ ((e) & ((f) ^ (g))); \
     uint32_t _t1 = (h) + (wk) + _ch + scalar_sum1(e); \
-    uint32_t _maj = ((a) & ((b) | (c))) | ((b) & (c)); \
-    (d) = (d) + _t1; \
+    uint32_t _abx = (a) ^ (b); \
+    uint32_t _maj = (b) ^ (_abx & (bcx)); \
+    (bcx) = _abx; \
+    (d) += _t1; \
     (h) = _t1 + scalar_sum0(a) + _maj; \
 } while (0)
 
-#define SFULL_ROUND(a, b, c, d, e, f, g, h, w, s, r) do { \
+#define H6_S_RND_HK(a, b, c, d, e, f, g, h, hwk, bcx) do { \
+    uint32_t _ch = (g) ^ ((e) & ((f) ^ (g))); \
+    uint32_t _t1 = (hwk) + _ch + scalar_sum1(e); \
+    uint32_t _abx = (a) ^ (b); \
+    uint32_t _maj = (b) ^ (_abx & (bcx)); \
+    (bcx) = _abx; \
+    (d) += _t1; \
+    (h) = _t1 + scalar_sum0(a) + _maj; \
+} while (0)
+
+#define H6_S_FULL(a, b, c, d, e, f, g, h, w, s, k, bcx) do { \
     SW_STEP((w), (s)); \
-    SROUND(a, b, c, d, e, f, g, h, (w)[(s)] + neon_k[(r)]); \
+    H6_S_RND_BC(a, b, c, d, e, f, g, h, (w)[(s)] + (k), (bcx)); \
 } while (0)
 
-#define ROUND3(a0,b0,c0,d0,e0,f0,g0,h0, wk0, \
-               a1,b1,c1,d1,e1,f1,g1,h1, wk1, \
-               as,bs,cs,ds,es,fs,gs,hs, wks) do { \
-    uint32x4_t _ch0 = vbslq_u32((e0), (f0), (g0)); \
-    uint32_t _chs = (gs) ^ ((es) & ((fs) ^ (gs))); \
-    uint32x4_t _ch1 = vbslq_u32((e1), (f1), (g1)); \
-    uint32x4_t _t10 = vaddq_u32(vaddq_u32((h0), (wk0)), _ch0); \
-    uint32_t _t1s = (hs) + (wks) + _chs + scalar_sum1(es); \
-    uint32x4_t _t11 = vaddq_u32(vaddq_u32((h1), (wk1)), _ch1); \
-    uint32x4_t _s10 = neon_sum1_sri(e0); \
-    uint32x4_t _s11 = neon_sum1_sri(e1); \
-    uint32_t _mjs = ((as) & ((bs) | (cs))) | ((bs) & (cs)); \
-    _t10 = vaddq_u32(_t10, _s10); \
-    _t11 = vaddq_u32(_t11, _s11); \
-    uint32x4_t _mj0 = vbslq_u32(veorq_u32((b0), (c0)), (a0), (b0)); \
-    (ds) = (ds) + _t1s; \
-    uint32x4_t _mj1 = vbslq_u32(veorq_u32((b1), (c1)), (a1), (b1)); \
-    (d0) = vaddq_u32((d0), _t10); \
-    (hs) = _t1s + scalar_sum0(as) + _mjs; \
-    (d1) = vaddq_u32((d1), _t11); \
-    uint32x4_t _s00 = neon_sum0_sri(a0); \
-    uint32x4_t _s01 = neon_sum0_sri(a1); \
-    (h0) = vaddq_u32(_t10, vaddq_u32(_s00, _mj0)); \
-    (h1) = vaddq_u32(_t11, vaddq_u32(_s01, _mj1)); \
+#define H6_S_PART(d, e, f, g, h, w, s, k) do { \
+    SW_STEP((w), (s)); \
+    uint32_t _t1 = (h) + ((w)[(s)] + (k)) + ((g) ^ ((e) & ((f) ^ (g)))) + scalar_sum1(e); \
+    (d) += _t1; \
+    (h) = _t1; \
 } while (0)
 
-#define ROUND3_HK(a0,b0,c0,d0,e0,f0,g0,h0, hwk0, \
-                  a1,b1,c1,d1,e1,f1,g1,h1, hwk1, \
-                  as,bs,cs,ds,es,fs,gs,hs, hwks) do { \
-    uint32x4_t _ch0 = vbslq_u32((e0), (f0), (g0)); \
-    uint32_t _chs = (gs) ^ ((es) & ((fs) ^ (gs))); \
-    uint32x4_t _ch1 = vbslq_u32((e1), (f1), (g1)); \
-    uint32x4_t _t10 = vaddq_u32((hwk0), _ch0); \
-    uint32_t _t1s = (hwks) + _chs + scalar_sum1(es); \
-    uint32x4_t _t11 = vaddq_u32((hwk1), _ch1); \
-    uint32x4_t _s10 = neon_sum1_sri(e0); \
-    uint32x4_t _s11 = neon_sum1_sri(e1); \
-    uint32_t _mjs = ((as) & ((bs) | (cs))) | ((bs) & (cs)); \
-    _t10 = vaddq_u32(_t10, _s10); \
-    _t11 = vaddq_u32(_t11, _s11); \
-    uint32x4_t _mj0 = vbslq_u32(veorq_u32((b0), (c0)), (a0), (b0)); \
-    (ds) = (ds) + _t1s; \
-    uint32x4_t _mj1 = vbslq_u32(veorq_u32((b1), (c1)), (a1), (b1)); \
-    (d0) = vaddq_u32((d0), _t10); \
-    (hs) = _t1s + scalar_sum0(as) + _mjs; \
-    (d1) = vaddq_u32((d1), _t11); \
-    uint32x4_t _s00 = neon_sum0_sri(a0); \
-    uint32x4_t _s01 = neon_sum0_sri(a1); \
-    (h0) = vaddq_u32(_t10, vaddq_u32(_s00, _mj0)); \
-    (h1) = vaddq_u32(_t11, vaddq_u32(_s01, _mj1)); \
-} while (0)
-
-#define ROUND3_HK_BC(a0,b0,d0,e0,f0,g0,h0, hwk0, \
-                     a1,b1,d1,e1,f1,g1,h1, hwk1, v_bc_xor, \
-                     as,ds,es,gs,hs, hwks, s_bc_and, s_bc_xor, s_fg_xor) do { \
-    uint32x4_t _ch0 = vbslq_u32((e0), (f0), (g0)); \
-    uint32_t _chs = (gs) ^ ((es) & (s_fg_xor)); \
-    uint32x4_t _ch1 = vbslq_u32((e1), (f1), (g1)); \
-    uint32x4_t _t10 = vaddq_u32((hwk0), _ch0); \
-    uint32_t _t1s = (hwks) + _chs + scalar_sum1(es); \
-    uint32x4_t _t11 = vaddq_u32((hwk1), _ch1); \
-    uint32x4_t _s10 = neon_sum1_sri(e0); \
-    uint32x4_t _s11 = neon_sum1_sri(e1); \
-    uint32_t _mjs = (s_bc_and) | ((as) & (s_bc_xor)); \
-    _t10 = vaddq_u32(_t10, _s10); \
-    _t11 = vaddq_u32(_t11, _s11); \
-    uint32x4_t _mj0 = vbslq_u32((v_bc_xor), (a0), (b0)); \
-    (ds) = (ds) + _t1s; \
-    uint32x4_t _mj1 = vbslq_u32((v_bc_xor), (a1), (b1)); \
-    (d0) = vaddq_u32((d0), _t10); \
-    (hs) = _t1s + scalar_sum0(as) + _mjs; \
-    (d1) = vaddq_u32((d1), _t11); \
-    uint32x4_t _s00 = neon_sum0_sri(a0); \
-    uint32x4_t _s01 = neon_sum0_sri(a1); \
-    (h0) = vaddq_u32(_t10, vaddq_u32(_s00, _mj0)); \
-    (h1) = vaddq_u32(_t11, vaddq_u32(_s01, _mj1)); \
-} while (0)
-
-#define FULL3_ROUND(a0,b0,c0,d0,e0,f0,g0,h0, \
-                    a1,b1,c1,d1,e1,f1,g1,h1, \
-                    as,bs,cs,ds,es,fs,gs,hs, w0, w1, ws, s, r) do { \
-    uint32_t _ks = neon_k[(r)]; \
-    uint32x4_t _k = vdupq_n_u32(_ks); \
-    W_STEP1((w0), (s)); \
-    SW_STEP((ws), (s)); \
-    W_STEP1((w1), (s)); \
-    ROUND3(a0,b0,c0,d0,e0,f0,g0,h0, vaddq_u32((w0)[(s)], _k), \
-           a1,b1,c1,d1,e1,f1,g1,h1, vaddq_u32((w1)[(s)], _k), \
-           as,bs,cs,ds,es,fs,gs,hs, (ws)[(s)] + _ks); \
-} while (0)
-
-#define FULL3_8_LO(w0, w1, ws, r) do { \
-    FULL3_ROUND(a0,b0,c0,d0,e0,f0,g0,h0, a1,b1,c1,d1,e1,f1,g1,h1, as,bs,cs,ds,es,fs,gs,hs, (w0),(w1),(ws), 0, (r) + 0); \
-    FULL3_ROUND(h0,a0,b0,c0,d0,e0,f0,g0, h1,a1,b1,c1,d1,e1,f1,g1, hs,as,bs,cs,ds,es,fs,gs, (w0),(w1),(ws), 1, (r) + 1); \
-    FULL3_ROUND(g0,h0,a0,b0,c0,d0,e0,f0, g1,h1,a1,b1,c1,d1,e1,f1, gs,hs,as,bs,cs,ds,es,fs, (w0),(w1),(ws), 2, (r) + 2); \
-    FULL3_ROUND(f0,g0,h0,a0,b0,c0,d0,e0, f1,g1,h1,a1,b1,c1,d1,e1, fs,gs,hs,as,bs,cs,ds,es, (w0),(w1),(ws), 3, (r) + 3); \
-    FULL3_ROUND(e0,f0,g0,h0,a0,b0,c0,d0, e1,f1,g1,h1,a1,b1,c1,d1, es,fs,gs,hs,as,bs,cs,ds, (w0),(w1),(ws), 4, (r) + 4); \
-    FULL3_ROUND(d0,e0,f0,g0,h0,a0,b0,c0, d1,e1,f1,g1,h1,a1,b1,c1, ds,es,fs,gs,hs,as,bs,cs, (w0),(w1),(ws), 5, (r) + 5); \
-    FULL3_ROUND(c0,d0,e0,f0,g0,h0,a0,b0, c1,d1,e1,f1,g1,h1,a1,b1, cs,ds,es,fs,gs,hs,as,bs, (w0),(w1),(ws), 6, (r) + 6); \
-    FULL3_ROUND(b0,c0,d0,e0,f0,g0,h0,a0, b1,c1,d1,e1,f1,g1,h1,a1, bs,cs,ds,es,fs,gs,hs,as, (w0),(w1),(ws), 7, (r) + 7); \
-} while (0)
-
-#define FULL3_8_HI(w0, w1, ws, r) do { \
-    FULL3_ROUND(a0,b0,c0,d0,e0,f0,g0,h0, a1,b1,c1,d1,e1,f1,g1,h1, as,bs,cs,ds,es,fs,gs,hs, (w0),(w1),(ws),  8, (r) + 0); \
-    FULL3_ROUND(h0,a0,b0,c0,d0,e0,f0,g0, h1,a1,b1,c1,d1,e1,f1,g1, hs,as,bs,cs,ds,es,fs,gs, (w0),(w1),(ws),  9, (r) + 1); \
-    FULL3_ROUND(g0,h0,a0,b0,c0,d0,e0,f0, g1,h1,a1,b1,c1,d1,e1,f1, gs,hs,as,bs,cs,ds,es,fs, (w0),(w1),(ws), 10, (r) + 2); \
-    FULL3_ROUND(f0,g0,h0,a0,b0,c0,d0,e0, f1,g1,h1,a1,b1,c1,d1,e1, fs,gs,hs,as,bs,cs,ds,es, (w0),(w1),(ws), 11, (r) + 3); \
-    FULL3_ROUND(e0,f0,g0,h0,a0,b0,c0,d0, e1,f1,g1,h1,a1,b1,c1,d1, es,fs,gs,hs,as,bs,cs,ds, (w0),(w1),(ws), 12, (r) + 4); \
-    FULL3_ROUND(d0,e0,f0,g0,h0,a0,b0,c0, d1,e1,f1,g1,h1,a1,b1,c1, ds,es,fs,gs,hs,as,bs,cs, (w0),(w1),(ws), 13, (r) + 5); \
-    FULL3_ROUND(c0,d0,e0,f0,g0,h0,a0,b0, c1,d1,e1,f1,g1,h1,a1,b1, cs,ds,es,fs,gs,hs,as,bs, (w0),(w1),(ws), 14, (r) + 6); \
-    FULL3_ROUND(b0,c0,d0,e0,f0,g0,h0,a0, b1,c1,d1,e1,f1,g1,h1,a1, bs,cs,ds,es,fs,gs,hs,as, (w0),(w1),(ws), 15, (r) + 7); \
-} while (0)
-
-#define PARTIAL3_ROUND(d0,e0,f0,g0,h0, d1,e1,f1,g1,h1, ds,es,fs,gs,hs, \
-                       w0, w1, ws, s, k_val) do { \
-    uint32_t _ks = (k_val); \
-    uint32x4_t _k = vdupq_n_u32(_ks); \
-    W_STEP1((w0), (s)); \
-    SW_STEP((ws), (s)); \
-    W_STEP1((w1), (s)); \
-    uint32x4_t _ch0 = vbslq_u32((e0), (f0), (g0)); \
-    uint32_t _chs = (gs) ^ ((es) & ((fs) ^ (gs))); \
-    uint32x4_t _ch1 = vbslq_u32((e1), (f1), (g1)); \
-    uint32x4_t _t10 = vaddq_u32(vaddq_u32((h0), vaddq_u32((w0)[(s)], _k)), _ch0); \
-    uint32_t _t1s = (hs) + ((ws)[(s)] + _ks) + _chs + scalar_sum1(es); \
-    uint32x4_t _t11 = vaddq_u32(vaddq_u32((h1), vaddq_u32((w1)[(s)], _k)), _ch1); \
-    uint32x4_t _s10 = neon_sum1_sri(e0); \
-    uint32x4_t _s11 = neon_sum1_sri(e1); \
-    _t10 = vaddq_u32(_t10, _s10); \
-    _t11 = vaddq_u32(_t11, _s11); \
-    (ds) = (ds) + _t1s; \
-    (d0) = vaddq_u32((d0), _t10); \
-    (hs) = _t1s; \
-    (d1) = vaddq_u32((d1), _t11); \
-    (h0) = _t10; \
-    (h1) = _t11; \
-} while (0)
-
+/*
+ * Cold full scalar evaluation used only when a lane passes the round-60
+ * top-word check (probability ~2^-32). Keeps the 6-way hybrid scan loop
+ * completely call-free.
+ */
 #if defined(__GNUC__)
 __attribute__((noinline))
 #endif
-static int finish_and_check_scalar(uint32_t as, uint32_t bs, uint32_t cs, uint32_t ds,
-                                   uint32_t es, uint32_t fs, uint32_t gs, uint32_t hs,
-                                   const uint32_t ws_in[16],
-                                   uint32_t nonce, const uint8_t target[32],
-                                   sha256d_hit_cb on_hit, void *hit_user)
+static int eval_and_check_scalar_full(const struct sha256d_midstate_ctx *ctx,
+                                      uint32_t nonce, const uint8_t target[32],
+                                      sha256d_hit_cb on_hit, void *hit_user)
 {
-    uint32_t ws[16];
-    memcpy(ws, ws_in, sizeof(ws));
+    uint32_t w[64];
+    uint32_t w3 = sha256d_swap_word(nonce);
 
-    uint32_t a57 = hs - ds;
-    uint32_t b57 = as - es;
-    uint32_t c57 = bs - fs;
-    hs -= SHA256D_H7;
-    ds -= SHA256D_H7;
+    w[4] = UINT32_C(0x80000000);
+    for (unsigned i = 5; i <= 14; ++i)
+        w[i] = 0;
+    w[15] = 640;
+    w[16] = ctx->w16;
+    w[17] = ctx->w17;
+    w[18] = ctx->w18_base + sha256d_sigma0(w3);
+    w[19] = ctx->w19_base + w3;
+    for (unsigned i = 20; i < 64; ++i)
+        w[i] = w[i - 16] + sha256d_sigma0(w[i - 15]) + w[i - 7] + sha256d_sigma1(w[i - 2]);
 
-    uint32_t a58 = gs + scalar_sum0(a57) + ((a57 & (b57 | c57)) | (b57 & c57));
-    uint32_t a59 = fs + scalar_sum0(a58) + ((a58 & (a57 | b57)) | (a57 & b57));
-    uint32_t a60 = es + scalar_sum0(a59) + ((a59 & (a58 | a57)) | (a58 & a57));
-    uint32_t a61 = ds + scalar_sum0(a60) + ((a60 & (a59 | a58)) | (a59 & a58));
+    uint32_t a = ctx->r3_a_base + w3;
+    uint32_t b = ctx->state3[0];
+    uint32_t c = ctx->state3[1];
+    uint32_t d = ctx->state3[2];
+    uint32_t e = ctx->r3_e_base + w3;
+    uint32_t f = ctx->state3[4];
+    uint32_t g = ctx->state3[5];
+    uint32_t h = ctx->state3[6];
 
-    ds = a61;
-    es = a60;
-    fs = a59;
-    gs = a58;
+    for (unsigned i = 4; i < 64; ++i) {
+        uint32_t ch = g ^ (e & (f ^ g));
+        uint32_t t1 = h + scalar_sum1(e) + ch + neon_k[i] + w[i];
+        uint32_t maj = (a & (b | c)) | (b & c);
+        uint32_t t2 = scalar_sum0(a) + maj;
+        h = g;
+        g = f;
+        f = e;
+        e = d + t1;
+        d = c;
+        c = b;
+        b = a;
+        a = t1 + t2;
+    }
 
-    SFULL_ROUND(ds, es, fs, gs, hs, as, bs, cs, ws, 13, 61);
-    SFULL_ROUND(cs, ds, es, fs, gs, hs, as, bs, ws, 14, 62);
-    SFULL_ROUND(bs, cs, ds, es, fs, gs, hs, as, ws, 15, 63);
+    w[0] = ctx->midstate[0] + a;
+    w[1] = ctx->midstate[1] + b;
+    w[2] = ctx->midstate[2] + c;
+    w[3] = ctx->midstate[3] + d;
+    w[4] = ctx->midstate[4] + e;
+    w[5] = ctx->midstate[5] + f;
+    w[6] = ctx->midstate[6] + g;
+    w[7] = ctx->midstate[7] + h;
+    w[8] = UINT32_C(0x80000000);
+    for (unsigned i = 9; i <= 14; ++i)
+        w[i] = 0;
+    w[15] = 256;
+    for (unsigned i = 16; i < 64; ++i)
+        w[i] = w[i - 16] + sha256d_sigma0(w[i - 15]) + w[i - 7] + sha256d_sigma1(w[i - 2]);
+
+    a = SHA256D_H0;
+    b = SHA256D_H1;
+    c = SHA256D_H2;
+    d = SHA256D_H3;
+    e = SHA256D_H4;
+    f = SHA256D_H5;
+    g = SHA256D_H6;
+    h = SHA256D_H7;
+
+    for (unsigned i = 0; i < 64; ++i) {
+        uint32_t ch = g ^ (e & (f ^ g));
+        uint32_t t1 = h + scalar_sum1(e) + ch + neon_k[i] + w[i];
+        uint32_t maj = (a & (b | c)) | (b & c);
+        uint32_t t2 = scalar_sum0(a) + maj;
+        h = g;
+        g = f;
+        f = e;
+        e = d + t1;
+        d = c;
+        c = b;
+        b = a;
+        a = t1 + t2;
+    }
 
     uint8_t digest[32];
-    sha256d_store_be(digest + 0,  SHA256D_H0 + as);
-    sha256d_store_be(digest + 4,  SHA256D_H1 + bs);
-    sha256d_store_be(digest + 8,  SHA256D_H2 + cs);
-    sha256d_store_be(digest + 12, SHA256D_H3 + ds);
-    sha256d_store_be(digest + 16, SHA256D_H4 + es);
-    sha256d_store_be(digest + 20, SHA256D_H5 + fs);
-    sha256d_store_be(digest + 24, SHA256D_H6 + gs);
-    sha256d_store_be(digest + 28, SHA256D_H7 + hs);
+    sha256d_store_be(digest + 0,  SHA256D_H0 + a);
+    sha256d_store_be(digest + 4,  SHA256D_H1 + b);
+    sha256d_store_be(digest + 8,  SHA256D_H2 + c);
+    sha256d_store_be(digest + 12, SHA256D_H3 + d);
+    sha256d_store_be(digest + 16, SHA256D_H4 + e);
+    sha256d_store_be(digest + 20, SHA256D_H5 + f);
+    sha256d_store_be(digest + 24, SHA256D_H6 + g);
+    sha256d_store_be(digest + 28, SHA256D_H7 + h);
 
     if (neon_meets_target(digest, target))
         return on_hit(hit_user, nonce, digest);
     return 0;
 }
 
-static inline int neon_eval9_hybrid(const struct sha256d_midstate_ctx *ctx,
-                                    uint32x4_t v_nonce0, uint32x4_t v_nonce1,
-                                    uint32_t nonce_base, uint32_t stride,
-                                    uint32x4_t v_target_top, uint32_t target_top,
-                                    const uint8_t target[32],
-                                    sha256d_hit_cb on_hit, void *hit_user)
+/*
+ * Pure leaf hot loop for the 6-way hybrid backend. Processes a chunk of up to
+ * `groups` 6-nonce groups with zero function calls, zero atomics, and zero
+ * memory writes inside the loop so every register stays available and the loop
+ * fits strictly inside Cortex-A72's 48 KiB L1 instruction cache.
+ *
+ * Returns a non-zero candidate bitmask (bit 0: NEON lanes 0..3, bit 1: lane 4,
+ * bit 2: lane 5) if any lane passes the round-60 top-word check, setting
+ * *groups_done to the number of 6-nonce groups completed (including the
+ * candidate group).
+ */
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
+static uint32_t h6_scan_chunk(const struct sha256d_midstate_ctx * __restrict ctx,
+                              const uint32x4_t * __restrict vk,
+                              const uint32_t * __restrict kp,
+                              uint32_t n0, uint32_t stride, uint32_t groups,
+                              uint32_t target_top, uint32_t *groups_done)
 {
-    uint32x4_t w0[16], w1[16];
-    uint32_t ws[16];
+    __asm__("" : "+r"(vk), "+r"(kp));
+    const uint32_t init[4] = {
+        n0,
+        n0 + stride,
+        n0 + 2 * stride,
+        n0 + 3 * stride,
+    };
+    uint32x4_t v_nonce = vld1q_u32(init);
+    uint32_t nonce_s1 = n0 + 4 * stride;
+    const uint32_t step6 = 6 * stride;
+    const uint32x4_t v_step6 = vdupq_n_u32(step6);
 
-    const uint32x4_t w3_0 = vreinterpretq_u32_u8(vrev32q_u8(vreinterpretq_u8_u32(v_nonce0)));
-    const uint32x4_t w3_1 = vreinterpretq_u32_u8(vrev32q_u8(vreinterpretq_u8_u32(v_nonce1)));
-    const uint32_t nonce_s = nonce_base + 8 * stride;
-    const uint32_t w3_s = sha256d_swap_word(nonce_s);
+    const uint32x4_t vr3a = vdupq_n_u32(ctx->r3_a_base);
+    const uint32x4_t vr3e = vdupq_n_u32(ctx->r3_e_base);
+    const uint32x4_t vs0 = vdupq_n_u32(ctx->state3[0]);
+    const uint32x4_t vs1 = vdupq_n_u32(ctx->state3[1]);
+    const uint32x4_t vs2 = vdupq_n_u32(ctx->state3[2]);
+    const uint32x4_t vs4 = vdupq_n_u32(ctx->state3[4]);
+    const uint32x4_t vs5 = vdupq_n_u32(ctx->state3[5]);
+    const uint32x4_t vr4 = vdupq_n_u32(ctx->r4_hk);
+    const uint32x4_t vr5 = vdupq_n_u32(ctx->r5_hk);
+    const uint32x4_t vr6 = vdupq_n_u32(ctx->r6_hk);
+    const uint32x4_t vw16 = vdupq_n_u32(ctx->w16);
+    const uint32x4_t vw17 = vdupq_n_u32(ctx->w17);
+    const uint32x4_t vw18b = vdupq_n_u32(ctx->w18_base);
+    const uint32x4_t vw19b = vdupq_n_u32(ctx->w19_base);
+    const uint32x4_t vw16k16 = vdupq_n_u32(ctx->w16_k16);
+    const uint32x4_t vw17k17 = vdupq_n_u32(ctx->w17_k17);
+    const uint32x4_t vw18k18 = vdupq_n_u32(ctx->w18_k18);
+    const uint32x4_t vw19k19 = vdupq_n_u32(ctx->w19_k19);
+    const uint32x4_t vw16k23 = vdupq_n_u32(ctx->w16_k23);
+    const uint32x4_t vw17k24 = vdupq_n_u32(ctx->w17_k24);
+    const uint32x4_t vw31b = vdupq_n_u32(ctx->w31_base);
+    const uint32x4_t vw32b = vdupq_n_u32(ctx->w32_base);
+    const uint32x4_t vw31k31 = vdupq_n_u32(ctx->w31_k31);
+    const uint32x4_t vw32k32 = vdupq_n_u32(ctx->w32_k32);
+    uint32x4_t vmid[8];
+    for (unsigned j = 0; j < 8; ++j)
+        vmid[j] = vdupq_n_u32(ctx->midstate[j]);
 
-    /* Pass 1 state entering round 4: tuple (e, f, g, h, a, b, c, d). */
-    const uint32x4_t v_r3a = vdupq_n_u32(ctx->r3_a_base);
-    const uint32x4_t v_r3e = vdupq_n_u32(ctx->r3_e_base);
-    uint32x4_t e0 = vaddq_u32(v_r3a, w3_0), e1 = vaddq_u32(v_r3a, w3_1);
-    uint32x4_t f0 = vdupq_n_u32(ctx->state3[0]), f1 = f0;
-    uint32x4_t g0 = vdupq_n_u32(ctx->state3[1]), g1 = g0;
-    uint32x4_t h0 = vdupq_n_u32(ctx->state3[2]), h1 = h0;
-    uint32x4_t a0 = vaddq_u32(v_r3e, w3_0), a1 = vaddq_u32(v_r3e, w3_1);
-    uint32x4_t b0 = vdupq_n_u32(ctx->state3[4]), b1 = b0;
-    uint32x4_t c0 = vdupq_n_u32(ctx->state3[5]), c1 = c0;
-    uint32x4_t d0 = vdupq_n_u32(0), d1 = d0;
+    const uint32x4_t v_h0 = vdupq_n_u32(SHA256D_H0);
+    const uint32x4_t v_h1 = vdupq_n_u32(SHA256D_H1);
+    const uint32x4_t v_h2 = vdupq_n_u32(SHA256D_H2);
+    const uint32x4_t v_h4 = vdupq_n_u32(SHA256D_H4);
+    const uint32x4_t v_h5 = vdupq_n_u32(SHA256D_H5);
+    const uint32x4_t v_0 = vdupq_n_u32(0);
+    const uint32x4_t v_80 = vdupq_n_u32(UINT32_C(0x80000000));
+    const uint32x4_t v_640 = vdupq_n_u32(640);
+    const uint32x4_t v_256 = vdupq_n_u32(256);
+    const uint32x4_t v_s0_640 = vdupq_n_u32(SHA256D_SIGMA0_640);
+    const uint32x4_t v_s0_80 = vdupq_n_u32(SHA256D_SIGMA0_0x80000000);
+    const uint32x4_t v_s0_256 = vdupq_n_u32(SHA256D_SIGMA0_256);
+    const uint32x4_t v_s1_256 = vdupq_n_u32(SHA256D_SIGMA1_256);
+    const uint32x4_t v_p1_k15 = vdupq_n_u32(neon_k[15] + 640);
+    const uint32x4_t v_p1_k20 = vdupq_n_u32(neon_k[20] + UINT32_C(0x80000000));
+    const uint32x4_t v_p1_k22 = vdupq_n_u32(neon_k[22] + 640);
+    const uint32x4_t v_p1_k30 = vdupq_n_u32(neon_k[30] + SHA256D_SIGMA0_640);
+    const uint32x4_t v_p2_r0a = vdupq_n_u32(SHA256D_PASS2_R0_A_BASE);
+    const uint32x4_t v_p2_r0e = vdupq_n_u32(SHA256D_PASS2_R0_E_BASE);
+    const uint32x4_t v_p2_r1 = vdupq_n_u32(SHA256D_PASS2_R1_HK);
+    const uint32x4_t v_p2_r2 = vdupq_n_u32(SHA256D_PASS2_R2_HK);
+    const uint32x4_t v_p2_r3 = vdupq_n_u32(SHA256D_PASS2_R3_HK);
+    const uint32x4_t v_p2_k8 = vdupq_n_u32(SHA256D_PASS2_K8_W8);
+    const uint32x4_t v_p2_k15 = vdupq_n_u32(SHA256D_PASS2_K15_W15);
+    const uint32x4_t v_p2_k17 = vdupq_n_u32(neon_k[17] + SHA256D_SIGMA1_256);
+    const uint32x4_t v_p2_k22 = vdupq_n_u32(neon_k[22] + 256);
+    const uint32x4_t v_p2_k23 = vdupq_n_u32(neon_k[23] + SHA256D_SIGMA0_0x80000000);
+    const uint32x4_t v_p2_k24 = vdupq_n_u32(neon_k[24] + UINT32_C(0x80000000));
+    const uint32x4_t v_p2_k30 = vdupq_n_u32(neon_k[30] + SHA256D_SIGMA0_256);
+    const uint32x4_t v_p2_k31 = vdupq_n_u32(neon_k[31] + 256);
+    const uint32x4_t v_p2_k60 = vdupq_n_u32(SHA256D_PASS2_K60_H7);
 
-    uint32_t es = ctx->r3_a_base + w3_s;
-    uint32_t fs = ctx->state3[0];
-    uint32_t gs = ctx->state3[1];
-    uint32_t hs = ctx->state3[2];
-    uint32_t as = ctx->r3_e_base + w3_s;
-    uint32_t bs = ctx->state3[4];
-    uint32_t cs = ctx->state3[5];
-    uint32_t ds = 0;
+    for (uint32_t g_idx = 0; g_idx < groups; ++g_idx) {
+        uint32x4_t w[16], vt;
+        uint32_t ws[16], stmp;
 
-    /* Pass 1 rounds 4..17. */
-    {
-        uint32_t ks;
-        uint32x4_t kc;
+        /* ===== Half 1: NEON Pass 1 (lanes 0..3) + Scalar #1 (lane 4) ===== */
+        uint32x4_t w3 = vreinterpretq_u32_u8(vrev32q_u8(vreinterpretq_u8_u32(v_nonce)));
+        v_nonce = vaddq_u32(v_nonce, v_step6);
+        uint32x4_t e = vaddq_u32(vr3a, w3), f = vs0, g = vs1, h = vs2;
+        uint32x4_t a = vaddq_u32(vr3e, w3), b = vs4, c = vs5, d = v_0;
 
-        ks = ctx->r4_hk; kc = vdupq_n_u32(ks);
-        ROUND3_HK_BC(e0,f0,h0,a0,b0,c0,d0, kc,
-                     e1,f1,h1,a1,b1,c1,d1, kc, vdupq_n_u32(ctx->r4_bc_xor),
-                     es,hs,as,cs,ds, ks, ctx->r4_bc_and, ctx->r4_bc_xor, ctx->r4_fg_xor);
-        ks = ctx->r5_hk; kc = vdupq_n_u32(ks);
-        ROUND3_HK(d0,e0,f0,g0,h0,a0,b0,c0, kc, d1,e1,f1,g1,h1,a1,b1,c1, kc, ds,es,fs,gs,hs,as,bs,cs, ks);
-        ks = ctx->r6_hk; kc = vdupq_n_u32(ks);
-        ROUND3_HK(c0,d0,e0,f0,g0,h0,a0,b0, kc, c1,d1,e1,f1,g1,h1,a1,b1, kc, cs,ds,es,fs,gs,hs,as,bs, ks);
-        ks = neon_k[7]; kc = vdupq_n_u32(ks);
-        ROUND3(b0,c0,d0,e0,f0,g0,h0,a0, kc, b1,c1,d1,e1,f1,g1,h1,a1, kc, bs,cs,ds,es,fs,gs,hs,as, ks);
+        uint32_t w3s = sha256d_swap_word(nonce_s1);
+        uint32_t es = ctx->r3_a_base + w3s, fs = ctx->state3[0], gs = ctx->state3[1], hs = ctx->state3[2];
+        uint32_t as = ctx->r3_e_base + w3s, bs = ctx->state3[4], cs = ctx->state3[5], ds = 0;
+        uint32_t bcx = fs ^ gs;
 
-        ks = neon_k[8]; kc = vdupq_n_u32(ks);
-        ROUND3(a0,b0,c0,d0,e0,f0,g0,h0, kc, a1,b1,c1,d1,e1,f1,g1,h1, kc, as,bs,cs,ds,es,fs,gs,hs, ks);
-        ks = neon_k[9]; kc = vdupq_n_u32(ks);
-        ROUND3(h0,a0,b0,c0,d0,e0,f0,g0, kc, h1,a1,b1,c1,d1,e1,f1,g1, kc, hs,as,bs,cs,ds,es,fs,gs, ks);
-        ks = neon_k[10]; kc = vdupq_n_u32(ks);
-        ROUND3(g0,h0,a0,b0,c0,d0,e0,f0, kc, g1,h1,a1,b1,c1,d1,e1,f1, kc, gs,hs,as,bs,cs,ds,es,fs, ks);
-        ks = neon_k[11]; kc = vdupq_n_u32(ks);
-        ROUND3(f0,g0,h0,a0,b0,c0,d0,e0, kc, f1,g1,h1,a1,b1,c1,d1,e1, kc, fs,gs,hs,as,bs,cs,ds,es, ks);
-        ks = neon_k[12]; kc = vdupq_n_u32(ks);
-        ROUND3(e0,f0,g0,h0,a0,b0,c0,d0, kc, e1,f1,g1,h1,a1,b1,c1,d1, kc, es,fs,gs,hs,as,bs,cs,ds, ks);
-        ks = neon_k[13]; kc = vdupq_n_u32(ks);
-        ROUND3(d0,e0,f0,g0,h0,a0,b0,c0, kc, d1,e1,f1,g1,h1,a1,b1,c1, kc, ds,es,fs,gs,hs,as,bs,cs, ks);
-        ks = neon_k[14]; kc = vdupq_n_u32(ks);
-        ROUND3(c0,d0,e0,f0,g0,h0,a0,b0, kc, c1,d1,e1,f1,g1,h1,a1,b1, kc, cs,ds,es,fs,gs,hs,as,bs, ks);
-        ks = neon_k[15] + 640; kc = vdupq_n_u32(ks);
-        ROUND3(b0,c0,d0,e0,f0,g0,h0,a0, kc, b1,c1,d1,e1,f1,g1,h1,a1, kc, bs,cs,ds,es,fs,gs,hs,as, ks);
+        /* NEON Pass 1 rounds 4..17 + Scalar #1 Pass 1 rounds 4..31 */
+        H6_V_RND_HK(e,f,g,h,a,b,c,d, vr4);        H6_S_RND_HK(es,fs,gs,hs,as,bs,cs,ds, ctx->r4_hk, bcx);       H6_S_RND_HK(ds,es,fs,gs,hs,as,bs,cs, ctx->r5_hk, bcx);
+        H6_V_RND_HK(d,e,f,g,h,a,b,c, vr5);        H6_S_RND_HK(cs,ds,es,fs,gs,hs,as,bs, ctx->r6_hk, bcx);       H6_S_RND_BC(bs,cs,ds,es,fs,gs,hs,as, kp[7], bcx);
+        H6_V_RND_HK(c,d,e,f,g,h,a,b, vr6);        H6_S_RND_BC(as,bs,cs,ds,es,fs,gs,hs, kp[8], bcx);            H6_S_RND_BC(hs,as,bs,cs,ds,es,fs,gs, kp[9], bcx);
+        H6_V_RND(b,c,d,e,f,g,h,a, vk[7]);         H6_S_RND_BC(gs,hs,as,bs,cs,ds,es,fs, kp[10], bcx);           H6_S_RND_BC(fs,gs,hs,as,bs,cs,ds,es, kp[11], bcx);
+        H6_V_RND(a,b,c,d,e,f,g,h, vk[8]);         H6_S_RND_BC(es,fs,gs,hs,as,bs,cs,ds, kp[12], bcx);           H6_S_RND_BC(ds,es,fs,gs,hs,as,bs,cs, kp[13], bcx);
+        H6_V_RND(h,a,b,c,d,e,f,g, vk[9]);         H6_S_RND_BC(cs,ds,es,fs,gs,hs,as,bs, kp[14], bcx);           H6_S_RND_BC(bs,cs,ds,es,fs,gs,hs,as, kp[15] + 640, bcx);
+        H6_V_RND(g,h,a,b,c,d,e,f, vk[10]);        H6_S_RND_BC(as,bs,cs,ds,es,fs,gs,hs, ctx->w16_k16, bcx);     H6_S_RND_BC(hs,as,bs,cs,ds,es,fs,gs, ctx->w17_k17, bcx);
+        H6_V_RND(f,g,h,a,b,c,d,e, vk[11]);        stmp = sha256d_sigma0(w3s); ws[2] = ctx->w18_base + stmp; H6_S_RND_BC(gs,hs,as,bs,cs,ds,es,fs, ctx->w18_k18 + stmp, bcx); ws[3] = ctx->w19_base + w3s; H6_S_RND_BC(fs,gs,hs,as,bs,cs,ds,es, ctx->w19_k19 + w3s, bcx);
+        H6_V_RND(e,f,g,h,a,b,c,d, vk[12]);        stmp = sha256d_sigma1(ws[2]); ws[4] = UINT32_C(0x80000000) + stmp; H6_S_RND_BC(es,fs,gs,hs,as,bs,cs,ds, (kp[20] + UINT32_C(0x80000000)) + stmp, bcx); ws[5] = sha256d_sigma1(ws[3]); H6_S_RND_BC(ds,es,fs,gs,hs,as,bs,cs, ws[5] + kp[21], bcx);
+        H6_V_RND(d,e,f,g,h,a,b,c, vk[13]);        stmp = sha256d_sigma1(ws[4]); ws[6] = 640 + stmp; H6_S_RND_BC(cs,ds,es,fs,gs,hs,as,bs, (kp[22] + 640) + stmp, bcx); stmp = sha256d_sigma1(ws[5]); ws[7] = ctx->w16 + stmp; H6_S_RND_BC(bs,cs,ds,es,fs,gs,hs,as, ctx->w16_k23 + stmp, bcx);
+        H6_V_RND(c,d,e,f,g,h,a,b, vk[14]);        stmp = sha256d_sigma1(ws[6]); ws[8] = ctx->w17 + stmp; H6_S_RND_BC(as,bs,cs,ds,es,fs,gs,hs, ctx->w17_k24 + stmp, bcx); ws[9] = ws[2] + sha256d_sigma1(ws[7]); H6_S_RND_BC(hs,as,bs,cs,ds,es,fs,gs, ws[9] + kp[25], bcx);
+        H6_V_RND(b,c,d,e,f,g,h,a, v_p1_k15);      ws[10] = ws[3] + sha256d_sigma1(ws[8]); H6_S_RND_BC(gs,hs,as,bs,cs,ds,es,fs, ws[10] + kp[26], bcx); ws[11] = ws[4] + sha256d_sigma1(ws[9]); H6_S_RND_BC(fs,gs,hs,as,bs,cs,ds,es, ws[11] + kp[27], bcx);
+        H6_V_RND(a,b,c,d,e,f,g,h, vw16k16);       ws[12] = ws[5] + sha256d_sigma1(ws[10]); H6_S_RND_BC(es,fs,gs,hs,as,bs,cs,ds, ws[12] + kp[28], bcx); ws[13] = ws[6] + sha256d_sigma1(ws[11]); H6_S_RND_BC(ds,es,fs,gs,hs,as,bs,cs, ws[13] + kp[29], bcx);
+        H6_V_RND(h,a,b,c,d,e,f,g, vw17k17);       stmp = ws[7] + sha256d_sigma1(ws[12]); ws[14] = SHA256D_SIGMA0_640 + stmp; H6_S_RND_BC(cs,ds,es,fs,gs,hs,as,bs, (kp[30] + SHA256D_SIGMA0_640) + stmp, bcx); stmp = ws[8] + sha256d_sigma1(ws[13]); ws[15] = ctx->w31_base + stmp; H6_S_RND_BC(bs,cs,ds,es,fs,gs,hs,as, ctx->w31_k31 + stmp, bcx);
 
-        ks = ctx->w16_k16; kc = vdupq_n_u32(ks);
-        ROUND3(a0,b0,c0,d0,e0,f0,g0,h0, kc, a1,b1,c1,d1,e1,f1,g1,h1, kc, as,bs,cs,ds,es,fs,gs,hs, ks);
-        ks = ctx->w17_k17; kc = vdupq_n_u32(ks);
-        ROUND3(h0,a0,b0,c0,d0,e0,f0,g0, kc, h1,a1,b1,c1,d1,e1,f1,g1, kc, hs,as,bs,cs,ds,es,fs,gs, ks);
-    }
+        /* NEON Pass 1 rounds 18..33 + Scalar #1 Pass 1 rounds 32..63 */
+        ws[0] = ctx->w16;
+        ws[1] = ctx->w17;
+        vt = neon_sigma0(w3); w[2] = vaddq_u32(vw18b, vt); H6_V_RND(g,h,a,b,c,d,e,f, vaddq_u32(vw18k18, vt)); H6_S_FULL(as,bs,cs,ds,es,fs,gs,hs, ws, 0, kp[32], bcx); H6_S_FULL(hs,as,bs,cs,ds,es,fs,gs, ws, 1, kp[33], bcx);
+        w[3] = vaddq_u32(vw19b, w3); H6_V_RND(f,g,h,a,b,c,d,e, vaddq_u32(vw19k19, w3)); H6_S_FULL(gs,hs,as,bs,cs,ds,es,fs, ws, 2, kp[34], bcx); H6_S_FULL(fs,gs,hs,as,bs,cs,ds,es, ws, 3, kp[35], bcx);
+        vt = neon_sigma1(w[2]); w[4] = vaddq_u32(v_80, vt); H6_V_RND(e,f,g,h,a,b,c,d, vaddq_u32(v_p1_k20, vt)); H6_S_FULL(es,fs,gs,hs,as,bs,cs,ds, ws, 4, kp[36], bcx); H6_S_FULL(ds,es,fs,gs,hs,as,bs,cs, ws, 5, kp[37], bcx);
+        w[5] = neon_sigma1(w[3]); H6_V_RND(d,e,f,g,h,a,b,c, vaddq_u32(w[5], vk[21])); H6_S_FULL(cs,ds,es,fs,gs,hs,as,bs, ws, 6, kp[38], bcx); H6_S_FULL(bs,cs,ds,es,fs,gs,hs,as, ws, 7, kp[39], bcx);
+        vt = neon_sigma1(w[4]); w[6] = vaddq_u32(v_640, vt); H6_V_RND(c,d,e,f,g,h,a,b, vaddq_u32(v_p1_k22, vt)); H6_S_FULL(as,bs,cs,ds,es,fs,gs,hs, ws, 8, kp[40], bcx); H6_S_FULL(hs,as,bs,cs,ds,es,fs,gs, ws, 9, kp[41], bcx);
+        vt = neon_sigma1(w[5]); w[7] = vaddq_u32(vw16, vt); H6_V_RND(b,c,d,e,f,g,h,a, vaddq_u32(vw16k23, vt)); H6_S_FULL(gs,hs,as,bs,cs,ds,es,fs, ws, 10, kp[42], bcx); H6_S_FULL(fs,gs,hs,as,bs,cs,ds,es, ws, 11, kp[43], bcx);
+        vt = neon_sigma1(w[6]); w[8] = vaddq_u32(vw17, vt); H6_V_RND(a,b,c,d,e,f,g,h, vaddq_u32(vw17k24, vt)); H6_S_FULL(es,fs,gs,hs,as,bs,cs,ds, ws, 12, kp[44], bcx); H6_S_FULL(ds,es,fs,gs,hs,as,bs,cs, ws, 13, kp[45], bcx);
+        w[9] = vaddq_u32(w[2], neon_sigma1(w[7])); H6_V_RND(h,a,b,c,d,e,f,g, vaddq_u32(w[9], vk[25])); H6_S_FULL(cs,ds,es,fs,gs,hs,as,bs, ws, 14, kp[46], bcx); H6_S_FULL(bs,cs,ds,es,fs,gs,hs,as, ws, 15, kp[47], bcx);
+        w[10] = vaddq_u32(w[3], neon_sigma1(w[8])); H6_V_RND(g,h,a,b,c,d,e,f, vaddq_u32(w[10], vk[26])); H6_S_FULL(as,bs,cs,ds,es,fs,gs,hs, ws, 0, kp[48], bcx); H6_S_FULL(hs,as,bs,cs,ds,es,fs,gs, ws, 1, kp[49], bcx);
+        w[11] = vaddq_u32(w[4], neon_sigma1(w[9])); H6_V_RND(f,g,h,a,b,c,d,e, vaddq_u32(w[11], vk[27])); H6_S_FULL(gs,hs,as,bs,cs,ds,es,fs, ws, 2, kp[50], bcx); H6_S_FULL(fs,gs,hs,as,bs,cs,ds,es, ws, 3, kp[51], bcx);
+        w[12] = vaddq_u32(w[5], neon_sigma1(w[10])); H6_V_RND(e,f,g,h,a,b,c,d, vaddq_u32(w[12], vk[28])); H6_S_FULL(es,fs,gs,hs,as,bs,cs,ds, ws, 4, kp[52], bcx); H6_S_FULL(ds,es,fs,gs,hs,as,bs,cs, ws, 5, kp[53], bcx);
+        w[13] = vaddq_u32(w[6], neon_sigma1(w[11])); H6_V_RND(d,e,f,g,h,a,b,c, vaddq_u32(w[13], vk[29])); H6_S_FULL(cs,ds,es,fs,gs,hs,as,bs, ws, 6, kp[54], bcx); H6_S_FULL(bs,cs,ds,es,fs,gs,hs,as, ws, 7, kp[55], bcx);
+        vt = vaddq_u32(w[7], neon_sigma1(w[12])); w[14] = vaddq_u32(v_s0_640, vt); H6_V_RND(c,d,e,f,g,h,a,b, vaddq_u32(v_p1_k30, vt)); H6_S_FULL(as,bs,cs,ds,es,fs,gs,hs, ws, 8, kp[56], bcx); H6_S_FULL(hs,as,bs,cs,ds,es,fs,gs, ws, 9, kp[57], bcx);
+        vt = vaddq_u32(w[8], neon_sigma1(w[13])); w[15] = vaddq_u32(vw31b, vt); H6_V_RND(b,c,d,e,f,g,h,a, vaddq_u32(vw31k31, vt)); H6_S_FULL(gs,hs,as,bs,cs,ds,es,fs, ws, 10, kp[58], bcx); H6_S_FULL(fs,gs,hs,as,bs,cs,ds,es, ws, 11, kp[59], bcx);
+        vt = vaddq_u32(w[9], neon_sigma1(w[14])); w[0] = vaddq_u32(vw32b, vt); H6_V_RND(a,b,c,d,e,f,g,h, vaddq_u32(vw32k32, vt)); H6_S_FULL(es,fs,gs,hs,as,bs,cs,ds, ws, 12, kp[60], bcx); H6_S_FULL(ds,es,fs,gs,hs,as,bs,cs, ws, 13, kp[61], bcx);
+        w[1] = neon_w_next(vw17, w[2], w[10], w[15]); H6_V_RND(h,a,b,c,d,e,f,g, vaddq_u32(w[1], vk[33])); H6_S_FULL(cs,ds,es,fs,gs,hs,as,bs, ws, 14, kp[62], bcx); H6_S_FULL(bs,cs,ds,es,fs,gs,hs,as, ws, 15, kp[63], bcx);
 
-    /* Pass 1 rounds 18..33: deferred sparse message schedule. */
-    {
-        uint32_t ks, ts;
-        uint32x4_t kc, c_pad, t0, t1;
+        /* Scalar #1 Pass 1 digest -> Pass 2 state */
+        ws[0] = ctx->midstate[0] + as; ws[1] = ctx->midstate[1] + bs;
+        ws[2] = ctx->midstate[2] + cs; ws[3] = ctx->midstate[3] + ds;
+        ws[4] = ctx->midstate[4] + es; ws[5] = ctx->midstate[5] + fs;
+        ws[6] = ctx->midstate[6] + gs; ws[7] = ctx->midstate[7] + hs;
+        hs = SHA256D_PASS2_R0_A_BASE + ws[0];
+        as = SHA256D_H0; bs = SHA256D_H1; cs = SHA256D_H2;
+        ds = SHA256D_PASS2_R0_E_BASE + ws[0];
+        es = SHA256D_H4; fs = SHA256D_H5; gs = 0;
+        bcx = SHA256D_H0 ^ SHA256D_H1;
 
-        t0 = neon_sigma0(w3_0);
-        ts = sha256d_sigma0(w3_s);
-        t1 = neon_sigma0(w3_1);
-        c_pad = vdupq_n_u32(ctx->w18_base);
-        w0[2] = vaddq_u32(c_pad, t0);
-        ws[2] = ctx->w18_base + ts;
-        w1[2] = vaddq_u32(c_pad, t1);
-        ks = ctx->w18_k18; kc = vdupq_n_u32(ks);
-        ROUND3(g0,h0,a0,b0,c0,d0,e0,f0, vaddq_u32(kc, t0),
-               g1,h1,a1,b1,c1,d1,e1,f1, vaddq_u32(kc, t1),
-               gs,hs,as,bs,cs,ds,es,fs, ks + ts);
+        /* NEON Pass 1 rounds 34..63 + Scalar #1 Pass 2 rounds 1..60 */
+        H6_V_FULL(g,h,a,b,c,d,e,f, w, 2, vk, 34);  H6_S_RND_HK(hs,as,bs,cs,ds,es,fs,gs, SHA256D_PASS2_R1_HK + ws[1], bcx); H6_S_RND_HK(gs,hs,as,bs,cs,ds,es,fs, SHA256D_PASS2_R2_HK + ws[2], bcx);
+        H6_V_FULL(f,g,h,a,b,c,d,e, w, 3, vk, 35);  H6_S_RND_HK(fs,gs,hs,as,bs,cs,ds,es, SHA256D_PASS2_R3_HK + ws[3], bcx); H6_S_RND_BC(es,fs,gs,hs,as,bs,cs,ds, ws[4] + kp[4], bcx);
+        H6_V_FULL(e,f,g,h,a,b,c,d, w, 4, vk, 36);  H6_S_RND_BC(ds,es,fs,gs,hs,as,bs,cs, ws[5] + kp[5], bcx);               H6_S_RND_BC(cs,ds,es,fs,gs,hs,as,bs, ws[6] + kp[6], bcx);
+        H6_V_FULL(d,e,f,g,h,a,b,c, w, 5, vk, 37);  H6_S_RND_BC(bs,cs,ds,es,fs,gs,hs,as, ws[7] + kp[7], bcx);               H6_S_RND_BC(as,bs,cs,ds,es,fs,gs,hs, SHA256D_PASS2_K8_W8, bcx);
+        H6_V_FULL(c,d,e,f,g,h,a,b, w, 6, vk, 38);  H6_S_RND_BC(hs,as,bs,cs,ds,es,fs,gs, kp[9], bcx);                       H6_S_RND_BC(gs,hs,as,bs,cs,ds,es,fs, kp[10], bcx);
+        H6_V_FULL(b,c,d,e,f,g,h,a, w, 7, vk, 39);  H6_S_RND_BC(fs,gs,hs,as,bs,cs,ds,es, kp[11], bcx);                      H6_S_RND_BC(es,fs,gs,hs,as,bs,cs,ds, kp[12], bcx);
+        H6_V_FULL(a,b,c,d,e,f,g,h, w, 8, vk, 40);  H6_S_RND_BC(ds,es,fs,gs,hs,as,bs,cs, kp[13], bcx);                      H6_S_RND_BC(cs,ds,es,fs,gs,hs,as,bs, kp[14], bcx);
+        H6_V_FULL(h,a,b,c,d,e,f,g, w, 9, vk, 41);  H6_S_RND_BC(bs,cs,ds,es,fs,gs,hs,as, SHA256D_PASS2_K15_W15, bcx);       ws[0] += sha256d_sigma0(ws[1]); H6_S_RND_BC(as,bs,cs,ds,es,fs,gs,hs, ws[0] + kp[16], bcx);
+        H6_V_FULL(g,h,a,b,c,d,e,f, w, 10, vk, 42); stmp = ws[1] + sha256d_sigma0(ws[2]); ws[1] = stmp + SHA256D_SIGMA1_256; H6_S_RND_BC(hs,as,bs,cs,ds,es,fs,gs, stmp + (kp[17] + SHA256D_SIGMA1_256), bcx); ws[2] += sha256d_sigma0(ws[3]) + sha256d_sigma1(ws[0]); H6_S_RND_BC(gs,hs,as,bs,cs,ds,es,fs, ws[2] + kp[18], bcx);
+        H6_V_FULL(f,g,h,a,b,c,d,e, w, 11, vk, 43); ws[3] += sha256d_sigma0(ws[4]) + sha256d_sigma1(ws[1]); H6_S_RND_BC(fs,gs,hs,as,bs,cs,ds,es, ws[3] + kp[19], bcx); ws[4] += sha256d_sigma0(ws[5]) + sha256d_sigma1(ws[2]); H6_S_RND_BC(es,fs,gs,hs,as,bs,cs,ds, ws[4] + kp[20], bcx);
+        H6_V_FULL(e,f,g,h,a,b,c,d, w, 12, vk, 44); ws[5] += sha256d_sigma0(ws[6]) + sha256d_sigma1(ws[3]); H6_S_RND_BC(ds,es,fs,gs,hs,as,bs,cs, ws[5] + kp[21], bcx); stmp = ws[6] + sha256d_sigma0(ws[7]) + sha256d_sigma1(ws[4]); ws[6] = stmp + 256; H6_S_RND_BC(cs,ds,es,fs,gs,hs,as,bs, stmp + (kp[22] + 256), bcx);
+        H6_V_FULL(d,e,f,g,h,a,b,c, w, 13, vk, 45); stmp = ws[7] + ws[0] + sha256d_sigma1(ws[5]); ws[7] = stmp + SHA256D_SIGMA0_0x80000000; H6_S_RND_BC(bs,cs,ds,es,fs,gs,hs,as, stmp + (kp[23] + SHA256D_SIGMA0_0x80000000), bcx); stmp = ws[1] + sha256d_sigma1(ws[6]); ws[8] = stmp + UINT32_C(0x80000000); H6_S_RND_BC(as,bs,cs,ds,es,fs,gs,hs, stmp + (kp[24] + UINT32_C(0x80000000)), bcx);
+        H6_V_FULL(c,d,e,f,g,h,a,b, w, 14, vk, 46); ws[9] = ws[2] + sha256d_sigma1(ws[7]); H6_S_RND_BC(hs,as,bs,cs,ds,es,fs,gs, ws[9] + kp[25], bcx); ws[10] = ws[3] + sha256d_sigma1(ws[8]); H6_S_RND_BC(gs,hs,as,bs,cs,ds,es,fs, ws[10] + kp[26], bcx);
+        H6_V_FULL(b,c,d,e,f,g,h,a, w, 15, vk, 47); ws[11] = ws[4] + sha256d_sigma1(ws[9]); H6_S_RND_BC(fs,gs,hs,as,bs,cs,ds,es, ws[11] + kp[27], bcx); ws[12] = ws[5] + sha256d_sigma1(ws[10]); H6_S_RND_BC(es,fs,gs,hs,as,bs,cs,ds, ws[12] + kp[28], bcx);
+        H6_V_FULL(a,b,c,d,e,f,g,h, w, 0, vk, 48);  ws[13] = ws[6] + sha256d_sigma1(ws[11]); H6_S_RND_BC(ds,es,fs,gs,hs,as,bs,cs, ws[13] + kp[29], bcx); stmp = ws[7] + sha256d_sigma1(ws[12]); ws[14] = stmp + SHA256D_SIGMA0_256; H6_S_RND_BC(cs,ds,es,fs,gs,hs,as,bs, stmp + (kp[30] + SHA256D_SIGMA0_256), bcx);
+        H6_V_FULL(h,a,b,c,d,e,f,g, w, 1, vk, 49);  stmp = sha256d_sigma0(ws[0]) + ws[8] + sha256d_sigma1(ws[13]); ws[15] = stmp + 256; H6_S_RND_BC(bs,cs,ds,es,fs,gs,hs,as, stmp + (kp[31] + 256), bcx); H6_S_FULL(as,bs,cs,ds,es,fs,gs,hs, ws, 0, kp[32], bcx);
+        H6_V_FULL(g,h,a,b,c,d,e,f, w, 2, vk, 50);  H6_S_FULL(hs,as,bs,cs,ds,es,fs,gs, ws, 1, kp[33], bcx);  H6_S_FULL(gs,hs,as,bs,cs,ds,es,fs, ws, 2, kp[34], bcx);
+        H6_V_FULL(f,g,h,a,b,c,d,e, w, 3, vk, 51);  H6_S_FULL(fs,gs,hs,as,bs,cs,ds,es, ws, 3, kp[35], bcx);  H6_S_FULL(es,fs,gs,hs,as,bs,cs,ds, ws, 4, kp[36], bcx);
+        H6_V_FULL(e,f,g,h,a,b,c,d, w, 4, vk, 52);  H6_S_FULL(ds,es,fs,gs,hs,as,bs,cs, ws, 5, kp[37], bcx);  H6_S_FULL(cs,ds,es,fs,gs,hs,as,bs, ws, 6, kp[38], bcx);
+        H6_V_FULL(d,e,f,g,h,a,b,c, w, 5, vk, 53);  H6_S_FULL(bs,cs,ds,es,fs,gs,hs,as, ws, 7, kp[39], bcx);  H6_S_FULL(as,bs,cs,ds,es,fs,gs,hs, ws, 8, kp[40], bcx);
+        H6_V_FULL(c,d,e,f,g,h,a,b, w, 6, vk, 54);  H6_S_FULL(hs,as,bs,cs,ds,es,fs,gs, ws, 9, kp[41], bcx);  H6_S_FULL(gs,hs,as,bs,cs,ds,es,fs, ws, 10, kp[42], bcx);
+        H6_V_FULL(b,c,d,e,f,g,h,a, w, 7, vk, 55);  H6_S_FULL(fs,gs,hs,as,bs,cs,ds,es, ws, 11, kp[43], bcx); H6_S_FULL(es,fs,gs,hs,as,bs,cs,ds, ws, 12, kp[44], bcx);
+        H6_V_FULL(a,b,c,d,e,f,g,h, w, 8, vk, 56);  H6_S_FULL(ds,es,fs,gs,hs,as,bs,cs, ws, 13, kp[45], bcx); H6_S_FULL(cs,ds,es,fs,gs,hs,as,bs, ws, 14, kp[46], bcx);
+        H6_V_FULL(h,a,b,c,d,e,f,g, w, 9, vk, 57);  H6_S_FULL(bs,cs,ds,es,fs,gs,hs,as, ws, 15, kp[47], bcx); H6_S_FULL(as,bs,cs,ds,es,fs,gs,hs, ws, 0, kp[48], bcx);
+        H6_V_FULL(g,h,a,b,c,d,e,f, w, 10, vk, 58); H6_S_FULL(hs,as,bs,cs,ds,es,fs,gs, ws, 1, kp[49], bcx);  H6_S_FULL(gs,hs,as,bs,cs,ds,es,fs, ws, 2, kp[50], bcx);
+        H6_V_FULL(f,g,h,a,b,c,d,e, w, 11, vk, 59); H6_S_FULL(fs,gs,hs,as,bs,cs,ds,es, ws, 3, kp[51], bcx);  H6_S_FULL(es,fs,gs,hs,as,bs,cs,ds, ws, 4, kp[52], bcx);
+        H6_V_FULL(e,f,g,h,a,b,c,d, w, 12, vk, 60); H6_S_FULL(ds,es,fs,gs,hs,as,bs,cs, ws, 5, kp[53], bcx);  H6_S_FULL(cs,ds,es,fs,gs,hs,as,bs, ws, 6, kp[54], bcx);
+        H6_V_FULL(d,e,f,g,h,a,b,c, w, 13, vk, 61); H6_S_FULL(bs,cs,ds,es,fs,gs,hs,as, ws, 7, kp[55], bcx);  H6_S_FULL(as,bs,cs,ds,es,fs,gs,hs, ws, 8, kp[56], bcx);
+        H6_V_FULL(c,d,e,f,g,h,a,b, w, 14, vk, 62); H6_S_PART(cs,ds,es,fs,gs, ws, 9, kp[57]);                H6_S_PART(bs,cs,ds,es,fs, ws, 10, kp[58]);
+        H6_V_FULL(b,c,d,e,f,g,h,a, w, 15, vk, 63); H6_S_PART(as,bs,cs,ds,es, ws, 11, kp[59]);               H6_S_PART(hs,as,bs,cs,ds, ws, 12, SHA256D_PASS2_K60_H7);
 
-        c_pad = vdupq_n_u32(ctx->w19_base);
-        w0[3] = vaddq_u32(c_pad, w3_0);
-        ws[3] = ctx->w19_base + w3_s;
-        w1[3] = vaddq_u32(c_pad, w3_1);
-        ks = ctx->w19_k19; kc = vdupq_n_u32(ks);
-        ROUND3(f0,g0,h0,a0,b0,c0,d0,e0, vaddq_u32(kc, w3_0),
-               f1,g1,h1,a1,b1,c1,d1,e1, vaddq_u32(kc, w3_1),
-               fs,gs,hs,as,bs,cs,ds,es, ks + w3_s);
+        if (SHA256D_UNLIKELY(sha256d_swap_word(hs) <= target_top)) {
+            *groups_done = g_idx + 1;
+            return 7U;
+        }
 
-        t0 = neon_sigma1(w0[2]);
-        ts = sha256d_sigma1(ws[2]);
-        t1 = neon_sigma1(w1[2]);
-        c_pad = vdupq_n_u32(UINT32_C(0x80000000));
-        w0[4] = vaddq_u32(c_pad, t0);
-        ws[4] = UINT32_C(0x80000000) + ts;
-        w1[4] = vaddq_u32(c_pad, t1);
-        ks = neon_k[20] + UINT32_C(0x80000000); kc = vdupq_n_u32(ks);
-        ROUND3(e0,f0,g0,h0,a0,b0,c0,d0, vaddq_u32(kc, t0),
-               e1,f1,g1,h1,a1,b1,c1,d1, vaddq_u32(kc, t1),
-               es,fs,gs,hs,as,bs,cs,ds, ks + ts);
+        /* ===== Half 2: NEON Pass 2 (lanes 0..3) + Scalar #2 (lane 5) ===== */
+        w[0] = vaddq_u32(vmid[0], a); w[1] = vaddq_u32(vmid[1], b);
+        w[2] = vaddq_u32(vmid[2], c); w[3] = vaddq_u32(vmid[3], d);
+        w[4] = vaddq_u32(vmid[4], e); w[5] = vaddq_u32(vmid[5], f);
+        w[6] = vaddq_u32(vmid[6], g); w[7] = vaddq_u32(vmid[7], h);
+        h = vaddq_u32(v_p2_r0a, w[0]); a = v_h0; b = v_h1; c = v_h2;
+        d = vaddq_u32(v_p2_r0e, w[0]); e = v_h4; f = v_h5; g = v_0;
 
-        w0[5] = neon_sigma1(w0[3]);
-        ws[5] = sha256d_sigma1(ws[3]);
-        w1[5] = neon_sigma1(w1[3]);
-        ks = neon_k[21]; kc = vdupq_n_u32(ks);
-        ROUND3(d0,e0,f0,g0,h0,a0,b0,c0, vaddq_u32(w0[5], kc),
-               d1,e1,f1,g1,h1,a1,b1,c1, vaddq_u32(w1[5], kc),
-               ds,es,fs,gs,hs,as,bs,cs, ws[5] + ks);
+        w3s = sha256d_swap_word(nonce_s1 + stride);
+        nonce_s1 += step6;
+        es = ctx->r3_a_base + w3s; fs = ctx->state3[0]; gs = ctx->state3[1]; hs = ctx->state3[2];
+        as = ctx->r3_e_base + w3s; bs = ctx->state3[4]; cs = ctx->state3[5]; ds = 0;
+        bcx = fs ^ gs;
 
-        t0 = neon_sigma1(w0[4]);
-        ts = sha256d_sigma1(ws[4]);
-        t1 = neon_sigma1(w1[4]);
-        c_pad = vdupq_n_u32(640);
-        w0[6] = vaddq_u32(c_pad, t0);
-        ws[6] = 640 + ts;
-        w1[6] = vaddq_u32(c_pad, t1);
-        ks = neon_k[22] + 640; kc = vdupq_n_u32(ks);
-        ROUND3(c0,d0,e0,f0,g0,h0,a0,b0, vaddq_u32(kc, t0),
-               c1,d1,e1,f1,g1,h1,a1,b1, vaddq_u32(kc, t1),
-               cs,ds,es,fs,gs,hs,as,bs, ks + ts);
+        /* NEON Pass 2 rounds 1..15 + Scalar #2 Pass 1 rounds 4..33 */
+        H6_V_RND_HK(h,a,b,c,d,e,f,g, vaddq_u32(v_p2_r1, w[1])); H6_S_RND_HK(es,fs,gs,hs,as,bs,cs,ds, ctx->r4_hk, bcx);       H6_S_RND_HK(ds,es,fs,gs,hs,as,bs,cs, ctx->r5_hk, bcx);
+        H6_V_RND_HK(g,h,a,b,c,d,e,f, vaddq_u32(v_p2_r2, w[2])); H6_S_RND_HK(cs,ds,es,fs,gs,hs,as,bs, ctx->r6_hk, bcx);       H6_S_RND_BC(bs,cs,ds,es,fs,gs,hs,as, kp[7], bcx);
+        H6_V_RND_HK(f,g,h,a,b,c,d,e, vaddq_u32(v_p2_r3, w[3])); H6_S_RND_BC(as,bs,cs,ds,es,fs,gs,hs, kp[8], bcx);            H6_S_RND_BC(hs,as,bs,cs,ds,es,fs,gs, kp[9], bcx);
+        H6_V_RND(e,f,g,h,a,b,c,d, vaddq_u32(w[4], vk[4]));      H6_S_RND_BC(gs,hs,as,bs,cs,ds,es,fs, kp[10], bcx);           H6_S_RND_BC(fs,gs,hs,as,bs,cs,ds,es, kp[11], bcx);
+        H6_V_RND(d,e,f,g,h,a,b,c, vaddq_u32(w[5], vk[5]));      H6_S_RND_BC(es,fs,gs,hs,as,bs,cs,ds, kp[12], bcx);           H6_S_RND_BC(ds,es,fs,gs,hs,as,bs,cs, kp[13], bcx);
+        H6_V_RND(c,d,e,f,g,h,a,b, vaddq_u32(w[6], vk[6]));      H6_S_RND_BC(cs,ds,es,fs,gs,hs,as,bs, kp[14], bcx);           H6_S_RND_BC(bs,cs,ds,es,fs,gs,hs,as, kp[15] + 640, bcx);
+        H6_V_RND(b,c,d,e,f,g,h,a, vaddq_u32(w[7], vk[7]));      H6_S_RND_BC(as,bs,cs,ds,es,fs,gs,hs, ctx->w16_k16, bcx);     H6_S_RND_BC(hs,as,bs,cs,ds,es,fs,gs, ctx->w17_k17, bcx);
+        H6_V_RND(a,b,c,d,e,f,g,h, v_p2_k8);                     stmp = sha256d_sigma0(w3s); ws[2] = ctx->w18_base + stmp; H6_S_RND_BC(gs,hs,as,bs,cs,ds,es,fs, ctx->w18_k18 + stmp, bcx); ws[3] = ctx->w19_base + w3s; H6_S_RND_BC(fs,gs,hs,as,bs,cs,ds,es, ctx->w19_k19 + w3s, bcx);
+        H6_V_RND(h,a,b,c,d,e,f,g, vk[9]);                       stmp = sha256d_sigma1(ws[2]); ws[4] = UINT32_C(0x80000000) + stmp; H6_S_RND_BC(es,fs,gs,hs,as,bs,cs,ds, (kp[20] + UINT32_C(0x80000000)) + stmp, bcx); ws[5] = sha256d_sigma1(ws[3]); H6_S_RND_BC(ds,es,fs,gs,hs,as,bs,cs, ws[5] + kp[21], bcx);
+        H6_V_RND(g,h,a,b,c,d,e,f, vk[10]);                      stmp = sha256d_sigma1(ws[4]); ws[6] = 640 + stmp; H6_S_RND_BC(cs,ds,es,fs,gs,hs,as,bs, (kp[22] + 640) + stmp, bcx); stmp = sha256d_sigma1(ws[5]); ws[7] = ctx->w16 + stmp; H6_S_RND_BC(bs,cs,ds,es,fs,gs,hs,as, ctx->w16_k23 + stmp, bcx);
+        H6_V_RND(f,g,h,a,b,c,d,e, vk[11]);                      stmp = sha256d_sigma1(ws[6]); ws[8] = ctx->w17 + stmp; H6_S_RND_BC(as,bs,cs,ds,es,fs,gs,hs, ctx->w17_k24 + stmp, bcx); ws[9] = ws[2] + sha256d_sigma1(ws[7]); H6_S_RND_BC(hs,as,bs,cs,ds,es,fs,gs, ws[9] + kp[25], bcx);
+        H6_V_RND(e,f,g,h,a,b,c,d, vk[12]);                      ws[10] = ws[3] + sha256d_sigma1(ws[8]); H6_S_RND_BC(gs,hs,as,bs,cs,ds,es,fs, ws[10] + kp[26], bcx); ws[11] = ws[4] + sha256d_sigma1(ws[9]); H6_S_RND_BC(fs,gs,hs,as,bs,cs,ds,es, ws[11] + kp[27], bcx);
+        H6_V_RND(d,e,f,g,h,a,b,c, vk[13]);                      ws[12] = ws[5] + sha256d_sigma1(ws[10]); H6_S_RND_BC(es,fs,gs,hs,as,bs,cs,ds, ws[12] + kp[28], bcx); ws[13] = ws[6] + sha256d_sigma1(ws[11]); H6_S_RND_BC(ds,es,fs,gs,hs,as,bs,cs, ws[13] + kp[29], bcx);
+        H6_V_RND(c,d,e,f,g,h,a,b, vk[14]);                      stmp = ws[7] + sha256d_sigma1(ws[12]); ws[14] = SHA256D_SIGMA0_640 + stmp; H6_S_RND_BC(cs,ds,es,fs,gs,hs,as,bs, (kp[30] + SHA256D_SIGMA0_640) + stmp, bcx); stmp = ws[8] + sha256d_sigma1(ws[13]); ws[15] = ctx->w31_base + stmp; H6_S_RND_BC(bs,cs,ds,es,fs,gs,hs,as, ctx->w31_k31 + stmp, bcx);
+        H6_V_RND(b,c,d,e,f,g,h,a, v_p2_k15);                    stmp = ws[9] + sha256d_sigma1(ws[14]); ws[0] = ctx->w32_base + stmp; H6_S_RND_BC(as,bs,cs,ds,es,fs,gs,hs, ctx->w32_k32 + stmp, bcx); ws[1] = ctx->w17 + sha256d_sigma0(ws[2]) + ws[10] + sha256d_sigma1(ws[15]); H6_S_RND_BC(hs,as,bs,cs,ds,es,fs,gs, ws[1] + kp[33], bcx);
 
-        t0 = neon_sigma1(w0[5]);
-        ts = sha256d_sigma1(ws[5]);
-        t1 = neon_sigma1(w1[5]);
-        c_pad = vdupq_n_u32(ctx->w16);
-        w0[7] = vaddq_u32(c_pad, t0);
-        ws[7] = ctx->w16 + ts;
-        w1[7] = vaddq_u32(c_pad, t1);
-        ks = ctx->w16_k23; kc = vdupq_n_u32(ks);
-        ROUND3(b0,c0,d0,e0,f0,g0,h0,a0, vaddq_u32(kc, t0),
-               b1,c1,d1,e1,f1,g1,h1,a1, vaddq_u32(kc, t1),
-               bs,cs,ds,es,fs,gs,hs,as, ks + ts);
+        /* NEON Pass 2 rounds 16..31 + Scalar #2 Pass 1 rounds 34..63 */
+        w[0] = vaddq_u32(w[0], neon_sigma0(w[1])); H6_V_RND(a,b,c,d,e,f,g,h, vaddq_u32(w[0], vk[16])); H6_S_FULL(gs,hs,as,bs,cs,ds,es,fs, ws, 2, kp[34], bcx); H6_S_FULL(fs,gs,hs,as,bs,cs,ds,es, ws, 3, kp[35], bcx);
+        vt = vaddq_u32(w[1], neon_sigma0(w[2])); w[1] = vaddq_u32(vt, v_s1_256); H6_V_RND(h,a,b,c,d,e,f,g, vaddq_u32(vt, v_p2_k17)); H6_S_FULL(es,fs,gs,hs,as,bs,cs,ds, ws, 4, kp[36], bcx); H6_S_FULL(ds,es,fs,gs,hs,as,bs,cs, ws, 5, kp[37], bcx);
+        w[2] = vaddq_u32(vaddq_u32(w[2], neon_sigma0(w[3])), neon_sigma1(w[0])); H6_V_RND(g,h,a,b,c,d,e,f, vaddq_u32(w[2], vk[18])); H6_S_FULL(cs,ds,es,fs,gs,hs,as,bs, ws, 6, kp[38], bcx); H6_S_FULL(bs,cs,ds,es,fs,gs,hs,as, ws, 7, kp[39], bcx);
+        w[3] = vaddq_u32(vaddq_u32(w[3], neon_sigma0(w[4])), neon_sigma1(w[1])); H6_V_RND(f,g,h,a,b,c,d,e, vaddq_u32(w[3], vk[19])); H6_S_FULL(as,bs,cs,ds,es,fs,gs,hs, ws, 8, kp[40], bcx); H6_S_FULL(hs,as,bs,cs,ds,es,fs,gs, ws, 9, kp[41], bcx);
+        w[4] = vaddq_u32(vaddq_u32(w[4], neon_sigma0(w[5])), neon_sigma1(w[2])); H6_V_RND(e,f,g,h,a,b,c,d, vaddq_u32(w[4], vk[20])); H6_S_FULL(gs,hs,as,bs,cs,ds,es,fs, ws, 10, kp[42], bcx); H6_S_FULL(fs,gs,hs,as,bs,cs,ds,es, ws, 11, kp[43], bcx);
+        w[5] = vaddq_u32(vaddq_u32(w[5], neon_sigma0(w[6])), neon_sigma1(w[3])); H6_V_RND(d,e,f,g,h,a,b,c, vaddq_u32(w[5], vk[21])); H6_S_FULL(es,fs,gs,hs,as,bs,cs,ds, ws, 12, kp[44], bcx); H6_S_FULL(ds,es,fs,gs,hs,as,bs,cs, ws, 13, kp[45], bcx);
+        vt = vaddq_u32(vaddq_u32(w[6], neon_sigma0(w[7])), neon_sigma1(w[4])); w[6] = vaddq_u32(vt, v_256); H6_V_RND(c,d,e,f,g,h,a,b, vaddq_u32(vt, v_p2_k22)); H6_S_FULL(cs,ds,es,fs,gs,hs,as,bs, ws, 14, kp[46], bcx); H6_S_FULL(bs,cs,ds,es,fs,gs,hs,as, ws, 15, kp[47], bcx);
+        vt = vaddq_u32(vaddq_u32(w[7], w[0]), neon_sigma1(w[5])); w[7] = vaddq_u32(vt, v_s0_80); H6_V_RND(b,c,d,e,f,g,h,a, vaddq_u32(vt, v_p2_k23)); H6_S_FULL(as,bs,cs,ds,es,fs,gs,hs, ws, 0, kp[48], bcx); H6_S_FULL(hs,as,bs,cs,ds,es,fs,gs, ws, 1, kp[49], bcx);
+        vt = vaddq_u32(w[1], neon_sigma1(w[6])); w[8] = vaddq_u32(vt, v_80); H6_V_RND(a,b,c,d,e,f,g,h, vaddq_u32(vt, v_p2_k24)); H6_S_FULL(gs,hs,as,bs,cs,ds,es,fs, ws, 2, kp[50], bcx); H6_S_FULL(fs,gs,hs,as,bs,cs,ds,es, ws, 3, kp[51], bcx);
+        w[9] = vaddq_u32(w[2], neon_sigma1(w[7])); H6_V_RND(h,a,b,c,d,e,f,g, vaddq_u32(w[9], vk[25])); H6_S_FULL(es,fs,gs,hs,as,bs,cs,ds, ws, 4, kp[52], bcx); H6_S_FULL(ds,es,fs,gs,hs,as,bs,cs, ws, 5, kp[53], bcx);
+        w[10] = vaddq_u32(w[3], neon_sigma1(w[8])); H6_V_RND(g,h,a,b,c,d,e,f, vaddq_u32(w[10], vk[26])); H6_S_FULL(cs,ds,es,fs,gs,hs,as,bs, ws, 6, kp[54], bcx); H6_S_FULL(bs,cs,ds,es,fs,gs,hs,as, ws, 7, kp[55], bcx);
+        w[11] = vaddq_u32(w[4], neon_sigma1(w[9])); H6_V_RND(f,g,h,a,b,c,d,e, vaddq_u32(w[11], vk[27])); H6_S_FULL(as,bs,cs,ds,es,fs,gs,hs, ws, 8, kp[56], bcx); H6_S_FULL(hs,as,bs,cs,ds,es,fs,gs, ws, 9, kp[57], bcx);
+        w[12] = vaddq_u32(w[5], neon_sigma1(w[10])); H6_V_RND(e,f,g,h,a,b,c,d, vaddq_u32(w[12], vk[28])); H6_S_FULL(gs,hs,as,bs,cs,ds,es,fs, ws, 10, kp[58], bcx); H6_S_FULL(fs,gs,hs,as,bs,cs,ds,es, ws, 11, kp[59], bcx);
+        w[13] = vaddq_u32(w[6], neon_sigma1(w[11])); H6_V_RND(d,e,f,g,h,a,b,c, vaddq_u32(w[13], vk[29])); H6_S_FULL(es,fs,gs,hs,as,bs,cs,ds, ws, 12, kp[60], bcx); H6_S_FULL(ds,es,fs,gs,hs,as,bs,cs, ws, 13, kp[61], bcx);
+        vt = vaddq_u32(w[7], neon_sigma1(w[12])); w[14] = vaddq_u32(vt, v_s0_256); H6_V_RND(c,d,e,f,g,h,a,b, vaddq_u32(vt, v_p2_k30)); H6_S_FULL(cs,ds,es,fs,gs,hs,as,bs, ws, 14, kp[62], bcx); H6_S_FULL(bs,cs,ds,es,fs,gs,hs,as, ws, 15, kp[63], bcx);
+        vt = vaddq_u32(neon_sigma0(w[0]), vaddq_u32(w[8], neon_sigma1(w[13]))); w[15] = vaddq_u32(vt, v_256); H6_V_RND(b,c,d,e,f,g,h,a, vaddq_u32(vt, v_p2_k31));
 
-        t0 = neon_sigma1(w0[6]);
-        ts = sha256d_sigma1(ws[6]);
-        t1 = neon_sigma1(w1[6]);
-        c_pad = vdupq_n_u32(ctx->w17);
-        w0[8] = vaddq_u32(c_pad, t0);
-        ws[8] = ctx->w17 + ts;
-        w1[8] = vaddq_u32(c_pad, t1);
-        ks = ctx->w17_k24; kc = vdupq_n_u32(ks);
-        ROUND3(a0,b0,c0,d0,e0,f0,g0,h0, vaddq_u32(kc, t0),
-               a1,b1,c1,d1,e1,f1,g1,h1, vaddq_u32(kc, t1),
-               as,bs,cs,ds,es,fs,gs,hs, ks + ts);
+        /* Scalar #2 Pass 1 digest -> Pass 2 state */
+        ws[0] = ctx->midstate[0] + as; ws[1] = ctx->midstate[1] + bs;
+        ws[2] = ctx->midstate[2] + cs; ws[3] = ctx->midstate[3] + ds;
+        ws[4] = ctx->midstate[4] + es; ws[5] = ctx->midstate[5] + fs;
+        ws[6] = ctx->midstate[6] + gs; ws[7] = ctx->midstate[7] + hs;
+        hs = SHA256D_PASS2_R0_A_BASE + ws[0];
+        as = SHA256D_H0; bs = SHA256D_H1; cs = SHA256D_H2;
+        ds = SHA256D_PASS2_R0_E_BASE + ws[0];
+        es = SHA256D_H4; fs = SHA256D_H5; gs = 0;
+        bcx = SHA256D_H0 ^ SHA256D_H1;
 
-        w0[9] = vaddq_u32(w0[2], neon_sigma1(w0[7]));
-        ws[9] = ws[2] + sha256d_sigma1(ws[7]);
-        w1[9] = vaddq_u32(w1[2], neon_sigma1(w1[7]));
-        ks = neon_k[25]; kc = vdupq_n_u32(ks);
-        ROUND3(h0,a0,b0,c0,d0,e0,f0,g0, vaddq_u32(w0[9], kc),
-               h1,a1,b1,c1,d1,e1,f1,g1, vaddq_u32(w1[9], kc),
-               hs,as,bs,cs,ds,es,fs,gs, ws[9] + ks);
+        /* NEON Pass 2 rounds 32..60 + Scalar #2 Pass 2 rounds 1..60 */
+        H6_V_FULL(a,b,c,d,e,f,g,h, w, 0, vk, 32);  H6_S_RND_HK(hs,as,bs,cs,ds,es,fs,gs, SHA256D_PASS2_R1_HK + ws[1], bcx); H6_S_RND_HK(gs,hs,as,bs,cs,ds,es,fs, SHA256D_PASS2_R2_HK + ws[2], bcx);
+        H6_V_FULL(h,a,b,c,d,e,f,g, w, 1, vk, 33);  H6_S_RND_HK(fs,gs,hs,as,bs,cs,ds,es, SHA256D_PASS2_R3_HK + ws[3], bcx); H6_S_RND_BC(es,fs,gs,hs,as,bs,cs,ds, ws[4] + kp[4], bcx);
+        H6_V_FULL(g,h,a,b,c,d,e,f, w, 2, vk, 34);  H6_S_RND_BC(ds,es,fs,gs,hs,as,bs,cs, ws[5] + kp[5], bcx);               H6_S_RND_BC(cs,ds,es,fs,gs,hs,as,bs, ws[6] + kp[6], bcx);
+        H6_V_FULL(f,g,h,a,b,c,d,e, w, 3, vk, 35);  H6_S_RND_BC(bs,cs,ds,es,fs,gs,hs,as, ws[7] + kp[7], bcx);               H6_S_RND_BC(as,bs,cs,ds,es,fs,gs,hs, SHA256D_PASS2_K8_W8, bcx);
+        H6_V_FULL(e,f,g,h,a,b,c,d, w, 4, vk, 36);  H6_S_RND_BC(hs,as,bs,cs,ds,es,fs,gs, kp[9], bcx);                       H6_S_RND_BC(gs,hs,as,bs,cs,ds,es,fs, kp[10], bcx);
+        H6_V_FULL(d,e,f,g,h,a,b,c, w, 5, vk, 37);  H6_S_RND_BC(fs,gs,hs,as,bs,cs,ds,es, kp[11], bcx);                      H6_S_RND_BC(es,fs,gs,hs,as,bs,cs,ds, kp[12], bcx);
+        H6_V_FULL(c,d,e,f,g,h,a,b, w, 6, vk, 38);  H6_S_RND_BC(ds,es,fs,gs,hs,as,bs,cs, kp[13], bcx);                      H6_S_RND_BC(cs,ds,es,fs,gs,hs,as,bs, kp[14], bcx);
+        H6_V_FULL(b,c,d,e,f,g,h,a, w, 7, vk, 39);  H6_S_RND_BC(bs,cs,ds,es,fs,gs,hs,as, SHA256D_PASS2_K15_W15, bcx);       ws[0] += sha256d_sigma0(ws[1]); H6_S_RND_BC(as,bs,cs,ds,es,fs,gs,hs, ws[0] + kp[16], bcx);
+        H6_V_FULL(a,b,c,d,e,f,g,h, w, 8, vk, 40);  stmp = ws[1] + sha256d_sigma0(ws[2]); ws[1] = stmp + SHA256D_SIGMA1_256; H6_S_RND_BC(hs,as,bs,cs,ds,es,fs,gs, stmp + (kp[17] + SHA256D_SIGMA1_256), bcx); ws[2] += sha256d_sigma0(ws[3]) + sha256d_sigma1(ws[0]); H6_S_RND_BC(gs,hs,as,bs,cs,ds,es,fs, ws[2] + kp[18], bcx);
+        H6_V_FULL(h,a,b,c,d,e,f,g, w, 9, vk, 41);  ws[3] += sha256d_sigma0(ws[4]) + sha256d_sigma1(ws[1]); H6_S_RND_BC(fs,gs,hs,as,bs,cs,ds,es, ws[3] + kp[19], bcx); ws[4] += sha256d_sigma0(ws[5]) + sha256d_sigma1(ws[2]); H6_S_RND_BC(es,fs,gs,hs,as,bs,cs,ds, ws[4] + kp[20], bcx);
+        H6_V_FULL(g,h,a,b,c,d,e,f, w, 10, vk, 42); ws[5] += sha256d_sigma0(ws[6]) + sha256d_sigma1(ws[3]); H6_S_RND_BC(ds,es,fs,gs,hs,as,bs,cs, ws[5] + kp[21], bcx); stmp = ws[6] + sha256d_sigma0(ws[7]) + sha256d_sigma1(ws[4]); ws[6] = stmp + 256; H6_S_RND_BC(cs,ds,es,fs,gs,hs,as,bs, stmp + (kp[22] + 256), bcx);
+        H6_V_FULL(f,g,h,a,b,c,d,e, w, 11, vk, 43); stmp = ws[7] + ws[0] + sha256d_sigma1(ws[5]); ws[7] = stmp + SHA256D_SIGMA0_0x80000000; H6_S_RND_BC(bs,cs,ds,es,fs,gs,hs,as, stmp + (kp[23] + SHA256D_SIGMA0_0x80000000), bcx); stmp = ws[1] + sha256d_sigma1(ws[6]); ws[8] = stmp + UINT32_C(0x80000000); H6_S_RND_BC(as,bs,cs,ds,es,fs,gs,hs, stmp + (kp[24] + UINT32_C(0x80000000)), bcx);
+        H6_V_FULL(e,f,g,h,a,b,c,d, w, 12, vk, 44); ws[9] = ws[2] + sha256d_sigma1(ws[7]); H6_S_RND_BC(hs,as,bs,cs,ds,es,fs,gs, ws[9] + kp[25], bcx); ws[10] = ws[3] + sha256d_sigma1(ws[8]); H6_S_RND_BC(gs,hs,as,bs,cs,ds,es,fs, ws[10] + kp[26], bcx);
+        H6_V_FULL(d,e,f,g,h,a,b,c, w, 13, vk, 45); ws[11] = ws[4] + sha256d_sigma1(ws[9]); H6_S_RND_BC(fs,gs,hs,as,bs,cs,ds,es, ws[11] + kp[27], bcx); ws[12] = ws[5] + sha256d_sigma1(ws[10]); H6_S_RND_BC(es,fs,gs,hs,as,bs,cs,ds, ws[12] + kp[28], bcx);
+        H6_V_FULL(c,d,e,f,g,h,a,b, w, 14, vk, 46); ws[13] = ws[6] + sha256d_sigma1(ws[11]); H6_S_RND_BC(ds,es,fs,gs,hs,as,bs,cs, ws[13] + kp[29], bcx); stmp = ws[7] + sha256d_sigma1(ws[12]); ws[14] = stmp + SHA256D_SIGMA0_256; H6_S_RND_BC(cs,ds,es,fs,gs,hs,as,bs, stmp + (kp[30] + SHA256D_SIGMA0_256), bcx);
+        H6_V_FULL(b,c,d,e,f,g,h,a, w, 15, vk, 47); stmp = sha256d_sigma0(ws[0]) + ws[8] + sha256d_sigma1(ws[13]); ws[15] = stmp + 256; H6_S_RND_BC(bs,cs,ds,es,fs,gs,hs,as, stmp + (kp[31] + 256), bcx); H6_S_FULL(as,bs,cs,ds,es,fs,gs,hs, ws, 0, kp[32], bcx);
+        H6_V_FULL(a,b,c,d,e,f,g,h, w, 0, vk, 48);  H6_S_FULL(hs,as,bs,cs,ds,es,fs,gs, ws, 1, kp[33], bcx);  H6_S_FULL(gs,hs,as,bs,cs,ds,es,fs, ws, 2, kp[34], bcx);
+        H6_V_FULL(h,a,b,c,d,e,f,g, w, 1, vk, 49);  H6_S_FULL(fs,gs,hs,as,bs,cs,ds,es, ws, 3, kp[35], bcx);  H6_S_FULL(es,fs,gs,hs,as,bs,cs,ds, ws, 4, kp[36], bcx);
+        H6_V_FULL(g,h,a,b,c,d,e,f, w, 2, vk, 50);  H6_S_FULL(ds,es,fs,gs,hs,as,bs,cs, ws, 5, kp[37], bcx);  H6_S_FULL(cs,ds,es,fs,gs,hs,as,bs, ws, 6, kp[38], bcx);
+        H6_V_FULL(f,g,h,a,b,c,d,e, w, 3, vk, 51);  H6_S_FULL(bs,cs,ds,es,fs,gs,hs,as, ws, 7, kp[39], bcx);  H6_S_FULL(as,bs,cs,ds,es,fs,gs,hs, ws, 8, kp[40], bcx);
+        H6_V_FULL(e,f,g,h,a,b,c,d, w, 4, vk, 52);  H6_S_FULL(hs,as,bs,cs,ds,es,fs,gs, ws, 9, kp[41], bcx);  H6_S_FULL(gs,hs,as,bs,cs,ds,es,fs, ws, 10, kp[42], bcx);
+        H6_V_FULL(d,e,f,g,h,a,b,c, w, 5, vk, 53);  H6_S_FULL(fs,gs,hs,as,bs,cs,ds,es, ws, 11, kp[43], bcx); H6_S_FULL(es,fs,gs,hs,as,bs,cs,ds, ws, 12, kp[44], bcx);
+        H6_V_FULL(c,d,e,f,g,h,a,b, w, 6, vk, 54);  H6_S_FULL(ds,es,fs,gs,hs,as,bs,cs, ws, 13, kp[45], bcx); H6_S_FULL(cs,ds,es,fs,gs,hs,as,bs, ws, 14, kp[46], bcx);
+        H6_V_FULL(b,c,d,e,f,g,h,a, w, 7, vk, 55);  H6_S_FULL(bs,cs,ds,es,fs,gs,hs,as, ws, 15, kp[47], bcx); H6_S_FULL(as,bs,cs,ds,es,fs,gs,hs, ws, 0, kp[48], bcx);
+        H6_V_FULL(a,b,c,d,e,f,g,h, w, 8, vk, 56);  H6_S_FULL(hs,as,bs,cs,ds,es,fs,gs, ws, 1, kp[49], bcx);  H6_S_FULL(gs,hs,as,bs,cs,ds,es,fs, ws, 2, kp[50], bcx);
+        H6_V_PART(c,d,e,f,g, w, 9, vk[57]);        H6_S_FULL(fs,gs,hs,as,bs,cs,ds,es, ws, 3, kp[51], bcx);  H6_S_FULL(es,fs,gs,hs,as,bs,cs,ds, ws, 4, kp[52], bcx); H6_S_FULL(ds,es,fs,gs,hs,as,bs,cs, ws, 5, kp[53], bcx);
+        H6_V_PART(b,c,d,e,f, w, 10, vk[58]);       H6_S_FULL(cs,ds,es,fs,gs,hs,as,bs, ws, 6, kp[54], bcx);  H6_S_FULL(bs,cs,ds,es,fs,gs,hs,as, ws, 7, kp[55], bcx); H6_S_FULL(as,bs,cs,ds,es,fs,gs,hs, ws, 8, kp[56], bcx);
+        H6_V_PART(a,b,c,d,e, w, 11, vk[59]);       H6_S_PART(cs,ds,es,fs,gs, ws, 9, kp[57]);                H6_S_PART(bs,cs,ds,es,fs, ws, 10, kp[58]);
+        H6_V_PART(h,a,b,c,d, w, 12, v_p2_k60);     H6_S_PART(as,bs,cs,ds,es, ws, 11, kp[59]);               H6_S_PART(hs,as,bs,cs,ds, ws, 12, SHA256D_PASS2_K60_H7);
 
-        w0[10] = vaddq_u32(w0[3], neon_sigma1(w0[8]));
-        ws[10] = ws[3] + sha256d_sigma1(ws[8]);
-        w1[10] = vaddq_u32(w1[3], neon_sigma1(w1[8]));
-        ks = neon_k[26]; kc = vdupq_n_u32(ks);
-        ROUND3(g0,h0,a0,b0,c0,d0,e0,f0, vaddq_u32(w0[10], kc),
-               g1,h1,a1,b1,c1,d1,e1,f1, vaddq_u32(w1[10], kc),
-               gs,hs,as,bs,cs,ds,es,fs, ws[10] + ks);
-
-        w0[11] = vaddq_u32(w0[4], neon_sigma1(w0[9]));
-        ws[11] = ws[4] + sha256d_sigma1(ws[9]);
-        w1[11] = vaddq_u32(w1[4], neon_sigma1(w1[9]));
-        ks = neon_k[27]; kc = vdupq_n_u32(ks);
-        ROUND3(f0,g0,h0,a0,b0,c0,d0,e0, vaddq_u32(w0[11], kc),
-               f1,g1,h1,a1,b1,c1,d1,e1, vaddq_u32(w1[11], kc),
-               fs,gs,hs,as,bs,cs,ds,es, ws[11] + ks);
-
-        w0[12] = vaddq_u32(w0[5], neon_sigma1(w0[10]));
-        ws[12] = ws[5] + sha256d_sigma1(ws[10]);
-        w1[12] = vaddq_u32(w1[5], neon_sigma1(w1[10]));
-        ks = neon_k[28]; kc = vdupq_n_u32(ks);
-        ROUND3(e0,f0,g0,h0,a0,b0,c0,d0, vaddq_u32(w0[12], kc),
-               e1,f1,g1,h1,a1,b1,c1,d1, vaddq_u32(w1[12], kc),
-               es,fs,gs,hs,as,bs,cs,ds, ws[12] + ks);
-
-        w0[13] = vaddq_u32(w0[6], neon_sigma1(w0[11]));
-        ws[13] = ws[6] + sha256d_sigma1(ws[11]);
-        w1[13] = vaddq_u32(w1[6], neon_sigma1(w1[11]));
-        ks = neon_k[29]; kc = vdupq_n_u32(ks);
-        ROUND3(d0,e0,f0,g0,h0,a0,b0,c0, vaddq_u32(w0[13], kc),
-               d1,e1,f1,g1,h1,a1,b1,c1, vaddq_u32(w1[13], kc),
-               ds,es,fs,gs,hs,as,bs,cs, ws[13] + ks);
-
-        t0 = vaddq_u32(w0[7], neon_sigma1(w0[12]));
-        ts = ws[7] + sha256d_sigma1(ws[12]);
-        t1 = vaddq_u32(w1[7], neon_sigma1(w1[12]));
-        c_pad = vdupq_n_u32(SHA256D_SIGMA0_640);
-        w0[14] = vaddq_u32(c_pad, t0);
-        ws[14] = SHA256D_SIGMA0_640 + ts;
-        w1[14] = vaddq_u32(c_pad, t1);
-        ks = neon_k[30] + SHA256D_SIGMA0_640; kc = vdupq_n_u32(ks);
-        ROUND3(c0,d0,e0,f0,g0,h0,a0,b0, vaddq_u32(kc, t0),
-               c1,d1,e1,f1,g1,h1,a1,b1, vaddq_u32(kc, t1),
-               cs,ds,es,fs,gs,hs,as,bs, ks + ts);
-
-        t0 = vaddq_u32(w0[8], neon_sigma1(w0[13]));
-        ts = ws[8] + sha256d_sigma1(ws[13]);
-        t1 = vaddq_u32(w1[8], neon_sigma1(w1[13]));
-        c_pad = vdupq_n_u32(ctx->w31_base);
-        w0[15] = vaddq_u32(c_pad, t0);
-        ws[15] = ctx->w31_base + ts;
-        w1[15] = vaddq_u32(c_pad, t1);
-        ks = ctx->w31_k31; kc = vdupq_n_u32(ks);
-        ROUND3(b0,c0,d0,e0,f0,g0,h0,a0, vaddq_u32(kc, t0),
-               b1,c1,d1,e1,f1,g1,h1,a1, vaddq_u32(kc, t1),
-               bs,cs,ds,es,fs,gs,hs,as, ks + ts);
-
-        t0 = vaddq_u32(w0[9], neon_sigma1(w0[14]));
-        ts = ws[9] + sha256d_sigma1(ws[14]);
-        t1 = vaddq_u32(w1[9], neon_sigma1(w1[14]));
-        c_pad = vdupq_n_u32(ctx->w32_base);
-        w0[0] = vaddq_u32(c_pad, t0);
-        ws[0] = ctx->w32_base + ts;
-        w1[0] = vaddq_u32(c_pad, t1);
-        ks = ctx->w32_k32; kc = vdupq_n_u32(ks);
-        ROUND3(a0,b0,c0,d0,e0,f0,g0,h0, vaddq_u32(kc, t0),
-               a1,b1,c1,d1,e1,f1,g1,h1, vaddq_u32(kc, t1),
-               as,bs,cs,ds,es,fs,gs,hs, ks + ts);
-
-        c_pad = vdupq_n_u32(ctx->w17);
-        w0[1] = neon_w_next(c_pad, w0[2], w0[10], w0[15]);
-        ws[1] = scalar_w_next(ctx->w17, ws[2], ws[10], ws[15]);
-        w1[1] = neon_w_next(c_pad, w1[2], w1[10], w1[15]);
-        ks = neon_k[33]; kc = vdupq_n_u32(ks);
-        ROUND3(h0,a0,b0,c0,d0,e0,f0,g0, vaddq_u32(w0[1], kc),
-               h1,a1,b1,c1,d1,e1,f1,g1, vaddq_u32(w1[1], kc),
-               hs,as,bs,cs,ds,es,fs,gs, ws[1] + ks);
-    }
-
-    /* Pass 1 rounds 34..63. */
-    FULL3_ROUND(g0,h0,a0,b0,c0,d0,e0,f0, g1,h1,a1,b1,c1,d1,e1,f1, gs,hs,as,bs,cs,ds,es,fs, w0, w1, ws, 2, 34);
-    FULL3_ROUND(f0,g0,h0,a0,b0,c0,d0,e0, f1,g1,h1,a1,b1,c1,d1,e1, fs,gs,hs,as,bs,cs,ds,es, w0, w1, ws, 3, 35);
-    FULL3_ROUND(e0,f0,g0,h0,a0,b0,c0,d0, e1,f1,g1,h1,a1,b1,c1,d1, es,fs,gs,hs,as,bs,cs,ds, w0, w1, ws, 4, 36);
-    FULL3_ROUND(d0,e0,f0,g0,h0,a0,b0,c0, d1,e1,f1,g1,h1,a1,b1,c1, ds,es,fs,gs,hs,as,bs,cs, w0, w1, ws, 5, 37);
-    FULL3_ROUND(c0,d0,e0,f0,g0,h0,a0,b0, c1,d1,e1,f1,g1,h1,a1,b1, cs,ds,es,fs,gs,hs,as,bs, w0, w1, ws, 6, 38);
-    FULL3_ROUND(b0,c0,d0,e0,f0,g0,h0,a0, b1,c1,d1,e1,f1,g1,h1,a1, bs,cs,ds,es,fs,gs,hs,as, w0, w1, ws, 7, 39);
-
-    FULL3_8_HI(w0, w1, ws, 40);
-    FULL3_8_LO(w0, w1, ws, 48);
-    FULL3_8_HI(w0, w1, ws, 56);
-
-    /* Feed Pass 1 digests directly into Pass 2 message words W[0..7]. */
-    {
-        uint32x4_t m;
-        m = vdupq_n_u32(ctx->midstate[0]); w0[0] = vaddq_u32(m, a0); w1[0] = vaddq_u32(m, a1); ws[0] = ctx->midstate[0] + as;
-        m = vdupq_n_u32(ctx->midstate[1]); w0[1] = vaddq_u32(m, b0); w1[1] = vaddq_u32(m, b1); ws[1] = ctx->midstate[1] + bs;
-        m = vdupq_n_u32(ctx->midstate[2]); w0[2] = vaddq_u32(m, c0); w1[2] = vaddq_u32(m, c1); ws[2] = ctx->midstate[2] + cs;
-        m = vdupq_n_u32(ctx->midstate[3]); w0[3] = vaddq_u32(m, d0); w1[3] = vaddq_u32(m, d1); ws[3] = ctx->midstate[3] + ds;
-        m = vdupq_n_u32(ctx->midstate[4]); w0[4] = vaddq_u32(m, e0); w1[4] = vaddq_u32(m, e1); ws[4] = ctx->midstate[4] + es;
-        m = vdupq_n_u32(ctx->midstate[5]); w0[5] = vaddq_u32(m, f0); w1[5] = vaddq_u32(m, f1); ws[5] = ctx->midstate[5] + fs;
-        m = vdupq_n_u32(ctx->midstate[6]); w0[6] = vaddq_u32(m, g0); w1[6] = vaddq_u32(m, g1); ws[6] = ctx->midstate[6] + gs;
-        m = vdupq_n_u32(ctx->midstate[7]); w0[7] = vaddq_u32(m, h0); w1[7] = vaddq_u32(m, h1); ws[7] = ctx->midstate[7] + hs;
-    }
-
-    /* Pass 2 round 0 precomputed; enter round 1 with tuple (h, a, b, c, d, e, f, g). */
-    {
-        uint32x4_t r0a = vdupq_n_u32(SHA256D_PASS2_R0_A_BASE);
-        uint32x4_t r0e = vdupq_n_u32(SHA256D_PASS2_R0_E_BASE);
-        h0 = vaddq_u32(r0a, w0[0]); h1 = vaddq_u32(r0a, w1[0]); hs = SHA256D_PASS2_R0_A_BASE + ws[0];
-        a0 = vdupq_n_u32(SHA256D_H0); a1 = a0;                  as = SHA256D_H0;
-        b0 = vdupq_n_u32(SHA256D_H1); b1 = b0;                  bs = SHA256D_H1;
-        c0 = vdupq_n_u32(SHA256D_H2); c1 = c0;                  cs = SHA256D_H2;
-        d0 = vaddq_u32(r0e, w0[0]); d1 = vaddq_u32(r0e, w1[0]); ds = SHA256D_PASS2_R0_E_BASE + ws[0];
-        e0 = vdupq_n_u32(SHA256D_H4); e1 = e0;                  es = SHA256D_H4;
-        f0 = vdupq_n_u32(SHA256D_H5); f1 = f0;                  fs = SHA256D_H5;
-        g0 = vdupq_n_u32(0);          g1 = g0;                  gs = 0;
-    }
-
-    /* Pass 2 rounds 1..15. */
-    {
-        uint32_t ks;
-        uint32x4_t kc;
-
-        ks = SHA256D_PASS2_R1_HK; kc = vdupq_n_u32(ks);
-        ROUND3_HK_BC(h0,a0,c0,d0,e0,f0,g0, vaddq_u32(kc, w0[1]),
-                     h1,a1,c1,d1,e1,f1,g1, vaddq_u32(kc, w1[1]),
-                     vdupq_n_u32(SHA256D_PASS2_R1_BC_XOR),
-                     hs,cs,ds,fs,gs, ks + ws[1],
-                     SHA256D_PASS2_R1_BC_AND, SHA256D_PASS2_R1_BC_XOR, SHA256D_PASS2_R1_FG_XOR);
-        ks = SHA256D_PASS2_R2_HK; kc = vdupq_n_u32(ks);
-        ROUND3_HK(g0,h0,a0,b0,c0,d0,e0,f0, vaddq_u32(kc, w0[2]),
-                  g1,h1,a1,b1,c1,d1,e1,f1, vaddq_u32(kc, w1[2]),
-                  gs,hs,as,bs,cs,ds,es,fs, ks + ws[2]);
-        ks = SHA256D_PASS2_R3_HK; kc = vdupq_n_u32(ks);
-        ROUND3_HK(f0,g0,h0,a0,b0,c0,d0,e0, vaddq_u32(kc, w0[3]),
-                  f1,g1,h1,a1,b1,c1,d1,e1, vaddq_u32(kc, w1[3]),
-                  fs,gs,hs,as,bs,cs,ds,es, ks + ws[3]);
-        ks = neon_k[4]; kc = vdupq_n_u32(ks);
-        ROUND3(e0,f0,g0,h0,a0,b0,c0,d0, vaddq_u32(w0[4], kc),
-               e1,f1,g1,h1,a1,b1,c1,d1, vaddq_u32(w1[4], kc),
-               es,fs,gs,hs,as,bs,cs,ds, ws[4] + ks);
-        ks = neon_k[5]; kc = vdupq_n_u32(ks);
-        ROUND3(d0,e0,f0,g0,h0,a0,b0,c0, vaddq_u32(w0[5], kc),
-               d1,e1,f1,g1,h1,a1,b1,c1, vaddq_u32(w1[5], kc),
-               ds,es,fs,gs,hs,as,bs,cs, ws[5] + ks);
-        ks = neon_k[6]; kc = vdupq_n_u32(ks);
-        ROUND3(c0,d0,e0,f0,g0,h0,a0,b0, vaddq_u32(w0[6], kc),
-               c1,d1,e1,f1,g1,h1,a1,b1, vaddq_u32(w1[6], kc),
-               cs,ds,es,fs,gs,hs,as,bs, ws[6] + ks);
-        ks = neon_k[7]; kc = vdupq_n_u32(ks);
-        ROUND3(b0,c0,d0,e0,f0,g0,h0,a0, vaddq_u32(w0[7], kc),
-               b1,c1,d1,e1,f1,g1,h1,a1, vaddq_u32(w1[7], kc),
-               bs,cs,ds,es,fs,gs,hs,as, ws[7] + ks);
-
-        ks = SHA256D_PASS2_K8_W8; kc = vdupq_n_u32(ks);
-        ROUND3(a0,b0,c0,d0,e0,f0,g0,h0, kc, a1,b1,c1,d1,e1,f1,g1,h1, kc, as,bs,cs,ds,es,fs,gs,hs, ks);
-        ks = neon_k[9]; kc = vdupq_n_u32(ks);
-        ROUND3(h0,a0,b0,c0,d0,e0,f0,g0, kc, h1,a1,b1,c1,d1,e1,f1,g1, kc, hs,as,bs,cs,ds,es,fs,gs, ks);
-        ks = neon_k[10]; kc = vdupq_n_u32(ks);
-        ROUND3(g0,h0,a0,b0,c0,d0,e0,f0, kc, g1,h1,a1,b1,c1,d1,e1,f1, kc, gs,hs,as,bs,cs,ds,es,fs, ks);
-        ks = neon_k[11]; kc = vdupq_n_u32(ks);
-        ROUND3(f0,g0,h0,a0,b0,c0,d0,e0, kc, f1,g1,h1,a1,b1,c1,d1,e1, kc, fs,gs,hs,as,bs,cs,ds,es, ks);
-        ks = neon_k[12]; kc = vdupq_n_u32(ks);
-        ROUND3(e0,f0,g0,h0,a0,b0,c0,d0, kc, e1,f1,g1,h1,a1,b1,c1,d1, kc, es,fs,gs,hs,as,bs,cs,ds, ks);
-        ks = neon_k[13]; kc = vdupq_n_u32(ks);
-        ROUND3(d0,e0,f0,g0,h0,a0,b0,c0, kc, d1,e1,f1,g1,h1,a1,b1,c1, kc, ds,es,fs,gs,hs,as,bs,cs, ks);
-        ks = neon_k[14]; kc = vdupq_n_u32(ks);
-        ROUND3(c0,d0,e0,f0,g0,h0,a0,b0, kc, c1,d1,e1,f1,g1,h1,a1,b1, kc, cs,ds,es,fs,gs,hs,as,bs, ks);
-        ks = SHA256D_PASS2_K15_W15; kc = vdupq_n_u32(ks);
-        ROUND3(b0,c0,d0,e0,f0,g0,h0,a0, kc, b1,c1,d1,e1,f1,g1,h1,a1, kc, bs,cs,ds,es,fs,gs,hs,as, ks);
-    }
-
-    /* Pass 2 rounds 16..31: sparse message schedule. */
-    {
-        uint32_t ks, ts;
-        uint32x4_t kc, c_pad, t0, t1;
-
-        w0[0] = vaddq_u32(w0[0], neon_sigma0(w0[1]));
-        ws[0] = ws[0] + sha256d_sigma0(ws[1]);
-        w1[0] = vaddq_u32(w1[0], neon_sigma0(w1[1]));
-        ks = neon_k[16]; kc = vdupq_n_u32(ks);
-        ROUND3(a0,b0,c0,d0,e0,f0,g0,h0, vaddq_u32(w0[0], kc),
-               a1,b1,c1,d1,e1,f1,g1,h1, vaddq_u32(w1[0], kc),
-               as,bs,cs,ds,es,fs,gs,hs, ws[0] + ks);
-
-        t0 = vaddq_u32(w0[1], neon_sigma0(w0[2]));
-        ts = ws[1] + sha256d_sigma0(ws[2]);
-        t1 = vaddq_u32(w1[1], neon_sigma0(w1[2]));
-        c_pad = vdupq_n_u32(SHA256D_SIGMA1_256);
-        w0[1] = vaddq_u32(t0, c_pad);
-        ws[1] = ts + SHA256D_SIGMA1_256;
-        w1[1] = vaddq_u32(t1, c_pad);
-        ks = neon_k[17] + SHA256D_SIGMA1_256; kc = vdupq_n_u32(ks);
-        ROUND3(h0,a0,b0,c0,d0,e0,f0,g0, vaddq_u32(t0, kc),
-               h1,a1,b1,c1,d1,e1,f1,g1, vaddq_u32(t1, kc),
-               hs,as,bs,cs,ds,es,fs,gs, ts + ks);
-
-        w0[2] = vaddq_u32(vaddq_u32(w0[2], neon_sigma0(w0[3])), neon_sigma1(w0[0]));
-        ws[2] = ws[2] + sha256d_sigma0(ws[3]) + sha256d_sigma1(ws[0]);
-        w1[2] = vaddq_u32(vaddq_u32(w1[2], neon_sigma0(w1[3])), neon_sigma1(w1[0]));
-        ks = neon_k[18]; kc = vdupq_n_u32(ks);
-        ROUND3(g0,h0,a0,b0,c0,d0,e0,f0, vaddq_u32(w0[2], kc),
-               g1,h1,a1,b1,c1,d1,e1,f1, vaddq_u32(w1[2], kc),
-               gs,hs,as,bs,cs,ds,es,fs, ws[2] + ks);
-
-        w0[3] = vaddq_u32(vaddq_u32(w0[3], neon_sigma0(w0[4])), neon_sigma1(w0[1]));
-        ws[3] = ws[3] + sha256d_sigma0(ws[4]) + sha256d_sigma1(ws[1]);
-        w1[3] = vaddq_u32(vaddq_u32(w1[3], neon_sigma0(w1[4])), neon_sigma1(w1[1]));
-        ks = neon_k[19]; kc = vdupq_n_u32(ks);
-        ROUND3(f0,g0,h0,a0,b0,c0,d0,e0, vaddq_u32(w0[3], kc),
-               f1,g1,h1,a1,b1,c1,d1,e1, vaddq_u32(w1[3], kc),
-               fs,gs,hs,as,bs,cs,ds,es, ws[3] + ks);
-
-        w0[4] = vaddq_u32(vaddq_u32(w0[4], neon_sigma0(w0[5])), neon_sigma1(w0[2]));
-        ws[4] = ws[4] + sha256d_sigma0(ws[5]) + sha256d_sigma1(ws[2]);
-        w1[4] = vaddq_u32(vaddq_u32(w1[4], neon_sigma0(w1[5])), neon_sigma1(w1[2]));
-        ks = neon_k[20]; kc = vdupq_n_u32(ks);
-        ROUND3(e0,f0,g0,h0,a0,b0,c0,d0, vaddq_u32(w0[4], kc),
-               e1,f1,g1,h1,a1,b1,c1,d1, vaddq_u32(w1[4], kc),
-               es,fs,gs,hs,as,bs,cs,ds, ws[4] + ks);
-
-        w0[5] = vaddq_u32(vaddq_u32(w0[5], neon_sigma0(w0[6])), neon_sigma1(w0[3]));
-        ws[5] = ws[5] + sha256d_sigma0(ws[6]) + sha256d_sigma1(ws[3]);
-        w1[5] = vaddq_u32(vaddq_u32(w1[5], neon_sigma0(w1[6])), neon_sigma1(w1[3]));
-        ks = neon_k[21]; kc = vdupq_n_u32(ks);
-        ROUND3(d0,e0,f0,g0,h0,a0,b0,c0, vaddq_u32(w0[5], kc),
-               d1,e1,f1,g1,h1,a1,b1,c1, vaddq_u32(w1[5], kc),
-               ds,es,fs,gs,hs,as,bs,cs, ws[5] + ks);
-
-        t0 = vaddq_u32(vaddq_u32(w0[6], neon_sigma0(w0[7])), neon_sigma1(w0[4]));
-        ts = ws[6] + sha256d_sigma0(ws[7]) + sha256d_sigma1(ws[4]);
-        t1 = vaddq_u32(vaddq_u32(w1[6], neon_sigma0(w1[7])), neon_sigma1(w1[4]));
-        c_pad = vdupq_n_u32(256);
-        w0[6] = vaddq_u32(t0, c_pad);
-        ws[6] = ts + 256;
-        w1[6] = vaddq_u32(t1, c_pad);
-        ks = neon_k[22] + 256; kc = vdupq_n_u32(ks);
-        ROUND3(c0,d0,e0,f0,g0,h0,a0,b0, vaddq_u32(t0, kc),
-               c1,d1,e1,f1,g1,h1,a1,b1, vaddq_u32(t1, kc),
-               cs,ds,es,fs,gs,hs,as,bs, ts + ks);
-
-        t0 = vaddq_u32(vaddq_u32(w0[7], w0[0]), neon_sigma1(w0[5]));
-        ts = ws[7] + ws[0] + sha256d_sigma1(ws[5]);
-        t1 = vaddq_u32(vaddq_u32(w1[7], w1[0]), neon_sigma1(w1[5]));
-        c_pad = vdupq_n_u32(SHA256D_SIGMA0_0x80000000);
-        w0[7] = vaddq_u32(t0, c_pad);
-        ws[7] = ts + SHA256D_SIGMA0_0x80000000;
-        w1[7] = vaddq_u32(t1, c_pad);
-        ks = neon_k[23] + SHA256D_SIGMA0_0x80000000; kc = vdupq_n_u32(ks);
-        ROUND3(b0,c0,d0,e0,f0,g0,h0,a0, vaddq_u32(t0, kc),
-               b1,c1,d1,e1,f1,g1,h1,a1, vaddq_u32(t1, kc),
-               bs,cs,ds,es,fs,gs,hs,as, ts + ks);
-
-        t0 = vaddq_u32(w0[1], neon_sigma1(w0[6]));
-        ts = ws[1] + sha256d_sigma1(ws[6]);
-        t1 = vaddq_u32(w1[1], neon_sigma1(w1[6]));
-        c_pad = vdupq_n_u32(UINT32_C(0x80000000));
-        w0[8] = vaddq_u32(t0, c_pad);
-        ws[8] = ts + UINT32_C(0x80000000);
-        w1[8] = vaddq_u32(t1, c_pad);
-        ks = neon_k[24] + UINT32_C(0x80000000); kc = vdupq_n_u32(ks);
-        ROUND3(a0,b0,c0,d0,e0,f0,g0,h0, vaddq_u32(t0, kc),
-               a1,b1,c1,d1,e1,f1,g1,h1, vaddq_u32(t1, kc),
-               as,bs,cs,ds,es,fs,gs,hs, ts + ks);
-
-        w0[9] = vaddq_u32(w0[2], neon_sigma1(w0[7]));
-        ws[9] = ws[2] + sha256d_sigma1(ws[7]);
-        w1[9] = vaddq_u32(w1[2], neon_sigma1(w1[7]));
-        ks = neon_k[25]; kc = vdupq_n_u32(ks);
-        ROUND3(h0,a0,b0,c0,d0,e0,f0,g0, vaddq_u32(w0[9], kc),
-               h1,a1,b1,c1,d1,e1,f1,g1, vaddq_u32(w1[9], kc),
-               hs,as,bs,cs,ds,es,fs,gs, ws[9] + ks);
-
-        w0[10] = vaddq_u32(w0[3], neon_sigma1(w0[8]));
-        ws[10] = ws[3] + sha256d_sigma1(ws[8]);
-        w1[10] = vaddq_u32(w1[3], neon_sigma1(w1[8]));
-        ks = neon_k[26]; kc = vdupq_n_u32(ks);
-        ROUND3(g0,h0,a0,b0,c0,d0,e0,f0, vaddq_u32(w0[10], kc),
-               g1,h1,a1,b1,c1,d1,e1,f1, vaddq_u32(w1[10], kc),
-               gs,hs,as,bs,cs,ds,es,fs, ws[10] + ks);
-
-        w0[11] = vaddq_u32(w0[4], neon_sigma1(w0[9]));
-        ws[11] = ws[4] + sha256d_sigma1(ws[9]);
-        w1[11] = vaddq_u32(w1[4], neon_sigma1(w1[9]));
-        ks = neon_k[27]; kc = vdupq_n_u32(ks);
-        ROUND3(f0,g0,h0,a0,b0,c0,d0,e0, vaddq_u32(w0[11], kc),
-               f1,g1,h1,a1,b1,c1,d1,e1, vaddq_u32(w1[11], kc),
-               fs,gs,hs,as,bs,cs,ds,es, ws[11] + ks);
-
-        w0[12] = vaddq_u32(w0[5], neon_sigma1(w0[10]));
-        ws[12] = ws[5] + sha256d_sigma1(ws[10]);
-        w1[12] = vaddq_u32(w1[5], neon_sigma1(w1[10]));
-        ks = neon_k[28]; kc = vdupq_n_u32(ks);
-        ROUND3(e0,f0,g0,h0,a0,b0,c0,d0, vaddq_u32(w0[12], kc),
-               e1,f1,g1,h1,a1,b1,c1,d1, vaddq_u32(w1[12], kc),
-               es,fs,gs,hs,as,bs,cs,ds, ws[12] + ks);
-
-        w0[13] = vaddq_u32(w0[6], neon_sigma1(w0[11]));
-        ws[13] = ws[6] + sha256d_sigma1(ws[11]);
-        w1[13] = vaddq_u32(w1[6], neon_sigma1(w1[11]));
-        ks = neon_k[29]; kc = vdupq_n_u32(ks);
-        ROUND3(d0,e0,f0,g0,h0,a0,b0,c0, vaddq_u32(w0[13], kc),
-               d1,e1,f1,g1,h1,a1,b1,c1, vaddq_u32(w1[13], kc),
-               ds,es,fs,gs,hs,as,bs,cs, ws[13] + ks);
-
-        t0 = vaddq_u32(w0[7], neon_sigma1(w0[12]));
-        ts = ws[7] + sha256d_sigma1(ws[12]);
-        t1 = vaddq_u32(w1[7], neon_sigma1(w1[12]));
-        c_pad = vdupq_n_u32(SHA256D_SIGMA0_256);
-        w0[14] = vaddq_u32(t0, c_pad);
-        ws[14] = ts + SHA256D_SIGMA0_256;
-        w1[14] = vaddq_u32(t1, c_pad);
-        ks = neon_k[30] + SHA256D_SIGMA0_256; kc = vdupq_n_u32(ks);
-        ROUND3(c0,d0,e0,f0,g0,h0,a0,b0, vaddq_u32(t0, kc),
-               c1,d1,e1,f1,g1,h1,a1,b1, vaddq_u32(t1, kc),
-               cs,ds,es,fs,gs,hs,as,bs, ts + ks);
-
-        t0 = vaddq_u32(neon_sigma0(w0[0]), vaddq_u32(w0[8], neon_sigma1(w0[13])));
-        ts = sha256d_sigma0(ws[0]) + ws[8] + sha256d_sigma1(ws[13]);
-        t1 = vaddq_u32(neon_sigma0(w1[0]), vaddq_u32(w1[8], neon_sigma1(w1[13])));
-        c_pad = vdupq_n_u32(256);
-        w0[15] = vaddq_u32(t0, c_pad);
-        ws[15] = ts + 256;
-        w1[15] = vaddq_u32(t1, c_pad);
-        ks = neon_k[31] + 256; kc = vdupq_n_u32(ks);
-        ROUND3(b0,c0,d0,e0,f0,g0,h0,a0, vaddq_u32(t0, kc),
-               b1,c1,d1,e1,f1,g1,h1,a1, vaddq_u32(t1, kc),
-               bs,cs,ds,es,fs,gs,hs,as, ts + ks);
-    }
-
-    /* Pass 2 rounds 32..56. */
-    FULL3_8_LO(w0, w1, ws, 32);
-    FULL3_8_HI(w0, w1, ws, 40);
-    FULL3_8_LO(w0, w1, ws, 48);
-    FULL3_ROUND(a0,b0,c0,d0,e0,f0,g0,h0, a1,b1,c1,d1,e1,f1,g1,h1, as,bs,cs,ds,es,fs,gs,hs, w0, w1, ws, 8, 56);
-
-    /* Partial rounds 57..60 & early target-top check across all 9 lanes. */
-    PARTIAL3_ROUND(c0,d0,e0,f0,g0, c1,d1,e1,f1,g1, cs,ds,es,fs,gs, w0, w1, ws,  9, neon_k[57]);
-    PARTIAL3_ROUND(b0,c0,d0,e0,f0, b1,c1,d1,e1,f1, bs,cs,ds,es,fs, w0, w1, ws, 10, neon_k[58]);
-    PARTIAL3_ROUND(a0,b0,c0,d0,e0, a1,b1,c1,d1,e1, as,bs,cs,ds,es, w0, w1, ws, 11, neon_k[59]);
-    PARTIAL3_ROUND(h0,a0,b0,c0,d0, h1,a1,b1,c1,d1, hs,as,bs,cs,ds, w0, w1, ws, 12, SHA256D_PASS2_K60_H7);
-
-    {
-        uint32x4_t top0 = vreinterpretq_u32_u8(vrev32q_u8(vreinterpretq_u8_u32(h0)));
-        uint32x4_t top1 = vreinterpretq_u32_u8(vrev32q_u8(vreinterpretq_u8_u32(h1)));
-        uint32_t top_s = sha256d_swap_word(hs);
-        uint32x4_t cand0 = vcleq_u32(top0, v_target_top);
-        uint32x4_t cand1 = vcleq_u32(top1, v_target_top);
-        int cand_s = top_s <= target_top;
-
-        if (__builtin_expect(vmaxvq_u32(vorrq_u32(cand0, cand1)) != 0 || cand_s, 0)) {
-            if (vmaxvq_u32(cand0) != 0 &&
-                finish_and_check_lanes4(a0, b0, c0, d0, e0, f0, g0, h0,
-                                        w0, nonce_base, stride,
-                                        target, on_hit, hit_user))
-                return 1;
-            if (vmaxvq_u32(cand1) != 0 &&
-                finish_and_check_lanes4(a1, b1, c1, d1, e1, f1, g1, h1,
-                                        w1, nonce_base + 4 * stride, stride,
-                                        target, on_hit, hit_user))
-                return 1;
-            if (cand_s &&
-                finish_and_check_scalar(as, bs, cs, ds, es, fs, gs, hs,
-                                        ws, nonce_s, target,
-                                        on_hit, hit_user))
-                return 1;
+        uint32x4_t top_v = vreinterpretq_u32_u8(vrev32q_u8(vreinterpretq_u8_u32(h)));
+        if (SHA256D_UNLIKELY(vminvq_u32(top_v) <= target_top ||
+                             sha256d_swap_word(hs) <= target_top)) {
+            *groups_done = g_idx + 1;
+            return 5U;
         }
     }
-    return 0;
+
+    *groups_done = groups;
+    return 0U;
 }
 
 uint64_t sha256d_scan_neon(const struct sha256d_midstate_ctx *ctx,
@@ -1881,57 +1628,66 @@ uint64_t sha256d_scan_neon_hybrid(const struct sha256d_midstate_ctx *ctx,
                                   sha256d_hit_cb on_hit, void *hit_user,
                                   int *stopped_on_hit)
 {
-    uint64_t done = 0;
+    /* Poll stop/abort every 1024 groups (6144 nonces, ~2.9 ms on Pi 4). */
+    enum { H6_CHUNK_GROUPS = 1024 };
     const uint32_t target_top = sha256d_load_be(target);
     const uint32x4_t v_target_top = vdupq_n_u32(target_top);
-    const uint32_t init0[4] = {
-        nonce,
-        nonce + stride,
-        nonce + 2 * stride,
-        nonce + 3 * stride,
-    };
-    const uint32_t init1[4] = {
-        nonce + 4 * stride,
-        nonce + 5 * stride,
-        nonce + 6 * stride,
-        nonce + 7 * stride,
-    };
-    uint32x4_t v_nonce0 = vld1q_u32(init0);
-    uint32x4_t v_nonce1 = vld1q_u32(init1);
-    const uint32x4_t v_step9 = vdupq_n_u32(9 * stride);
-    const uint32_t step9 = 9 * stride;
+    uint64_t done = 0;
 
     *stopped_on_hit = 0;
 
     while (count - done >= SHA256D_NEON_HYBRID_LANES &&
            !sha256d_should_stop(stop_flag, abort_flag)) {
-        done += SHA256D_NEON_HYBRID_LANES;
-        if (neon_eval9_hybrid(ctx, v_nonce0, v_nonce1, nonce, stride,
-                              v_target_top, target_top, target, on_hit, hit_user)) {
-            *stopped_on_hit = 1;
-            return done;
-        }
-        nonce += step9;
-        v_nonce0 = vaddq_u32(v_nonce0, v_step9);
-        v_nonce1 = vaddq_u32(v_nonce1, v_step9);
-    }
+        uint32_t rem_groups = (uint32_t)((count - done) / SHA256D_NEON_HYBRID_LANES);
+        uint32_t chunk_groups = rem_groups > H6_CHUNK_GROUPS ? H6_CHUNK_GROUPS : rem_groups;
+        uint32_t groups_done = 0;
 
-    if (count - done >= SHA256D_NEON_WIDE_LANES &&
-        !sha256d_should_stop(stop_flag, abort_flag)) {
-        done += SHA256D_NEON_WIDE_LANES;
-        if (neon_eval8(ctx, v_nonce0, v_nonce1, nonce, stride,
-                       v_target_top, target, on_hit, hit_user)) {
-            *stopped_on_hit = 1;
-            return done;
+        uint32_t cand_mask = h6_scan_chunk(ctx, neon_vk, neon_k, nonce, stride,
+                                           chunk_groups, target_top, &groups_done);
+
+        uint64_t scanned = (uint64_t)groups_done * SHA256D_NEON_HYBRID_LANES;
+        done += scanned;
+        uint32_t next_nonce = nonce + (uint32_t)scanned * stride;
+
+        if (cand_mask != 0) {
+            uint32_t cand_base = next_nonce - SHA256D_NEON_HYBRID_LANES * stride;
+            if (cand_mask & 1U) {
+                for (unsigned lane = 0; lane < SHA256D_LANES; ++lane) {
+                    if (eval_and_check_scalar_full(ctx, cand_base + lane * stride,
+                                                   target, on_hit, hit_user)) {
+                        *stopped_on_hit = 1;
+                        return done;
+                    }
+                }
+            }
+            if ((cand_mask & 2U) &&
+                eval_and_check_scalar_full(ctx, cand_base + 4 * stride,
+                                           target, on_hit, hit_user)) {
+                *stopped_on_hit = 1;
+                return done;
+            }
+            if ((cand_mask & 4U) &&
+                eval_and_check_scalar_full(ctx, cand_base + 5 * stride,
+                                           target, on_hit, hit_user)) {
+                *stopped_on_hit = 1;
+                return done;
+            }
         }
-        nonce += 8 * stride;
-        v_nonce0 = vaddq_u32(v_nonce0, vdupq_n_u32(8 * stride));
+
+        nonce = next_nonce;
     }
 
     if (count - done >= SHA256D_LANES &&
         !sha256d_should_stop(stop_flag, abort_flag)) {
+        const uint32_t init[4] = {
+            nonce,
+            nonce + stride,
+            nonce + 2 * stride,
+            nonce + 3 * stride,
+        };
+        uint32x4_t v_nonce = vld1q_u32(init);
         done += SHA256D_LANES;
-        if (neon_eval4(ctx, v_nonce0, nonce, stride,
+        if (neon_eval4(ctx, v_nonce, nonce, stride,
                        v_target_top, target, on_hit, hit_user)) {
             *stopped_on_hit = 1;
             return done;

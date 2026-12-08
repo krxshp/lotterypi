@@ -124,10 +124,30 @@ static void check_scans(int impl, const uint8_t header[80], const uint8_t expect
                 memcmp(hash, expected, sizeof(hash)) == 0, impl, "genesis with stride and every lane");
     }
 
+    for (unsigned lane = 0; lane < 6; ++lane) {
+        uint32_t start = genesis_nonce - lane * 7;
+        done = sha256d_scan(midstate, tail, start, 6, 7, target, impl, &nonce, hash);
+        uint64_t expected_done;
+        if (impl == SHA256D_IMPL_NEON_HYBRID)
+            expected_done = 6;
+        else if (impl == SHA256D_IMPL_NEON)
+            expected_done = lane < 4 ? 4 : lane + 1;
+        else
+            expected_done = lane + 1;
+        require(done == expected_done && nonce == genesis_nonce &&
+                memcmp(hash, expected, sizeof(hash)) == 0, impl, "genesis in every 6-way lane");
+    }
+
     for (unsigned lane = 0; lane < 8; ++lane) {
         uint32_t start = genesis_nonce - lane * 7;
         done = sha256d_scan(midstate, tail, start, 8, 7, target, impl, &nonce, hash);
-        uint64_t expected_done = (impl == SHA256D_IMPL_NEON || impl == SHA256D_IMPL_NEON_HYBRID) ? 8 : lane + 1;
+        uint64_t expected_done;
+        if (impl == SHA256D_IMPL_NEON)
+            expected_done = 8;
+        else if (impl == SHA256D_IMPL_NEON_HYBRID)
+            expected_done = lane < 6 ? 6 : lane + 1;
+        else
+            expected_done = lane + 1;
         require(done == expected_done && nonce == genesis_nonce &&
                 memcmp(hash, expected, sizeof(hash)) == 0, impl, "genesis in every 8-way lane");
     }
@@ -137,7 +157,7 @@ static void check_scans(int impl, const uint8_t header[80], const uint8_t expect
         done = sha256d_scan(midstate, tail, start, 9, 5, target, impl, &nonce, hash);
         uint64_t expected_done;
         if (impl == SHA256D_IMPL_NEON_HYBRID)
-            expected_done = 9;
+            expected_done = lane < 6 ? 6 : lane + 1;
         else if (impl == SHA256D_IMPL_NEON)
             expected_done = lane < 8 ? 8 : 9;
         else
@@ -440,10 +460,31 @@ static void check_historical_block(int impl, const uint8_t header[80],
                 impl, "block 125552 midstate scan every 4-way lane");
     }
 
+    for (unsigned lane = 0; lane < 6; ++lane) {
+        uint64_t done = sha256d_scan(midstate, tail, block_nonce - lane * 3, 6, 3,
+                                     target, impl, &nonce, hash);
+        uint64_t expected_done;
+        if (impl == SHA256D_IMPL_NEON_HYBRID)
+            expected_done = 6;
+        else if (impl == SHA256D_IMPL_NEON)
+            expected_done = lane < 4 ? 4 : lane + 1;
+        else
+            expected_done = lane + 1;
+        require(done == expected_done && nonce == block_nonce &&
+                memcmp(hash, expected, sizeof(hash)) == 0,
+                impl, "block 125552 midstate scan every 6-way lane");
+    }
+
     for (unsigned lane = 0; lane < 8; ++lane) {
         uint64_t done = sha256d_scan(midstate, tail, block_nonce - lane * 3, 8, 3,
                                      target, impl, &nonce, hash);
-        uint64_t expected_done = (impl == SHA256D_IMPL_NEON || impl == SHA256D_IMPL_NEON_HYBRID) ? 8 : lane + 1;
+        uint64_t expected_done;
+        if (impl == SHA256D_IMPL_NEON)
+            expected_done = 8;
+        else if (impl == SHA256D_IMPL_NEON_HYBRID)
+            expected_done = lane < 6 ? 6 : lane + 1;
+        else
+            expected_done = lane + 1;
         require(done == expected_done && nonce == block_nonce &&
                 memcmp(hash, expected, sizeof(hash)) == 0,
                 impl, "block 125552 midstate scan every 8-way lane");
@@ -454,7 +495,7 @@ static void check_historical_block(int impl, const uint8_t header[80],
                                      target, impl, &nonce, hash);
         uint64_t expected_done;
         if (impl == SHA256D_IMPL_NEON_HYBRID)
-            expected_done = 9;
+            expected_done = lane < 6 ? 6 : lane + 1;
         else if (impl == SHA256D_IMPL_NEON)
             expected_done = lane < 8 ? 8 : 9;
         else
@@ -473,9 +514,9 @@ static void check_historical_block(int impl, const uint8_t header[80],
                 impl, "block 125552 at end of batch tail size");
     }
 
-    /* Top-word match false positive (target - 1) across 1-, 4-, 8-, and 9-nonce batches. */
+    /* Top-word match false positive (target - 1) across 1-, 4-, 6-, 8-, and 9-nonce batches. */
     --target[31];
-    static const uint32_t fp_counts[] = { 1, 4, 8, 9 };
+    static const uint32_t fp_counts[] = { 1, 4, 6, 8, 9 };
     for (size_t i = 0; i < sizeof(fp_counts) / sizeof(*fp_counts); ++i) {
         uint32_t cnt = fp_counts[i];
         memset(hash, 0x5a, sizeof(hash));
@@ -833,7 +874,7 @@ int main(void)
     int has_neon = sha256d_impl_available(SHA256D_IMPL_NEON);
     int has_crypto = sha256d_impl_available(SHA256D_IMPL_ARMV8_CRYPTO);
     int best = has_crypto ? SHA256D_IMPL_ARMV8_CRYPTO :
-               has_neon ? SHA256D_IMPL_NEON : SHA256D_IMPL_SCALAR;
+               has_neon ? SHA256D_IMPL_NEON_HYBRID : SHA256D_IMPL_SCALAR;
     require(sha256d_best_impl() == best, best, "runtime implementation selection");
 
     uint8_t header[80], alt_header[80], blk125552[80], expected[32], blk125552_exp[32], actual[32];

@@ -17,7 +17,7 @@
 #endif
 #define SHA256D_LANES 4
 #define SHA256D_NEON_WIDE_LANES 8
-#define SHA256D_NEON_HYBRID_LANES 9
+#define SHA256D_NEON_HYBRID_LANES 6
 
 extern SHA256D_HIDDEN const uint32_t sha256d_round_constants[64];
 extern SHA256D_HIDDEN const uint32_t sha256d_initial_state[8];

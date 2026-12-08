@@ -531,7 +531,7 @@ int sha256d_best_impl(void)
     if (hwcap & HWCAP_SHA2)
         return SHA256D_IMPL_ARMV8_CRYPTO;
     if (hwcap & HWCAP_ASIMD)
-        return SHA256D_IMPL_NEON;
+        return SHA256D_IMPL_NEON_HYBRID;
 #endif
     return SHA256D_IMPL_SCALAR;
 }
