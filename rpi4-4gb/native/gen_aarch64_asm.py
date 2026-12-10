@@ -239,7 +239,7 @@ def smart_mix(r_ins, w_ins):
     return res
 
 
-def schedule_shared_neon_rounds(instructions):
+def schedule_neon_rounds(instructions):
     """List-schedule the mixed compression and message instructions across two rounds."""
     writers = {}
     readers = {}
@@ -565,6 +565,8 @@ def emit_neon_range_p1(r_start, r_end_excl, st_in, fast_lat=False, prime_first=F
 def emit_neon_range_p2(r_start, r_end_excl, st_in, fast_lat=False, prime_first=False,
                        prep_next=True, mixer=smart_mix):
     out = []
+    pending = []
+    schedule_start = 57
     st = list(st_in)
     if prime_first:
         out += gen_wk_p2(r_start)
@@ -576,7 +578,16 @@ def emit_neon_range_p2(r_start, r_end_excl, st_in, fast_lat=False, prime_first=F
         pre, r_ins = gen_v_round(st, fast_lat=fast_lat, hk_ready=hk_ready,
                                  bcx_ldr=bcx_ldr, e_only=e_only, wk_reg=wk_reg)
         w_next = gen_wk_p2(r + 1) if (r + 1 < r_end_excl or prep_next) and r < 60 else []
-        out += pre + mixer(r_ins, w_next)
+        instructions = pre + mixer(r_ins, w_next)
+        if not fast_lat and r >= schedule_start:
+            # Keep each scheduling window inside this inline block.
+            pending.extend(instructions)
+            end_of_pair = (r - schedule_start) % 2 == 1
+            if end_of_pair or r + 1 == r_end_excl:
+                out.extend(schedule_neon_rounds(pending))
+                pending.clear()
+        else:
+            out.extend(instructions)
         st = rot(st)
     return out, st
 
@@ -608,7 +619,7 @@ def emit_neon_rel9():
     out = []
     for i in range(0, len(rounds), 2):
         instructions = [ins for one_round in rounds[i:i + 2] for ins in one_round]
-        out.extend(schedule_shared_neon_rounds(instructions))
+        out.extend(schedule_neon_rounds(instructions))
     return out, st
 
 
