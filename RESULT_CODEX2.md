@@ -857,3 +857,73 @@ The kept kernel pre-adds the four independent NEON d+h pairs before round 57. Th
 The candidate won all five paired one-thread comparisons and four of five paired four-thread comparisons. At 48 million nonces, the four-thread medians were 11,214,980 H/s for the reference and 11,223,172 H/s for the kept kernel. Each build had three valid samples. The kept kernel won both comparisons with valid samples from both builds.
 
 The packaged generator reproduced the timed assembly byte for byte. The packaged miner built the same native library, passed all 48 Python harness tests and the native suite, and passed systemd unit verification in a staged install.
+
+## 2026-12-10 twelfth round
+
+The 13-way reference from `878891d` on `test-harness` rebuilt byte for byte against the live library. The SHL + USRA merge from Step A was already present through `6ff2f55`. Linux reported 3,938,004 kB of usable memory on the 4 GB Pi 4. The earlier wider-kernel runs showed L1 instruction-cache pressure on larger lane splits, so this round kept eight NEON lanes and five scalar lanes.
+
+GCC 14.2.0 built 49 candidates that passed `test_sha256d` on the scalar, NEON, and hybrid backends. The Pi skipped the SHA2-extension case. Three initial state-reuse builds failed because the next message load could overwrite the current W+K before Choose consumed it. The revised initialization builds consumed W+K before interleaving the message instructions and passed.
+
+The sweeps checked for competing benchmark processes and agy jobs, held the shared benchmark lock, and paused the live service during timing. The Pi ran at 2.0 GHz with the performance governor. One-thread scans used core 3 and four-thread scans used all four cores. `perf stat` measured cycles and retired instructions. Samples outside 98–102% of the nominal cycle budget, more than 2 MHz from 2.0 GHz, or with current throttle flags were discarded.
+
+Screening used 8, 9, and 10 million nonces per invocation. The table reports medians of valid screening samples where a build ran more than once. Italicized rows report five interleaved confirmation trials of 24 million nonces at each thread count.
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| *Deployed 13-way reference (`f2fe5f8`)* | 705.04 | 11,211,513 | 2.666 / 2.666 | Replaced |
+| NEON BIT in rounds 57, 58, 59, 60, early placement, Choose + W+K first | 706.51 | 11,186,873 | 2.660 / 2.658 | Rejected |
+| NEON BIT in rounds 57, 58, 59, 60, middle placement, Choose + W+K first | 706.94 | 11,190,337 | 2.658 / 2.657 | Rejected |
+| NEON BIT in rounds 57, 58, 59, 60, late placement, Choose + W+K first | 708.91 | 11,161,771 | 2.651 / 2.650 | Rejected |
+| NEON BIT in rounds 57, 58, 59, 60, middle placement, state + W+K first | 710.32 | 11,099,293 | 2.646 / 2.643 | Rejected |
+| NEON BIT in rounds 57, 58, 59, 60, middle placement, state + Choose first | 706.23 | 11,204,059 | 2.662 / 2.661 | Rejected |
+| NEON BIT in rounds 57, 58, middle placement, Choose + W+K first | 707.49 | 11,187,209 | 2.657 / 2.656 | Rejected |
+| NEON BIT in rounds 57, 59, middle placement, Choose + W+K first | 707.40 | 11,187,441 | 2.657 / 2.657 | Rejected |
+| NEON BIT in rounds 58, 60, middle placement, Choose + W+K first | 706.32 | 11,201,946 | 2.661 / 2.660 | Rejected |
+| NEON BIT in rounds 57, 58, 59, middle placement, Choose + W+K first | 707.29 | 11,193,196 | 2.657 / 2.657 | Rejected |
+| NEON BIT in rounds 60, middle placement, Choose + W+K first | 709.96 | 11,143,670 | 2.648 / 2.647 | Rejected |
+| NEON BIT in rounds 57, middle placement, Choose + W+K first | 707.37 | 11,178,114 | 2.657 / 2.656 | Rejected |
+| *NEON BIT in rounds 59, 60, middle placement, Choose + W+K first* | 704.59 | 11,228,423 | 2.667 / 2.667 | Kept |
+| Scalar filter sum the two Choose terms separately, front placement | 705.54 | 11,214,400 | 2.664 / 2.664 | Rejected |
+| Scalar filter sum the two Choose terms separately, mix placement | 705.55 | 11,203,663 | 2.664 / 2.663 | Rejected |
+| Scalar filter sum the two Choose terms separately, late placement | 705.85 | 11,149,267 | 2.663 / 2.664 | Rejected |
+| Scalar filter compute Choose with XOR and AND, front placement | 705.54 | 11,197,303 | 2.664 / 2.664 | Rejected |
+| Scalar filter compute Choose with XOR and AND, mix placement | 705.61 | 11,179,478 | 2.664 / 2.663 | Rejected |
+| Scalar filter compute Choose with XOR and AND, late placement | 705.55 | 11,212,784 | 2.664 / 2.663 | Rejected |
+| Combine scalar and NEON filter flags without a branch | 708.14 | 11,175,407 | 2.655 / 2.654 | Rejected |
+| Combine scalar and NEON filter flags with conditional comparison | 707.43 | 11,186,881 | 2.657 / 2.657 | Rejected |
+| Combine scalar and NEON filter flags with a branch around the store | 709.61 | 11,145,378 | 2.649 / 2.648 | Rejected |
+| In first hash, fold W+K into Choose in the first 1 hot round(s) | 711.65 | 11,109,292 | 2.641 / 2.640 | Rejected |
+| In second hash, fold W+K into Choose in the first 1 hot round(s) | 707.68 | 11,165,643 | 2.656 / 2.655 | Rejected |
+| In both hashes, fold W+K into Choose in the first 1 hot round(s) | 713.95 | 11,085,161 | 2.633 / 2.632 | Rejected |
+| In first hash, fold W+K into Choose in the first 3 hot round(s) | 711.08 | 11,122,433 | 2.643 / 2.642 | Rejected |
+| In second hash, fold W+K into Choose in the first 3 hot round(s) | 709.22 | 11,171,013 | 2.650 / 2.652 | Rejected |
+| In both hashes, fold W+K into Choose in the first 3 hot round(s) | 713.21 | 11,097,676 | 2.634 / 2.634 | Rejected |
+| In first hash, seed Choose from a dead state register in the first 1 hot round(s) | 708.65 | 11,161,167 | 2.652 / 2.651 | Rejected |
+| In second hash, seed Choose from a dead state register in the first 1 hot round(s) | 711.31 | 11,136,885 | 2.642 / 2.644 | Rejected |
+| In both hashes, seed Choose from a dead state register in the first 1 hot round(s) | 711.09 | 11,131,053 | 2.643 / 2.642 | Rejected |
+| In both hashes, seed Choose from a dead state register in the first 3 hot round(s) | 711.91 | 11,111,274 | 2.639 / 2.638 | Rejected |
+| Fold digest word 0 into the two second-hash round-0 bases, late load | 705.45 | 11,217,497 | 2.665 / 2.664 | Rejected |
+| Fold digest word 0 into the two second-hash round-0 bases, early load | 708.79 | 11,164,440 | 2.652 / 2.652 | Rejected |
+| NEON BIT in rounds 59, 60, early placement, Choose + W+K first | 706.41 | 11,192,362 | 2.661 / 2.660 | Rejected |
+| NEON BIT in rounds 59, 60, late placement, Choose + W+K first | 705.79 | 11,207,616 | 2.663 / 2.662 | Rejected |
+| NEON BIT in rounds 59, middle placement, Choose + W+K first | 707.61 | 11,180,250 | 2.656 / 2.656 | Rejected |
+| NEON BIT in rounds 58, 59, middle placement, Choose + W+K first | 706.38 | 11,170,010 | 2.661 / 2.660 | Rejected |
+| NEON BIT in rounds 58, 59, 60, middle placement, Choose + W+K first | 708.63 | 11,181,022 | 2.652 / 2.654 | Rejected |
+| NEON BIT in rounds 59, 60, middle placement, state + Choose first | 706.91 | 11,142,306 | 2.660 / 2.659 | Rejected |
+| NEON BIT in rounds 59, 60, middle placement, state + W+K first | 706.99 | 11,191,021 | 2.658 / 2.658 | Rejected |
+| NEON BIT in rounds 59, 60, middle placement, Choose + W+K first plus Scalar filter sum the two Choose terms separately, front placement | 705.05 | 11,159,526 | 2.666 / 2.665 | Rejected |
+| *NEON BIT in rounds 59, 60, middle placement, Choose + W+K first plus Scalar filter compute Choose with XOR and AND, late placement* | 704.89 | 11,230,246 | 2.666 / 2.667 | Rejected |
+| Derive scalar nonces from the vector counter after 3 vector instructions | 710.52 | 11,135,669 | 2.645 / 2.644 | Rejected |
+| Derive scalar nonces from the vector counter after 4 vector instructions | 709.09 | 11,144,723 | 2.650 / 2.648 | Rejected |
+| Derive scalar nonces from the vector counter after 5 vector instructions | 711.15 | 11,126,090 | 2.643 / 2.642 | Rejected |
+| Derive scalar nonces from the vector counter after 3 vector instructions, with 64-bit offset swaps | 711.23 | 11,137,219 | 2.642 / 2.644 | Rejected |
+| Derive scalar nonces from the vector counter after 4 vector instructions, with 64-bit offset swaps | 709.12 | 11,158,899 | 2.650 / 2.650 | Rejected |
+| Derive scalar nonces from the vector counter after 5 vector instructions, with 64-bit offset swaps | 711.38 | 11,067,380 | 2.642 / 2.642 | Rejected |
+| NEON BIT in rounds 59, 60, middle placement, Choose + W+K first plus Derive scalar nonces from the vector counter after 3 vector instructions, with 64-bit offset swaps | 710.82 | 11,121,556 | 2.644 / 2.643 | Rejected |
+| Reuse dead state for initial Choose in first hash region, initial build | — | — | — / — | Rejected by `test_sha256d` |
+| Reuse dead state for initial Choose in second hash region, initial build | — | — | — / — | Rejected by `test_sha256d` |
+| Reuse dead state for initial Choose in both hash region, initial build | — | — | — / — | Rejected by `test_sha256d` |
+
+The selected kernel uses NEON `BIT` to compute Choose directly in the old g state register in rounds 59 and 60. The filter already includes that word in the next round's pre-added state where needed. The change removes one instruction from each of the two rounds in each NEON pass. The 13-way function remains 46,968 bytes.
+
+The selected kernel beat the reference in all five paired one-thread trials and two of the three paired four-thread trials with valid samples. Two reference four-thread samples fell outside the cycle budget. In the 48-million-nonce four-thread trials, the reference measured 11,222,446 H/s, the selected kernel measured 11,232,015 H/s, and the build that also changed scalar Choose measured 11,229,232 H/s. The selected kernel won all four pairs with valid samples. One of its four-thread samples fell outside the cycle budget.

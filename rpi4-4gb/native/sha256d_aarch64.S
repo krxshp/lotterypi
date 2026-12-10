@@ -14904,24 +14904,24 @@ sha256d_h13_chunk_aarch64:
     usra v29.4s, v19.4s, #7
     eor w25, w25, w18, lsr #3
     add w17, w17, w25
-    usra v27.4s, v3.4s, #25
     eor w26, w26, w15, lsr #10
     add w17, w17, w26
-    usra v30.4s, v19.4s, #18
+    usra v27.4s, v3.4s, #25
     add w25, w28, w17
     add w6, w6, w25
-    eor v25.16b, v25.16b, v26.16b
+    usra v30.4s, v19.4s, #18
     and w26, w3, w4
     bic w25, w5, w3
-    eor v29.16b, v29.16b, v24.16b
+    eor v25.16b, v25.16b, v26.16b
     ror w27, w3, #6
     orr w26, w26, w25
-    shl v24.4s, v16.4s, #15
+    eor v29.16b, v29.16b, v24.16b
     eor w27, w27, w3, ror #11
     add w6, w6, w26
-    eor v29.16b, v29.16b, v30.16b
+    shl v24.4s, v16.4s, #15
     eor w27, w27, w3, ror #25
     add w6, w6, w27
+    eor v29.16b, v29.16b, v30.16b
     add w2, w2, w6
     eor w27, w7, w0
     shl v30.4s, v16.4s, #13
@@ -14954,45 +14954,45 @@ sha256d_h13_chunk_aarch64:
     ldr q29, [x29, #1456]
     add w5, w5, w25
     and w26, w2, w3
-    eor v24.16b, v24.16b, v30.16b
     bic w25, w4, w2
     ror w24, w2, #6
-    shl v25.4s, v2.4s, #26
+    eor v24.16b, v24.16b, v30.16b
     orr w26, w26, w25
     eor w24, w24, w2, ror #11
-    add v18.4s, v18.4s, v24.4s
+    shl v25.4s, v2.4s, #26
     add w5, w5, w26
     eor w24, w24, w2, ror #25
-    mov v31.16b, v2.16b
+    add v18.4s, v18.4s, v24.4s
     add w5, w5, w24
     add w1, w1, w5
-    shl v26.4s, v2.4s, #21
+    mov v31.16b, v2.16b
     eor w24, w6, w7
     ror w25, w6, #2
-    add v24.4s, v29.4s, v18.4s
+    shl v26.4s, v2.4s, #21
     and w26, w24, w27
     eor w25, w25, w6, ror #13
-    shl v27.4s, v2.4s, #7
+    add v24.4s, v29.4s, v18.4s
     eor w26, w7, w26
     eor w25, w25, w6, ror #22
-    bsl v31.16b, v3.16b, v4.16b
+    shl v27.4s, v2.4s, #7
     add w26, w26, w25
     add w5, w5, w26
-    shl v29.4s, v20.4s, #25
+    bsl v31.16b, v3.16b, v4.16b
     ror w25, w20, #7
     eor w25, w25, w20, ror #18
-    add v19.4s, v19.4s, v12.4s
+    shl v29.4s, v20.4s, #25
     ror w26, w17, #17
     eor w26, w26, w17, ror #19
-    shl v30.4s, v20.4s, #14
+    add v19.4s, v19.4s, v12.4s
     add w19, w19, w12
     eor w25, w25, w20, lsr #3
-    add v31.4s, v31.4s, v24.4s
+    shl v30.4s, v20.4s, #14
     add w19, w19, w25
     eor w26, w26, w17, lsr #10
-    usra v25.4s, v2.4s, #6
+    add v31.4s, v31.4s, v24.4s
     add w19, w19, w26
     add w25, w28, w19
+    usra v25.4s, v2.4s, #6
     add w4, w4, w25
     and w26, w1, w2
     ushr v24.4s, v20.4s, #3
@@ -15004,87 +15004,86 @@ sha256d_h13_chunk_aarch64:
     usra v29.4s, v20.4s, #7
     add w4, w4, w26
     eor w27, w27, w1, ror #25
-    usra v30.4s, v20.4s, #18
     add w4, w4, w27
     add w0, w0, w4
-    eor v29.16b, v29.16b, v24.16b
+    usra v30.4s, v20.4s, #18
     eor w27, w5, w6
     ror w25, w5, #2
-    shl v24.4s, v17.4s, #15
+    eor v29.16b, v29.16b, v24.16b
     and w26, w27, w24
     eor w25, w25, w5, ror #13
-    usra v27.4s, v2.4s, #25
+    shl v24.4s, v17.4s, #15
     eor w26, w6, w26
     eor w25, w25, w5, ror #22
-    eor v25.16b, v25.16b, v26.16b
+    usra v27.4s, v2.4s, #25
     add w26, w26, w25
     add w4, w4, w26
-    eor v29.16b, v29.16b, v30.16b
+    eor v25.16b, v25.16b, v26.16b
     ror w25, w21, #7
     eor w25, w25, w21, ror #18
-    shl v30.4s, v17.4s, #13
+    eor v29.16b, v29.16b, v30.16b
     ror w26, w18, #17
     eor w26, w26, w18, ror #19
-    usra v24.4s, v17.4s, #17
+    shl v30.4s, v17.4s, #13
     add w20, w20, w13
     eor w25, w25, w21, lsr #3
-    add v19.4s, v19.4s, v29.4s
+    usra v24.4s, v17.4s, #17
     add w20, w20, w25
     ldp w25, w28, [sp, #112]
-    ushr v29.4s, v17.4s, #10
+    add v19.4s, v19.4s, v29.4s
     eor w26, w26, w18, lsr #10
     add w20, w20, w26
-    eor v25.16b, v25.16b, v27.16b
+    ushr v29.4s, v17.4s, #10
     add w25, w25, w20
     add w3, w3, w25
-    usra v30.4s, v17.4s, #19
+    eor v25.16b, v25.16b, v27.16b
     and w26, w0, w1
     bic w25, w2, w0
-    add v1.4s, v1.4s, v31.4s
+    usra v30.4s, v17.4s, #19
     ror w24, w0, #6
     orr w26, w26, w25
-    eor v24.16b, v24.16b, v29.16b
+    add v1.4s, v1.4s, v31.4s
     eor w24, w24, w0, ror #11
     add w3, w3, w26
-    ldr q29, [x29, #1472]
+    eor v24.16b, v24.16b, v29.16b
     eor w24, w24, w0, ror #25
     add w3, w3, w24
-    eor v24.16b, v24.16b, v30.16b
+    ldr q29, [x29, #1472]
     add w7, w7, w3
     eor w24, w4, w5
-    add v1.4s, v1.4s, v25.4s
+    eor v24.16b, v24.16b, v30.16b
     ror w25, w4, #2
     and w26, w24, w27
-    add v19.4s, v19.4s, v24.4s
     eor w25, w25, w4, ror #13
     eor w26, w5, w26
-    add v24.4s, v29.4s, v19.4s
+    add v1.4s, v1.4s, v25.4s
     eor w25, w25, w4, ror #22
     add w26, w26, w25
-    shl v25.4s, v1.4s, #26
+    add v19.4s, v19.4s, v24.4s
     add w3, w3, w26
     ror w25, w22, #7
+    add v24.4s, v29.4s, v19.4s
     eor w25, w25, w22, ror #18
     ror w26, w19, #17
-    mov v31.16b, v1.16b
+    shl v25.4s, v1.4s, #26
     eor w26, w26, w19, ror #19
     add w21, w21, w14
     shl v26.4s, v1.4s, #21
     eor w25, w25, w22, lsr #3
     add w21, w21, w25
-    shl v27.4s, v1.4s, #7
+    bit v3.16b, v2.16b, v1.16b
     eor w26, w26, w19, lsr #10
     add w21, w21, w26
-    bsl v31.16b, v2.16b, v3.16b
+    shl v27.4s, v1.4s, #7
     add w25, w28, w21
     add w2, w2, w25
     usra v25.4s, v1.4s, #6
     and w26, w7, w0
     bic w25, w1, w7
-    shl v29.4s, v21.4s, #25
+    add v3.4s, v3.4s, v24.4s
     ror w27, w7, #6
     orr w26, w26, w25
-    add v31.4s, v31.4s, v24.4s
+    shl v29.4s, v21.4s, #25
     eor w27, w27, w7, ror #11
     add w2, w2, w26
     add v20.4s, v20.4s, v13.4s
@@ -15105,36 +15104,36 @@ sha256d_h13_chunk_aarch64:
     usra v27.4s, v1.4s, #25
     add w2, w2, w26
     ror w25, w23, #7
-    usra v30.4s, v21.4s, #18
     eor w25, w25, w23, ror #18
     ror w26, w20, #17
-    eor v25.16b, v25.16b, v26.16b
+    usra v30.4s, v21.4s, #18
     eor w26, w26, w20, ror #19
     add w22, w22, w15
-    eor v29.16b, v29.16b, v24.16b
+    eor v25.16b, v25.16b, v26.16b
     eor w25, w25, w23, lsr #3
     add w22, w22, w25
-    shl v24.4s, v18.4s, #15
+    eor v29.16b, v29.16b, v24.16b
     ldp w25, w28, [sp, #120]
     eor w26, w26, w20, lsr #10
-    eor v29.16b, v29.16b, v30.16b
+    shl v24.4s, v18.4s, #15
     add w22, w22, w26
     add w25, w25, w22
-    shl v30.4s, v18.4s, #13
+    eor v29.16b, v29.16b, v30.16b
     add w1, w1, w25
     and w26, w6, w7
-    eor v25.16b, v25.16b, v27.16b
+    shl v30.4s, v18.4s, #13
     bic w25, w0, w6
     ror w24, w6, #6
-    add v0.4s, v0.4s, v31.4s
+    eor v25.16b, v25.16b, v27.16b
     orr w26, w26, w25
     eor w24, w24, w6, ror #11
-    add v20.4s, v20.4s, v29.4s
+    add v0.4s, v0.4s, v3.4s
     add w1, w1, w26
     eor w24, w24, w6, ror #25
-    ushr v29.4s, v18.4s, #10
+    add v20.4s, v20.4s, v29.4s
     add w1, w1, w24
     add w5, w5, w1
+    ushr v29.4s, v18.4s, #10
     eor w24, w2, w3
     ror w25, w2, #2
     usra v24.4s, v18.4s, #17
@@ -15155,25 +15154,24 @@ sha256d_h13_chunk_aarch64:
     eor v24.16b, v24.16b, v30.16b
     add w23, w23, w16
     eor w25, w25, w8, lsr #3
-    shl v25.4s, v0.4s, #26
     add w23, w23, w25
     eor w26, w26, w21, lsr #10
-    add v20.4s, v20.4s, v24.4s
+    shl v25.4s, v0.4s, #26
     add w23, w23, w26
     add w25, w28, w23
-    mov v31.16b, v0.16b
+    shl v26.4s, v0.4s, #21
     add w0, w0, w25
     and w26, w5, w6
-    shl v26.4s, v0.4s, #21
+    add v20.4s, v20.4s, v24.4s
     bic w25, w7, w5
     ror w27, w5, #6
-    add v24.4s, v29.4s, v20.4s
+    bit v2.16b, v1.16b, v0.16b
     orr w26, w26, w25
     eor w27, w27, w5, ror #11
-    shl v27.4s, v0.4s, #7
+    add v24.4s, v29.4s, v20.4s
     add w0, w0, w26
     eor w27, w27, w5, ror #25
-    bsl v31.16b, v1.16b, v2.16b
+    shl v27.4s, v0.4s, #7
     add w0, w0, w27
     add w4, w4, w0
     usra v25.4s, v0.4s, #6
@@ -15182,7 +15180,7 @@ sha256d_h13_chunk_aarch64:
     usra v26.4s, v0.4s, #11
     and w26, w27, w24
     eor w25, w25, w1, ror #13
-    add v31.4s, v31.4s, v24.4s
+    add v2.4s, v2.4s, v24.4s
     eor w26, w2, w26
     eor w25, w25, w1, ror #22
     usra v27.4s, v0.4s, #25
@@ -15191,7 +15189,7 @@ sha256d_h13_chunk_aarch64:
     eor v25.16b, v25.16b, v26.16b
     ldp w25, w26, [x30, #-224]
     add w8, w25, w0
-    add v7.4s, v7.4s, v31.4s
+    add v7.4s, v7.4s, v2.4s
     add w9, w26, w1
     ldp w25, w26, [x30, #-216]
     eor v25.16b, v25.16b, v27.16b
@@ -15301,101 +15299,100 @@ sha256d_h13_chunk_aarch64:
     add w7, w7, w26
     ror w25, w18, #7
     usra v24.4s, v16.4s, #17
-    usra v30.4s, v16.4s, #19
     eor w25, w25, w18, ror #18
     ror w26, w15, #17
+    usra v30.4s, v16.4s, #19
     add v2.4s, v2.4s, v25.4s
-    eor v24.16b, v24.16b, v29.16b
     eor w26, w26, w15, ror #19
     add w17, w17, w10
+    eor v24.16b, v24.16b, v29.16b
     ldr q29, [x29, #1456]
-    eor v24.16b, v24.16b, v30.16b
     eor w25, w25, w18, lsr #3
     add w17, w17, w25
+    eor v24.16b, v24.16b, v30.16b
     shl v25.4s, v2.4s, #26
-    add v18.4s, v18.4s, v24.4s
     eor w26, w26, w15, lsr #10
     add w17, w17, w26
+    add v18.4s, v18.4s, v24.4s
     mov v31.16b, v2.16b
-    shl v26.4s, v2.4s, #21
     add w25, w28, w17
     add w6, w6, w25
+    shl v26.4s, v2.4s, #21
     add v24.4s, v29.4s, v18.4s
-    shl v27.4s, v2.4s, #7
     and w26, w3, w4
     bic w25, w5, w3
+    shl v27.4s, v2.4s, #7
     bsl v31.16b, v3.16b, v4.16b
-    shl v29.4s, v20.4s, #25
     ror w27, w3, #6
     orr w26, w26, w25
+    shl v29.4s, v20.4s, #25
     add v19.4s, v19.4s, v12.4s
-    shl v30.4s, v20.4s, #14
     eor w27, w27, w3, ror #11
     add w6, w6, w26
+    shl v30.4s, v20.4s, #14
     add v31.4s, v31.4s, v24.4s
-    usra v25.4s, v2.4s, #6
     eor w27, w27, w3, ror #25
     add w6, w6, w27
+    usra v25.4s, v2.4s, #6
     ushr v24.4s, v20.4s, #3
-    usra v26.4s, v2.4s, #11
     add w2, w2, w6
     ror w25, w19, #7
+    usra v26.4s, v2.4s, #11
     usra v29.4s, v20.4s, #7
-    usra v30.4s, v20.4s, #18
     eor w25, w25, w19, ror #18
     ror w26, w16, #17
+    usra v30.4s, v20.4s, #18
     eor v29.16b, v29.16b, v24.16b
-    shl v24.4s, v17.4s, #15
     eor w26, w26, w16, ror #19
     add w18, w18, w11
+    shl v24.4s, v17.4s, #15
     usra v27.4s, v2.4s, #25
-    eor v25.16b, v25.16b, v26.16b
     eor w25, w25, w19, lsr #3
     add w18, w18, w25
+    eor v25.16b, v25.16b, v26.16b
     eor v29.16b, v29.16b, v30.16b
-    shl v30.4s, v17.4s, #13
     ldp w25, w28, [sp, #104]
     eor w26, w26, w16, lsr #10
+    shl v30.4s, v17.4s, #13
     usra v24.4s, v17.4s, #17
-    add v19.4s, v19.4s, v29.4s
     add w18, w18, w26
     add w25, w25, w18
-    ushr v29.4s, v17.4s, #10
+    add v19.4s, v19.4s, v29.4s
     add w5, w5, w25
     and w26, w2, w3
+    ushr v29.4s, v17.4s, #10
     eor v25.16b, v25.16b, v27.16b
-    usra v30.4s, v17.4s, #19
     bic w25, w4, w2
     ror w27, w2, #6
+    usra v30.4s, v17.4s, #19
     add v1.4s, v1.4s, v31.4s
-    eor v24.16b, v24.16b, v29.16b
     orr w26, w26, w25
     eor w27, w27, w2, ror #11
+    eor v24.16b, v24.16b, v29.16b
     ldr q29, [x29, #1472]
-    eor v24.16b, v24.16b, v30.16b
     add w5, w5, w26
     eor w27, w27, w2, ror #25
+    eor v24.16b, v24.16b, v30.16b
     add v1.4s, v1.4s, v25.4s
-    add v19.4s, v19.4s, v24.4s
     add w5, w5, w27
     add w1, w1, w5
+    add v19.4s, v19.4s, v24.4s
     add v24.4s, v29.4s, v19.4s
-    shl v25.4s, v1.4s, #26
     ror w25, w20, #7
     eor w25, w25, w20, ror #18
-    mov v31.16b, v1.16b
+    shl v25.4s, v1.4s, #26
     shl v26.4s, v1.4s, #21
     ror w26, w17, #17
     eor w26, w26, w17, ror #19
+    bit v3.16b, v2.16b, v1.16b
     shl v27.4s, v1.4s, #7
-    bsl v31.16b, v2.16b, v3.16b
     add w19, w19, w12
     eor w25, w25, w20, lsr #3
     usra v25.4s, v1.4s, #6
-    shl v29.4s, v21.4s, #25
+    add v3.4s, v3.4s, v24.4s
     add w19, w19, w25
     eor w26, w26, w17, lsr #10
-    add v31.4s, v31.4s, v24.4s
+    shl v29.4s, v21.4s, #25
     add v20.4s, v20.4s, v13.4s
     add w19, w19, w26
     add w25, w28, w19
@@ -15416,55 +15413,54 @@ sha256d_h13_chunk_aarch64:
     add w4, w4, w26
     eor w27, w27, w1, ror #25
     shl v24.4s, v18.4s, #15
-    eor v29.16b, v29.16b, v30.16b
     add w4, w4, w27
     add w0, w0, w4
+    eor v29.16b, v29.16b, v30.16b
     shl v30.4s, v18.4s, #13
-    eor v25.16b, v25.16b, v27.16b
     ror w25, w21, #7
     eor w25, w25, w21, ror #18
-    add v0.4s, v0.4s, v31.4s
-    add v20.4s, v20.4s, v29.4s
+    eor v25.16b, v25.16b, v27.16b
+    add v0.4s, v0.4s, v3.4s
     ror w26, w18, #17
     eor w26, w26, w18, ror #19
+    add v20.4s, v20.4s, v29.4s
     ushr v29.4s, v18.4s, #10
-    usra v24.4s, v18.4s, #17
     add w20, w20, w13
     eor w25, w25, w21, lsr #3
+    usra v24.4s, v18.4s, #17
     usra v30.4s, v18.4s, #19
-    add v0.4s, v0.4s, v25.4s
     add w20, w20, w25
     ldr w25, [x29, #496]
+    add v0.4s, v0.4s, v25.4s
     eor v24.16b, v24.16b, v29.16b
-    ldr q29, [x29, #496]
     eor w26, w26, w18, lsr #10
     add w20, w20, w26
+    ldr q29, [x29, #496]
     eor v24.16b, v24.16b, v30.16b
-    shl v25.4s, v0.4s, #26
     add w25, w25, w20
     add w3, w3, w25
-    add v20.4s, v20.4s, v24.4s
-    mov v31.16b, v0.16b
+    shl v25.4s, v0.4s, #26
+    shl v26.4s, v0.4s, #21
     and w26, w0, w1
     bic w25, w2, w0
-    shl v26.4s, v0.4s, #21
-    add v24.4s, v29.4s, v20.4s
+    add v20.4s, v20.4s, v24.4s
+    bit v2.16b, v1.16b, v0.16b
     ror w27, w0, #6
     orr w26, w26, w25
+    add v24.4s, v29.4s, v20.4s
     shl v27.4s, v0.4s, #7
-    bsl v31.16b, v1.16b, v2.16b
     eor w27, w27, w0, ror #11
     add w3, w3, w26
     usra v25.4s, v0.4s, #6
     usra v26.4s, v0.4s, #11
     eor w27, w27, w0, ror #25
     add w3, w3, w27
-    add v31.4s, v31.4s, v24.4s
+    add v2.4s, v2.4s, v24.4s
     usra v27.4s, v0.4s, #25
     add w7, w7, w3
     rev w25, w7
     eor v25.16b, v25.16b, v26.16b
-    add v7.4s, v7.4s, v31.4s
+    add v7.4s, v7.4s, v2.4s
     ldp w26, w27, [sp, #248]
     cmp w25, w26
     eor v25.16b, v25.16b, v27.16b
