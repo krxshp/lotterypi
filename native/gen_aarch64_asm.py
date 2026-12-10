@@ -235,7 +235,7 @@ def smart_mix(r_ins, w_ins):
 
 
 def interleave(n_ins, s_ins):
-    """Interleave short NEON and scalar groups in proportion to stream length."""
+    """Interleave single NEON instructions with pairs of scalar instructions."""
     if not s_ins:
         return list(n_ins)
     if not n_ins:
@@ -245,8 +245,8 @@ def interleave(n_ins, s_ins):
     nn, ns = len(n_ins), len(s_ins)
     while i < nn or j < ns:
         if i < nn and (j >= ns or i * ns <= j * nn):
-            res.extend(n_ins[i:i + 2])
-            i += 2
+            res.append(n_ins[i])
+            i += 1
         else:
             res.extend(s_ins[j:j + 2])
             j += 2

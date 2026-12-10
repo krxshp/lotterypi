@@ -158,7 +158,7 @@ static void check_scans(int impl, const uint8_t header[80], const uint8_t expect
                 memcmp(hash, expected, sizeof(hash)) == 0, impl, "genesis in every 13-way lane");
     }
 
-    /* Macro-batch boundary test (13-way hybrid runs 16 groups = 208 nonces per macro-batch). */
+    /* Place genesis on both sides of the 13-way macro-batch boundary. */
     for (unsigned gpos = 0; gpos < 20; ++gpos) {
         uint32_t idx = gpos * 13 + (gpos % 13);
         uint32_t start = genesis_nonce - idx * 3;
