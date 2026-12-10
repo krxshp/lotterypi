@@ -14,10 +14,11 @@ endif
 OBJECTS := sha256d.o
 ifneq ($(filter aarch64% arm64%,$(CC_MACHINE)),)
 TUNE_FLAGS ?= -mtune=cortex-a72
-OBJECTS += sha256d_neon.o sha256d_crypto.o
+OBJECTS += sha256d_neon.o sha256d_aarch64.o sha256d_crypto.o
 sha256d.o: ARCH_FLAGS := -march=armv8-a -mgeneral-regs-only $(TUNE_FLAGS)
 test_sha256d.o bench_sha256d.o: ARCH_FLAGS := -march=armv8-a $(TUNE_FLAGS)
 sha256d_neon.o: ARCH_FLAGS := -march=armv8-a+simd $(TUNE_FLAGS)
+sha256d_aarch64.o: ARCH_FLAGS := -march=armv8-a+simd $(TUNE_FLAGS)
 sha256d_crypto.o: ARCH_FLAGS := -march=armv8-a+crypto $(TUNE_FLAGS)
 
 ifeq ($(filter aarch64 arm64,$(HOST_MACHINE)),)
@@ -54,6 +55,9 @@ bench_sha256d: bench_sha256d.o $(LINK_LIB)
 %.o: %.c sha256d.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(ARCH_FLAGS) $(PTHREAD_FLAGS) -c -o $@ $<
 
+%.o: %.S
+	$(CC) $(CPPFLAGS) $(ARCH_FLAGS) -c -o $@ $<
+
 $(OBJECTS): sha256d_internal.h
 
 test: test_sha256d
@@ -64,6 +68,6 @@ bench: bench_sha256d
 	$(RUNNER) ./bench_sha256d $(BENCH_COUNT)
 
 clean:
-	$(RM) sha256d.o sha256d_neon.o sha256d_crypto.o test_sha256d.o bench_sha256d.o \
+	$(RM) sha256d.o sha256d_neon.o sha256d_aarch64.o sha256d_crypto.o test_sha256d.o bench_sha256d.o \
 		libsha256d.so libsha256d.dll test_sha256d test_sha256d.exe \
 		bench_sha256d bench_sha256d.exe
