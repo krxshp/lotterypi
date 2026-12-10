@@ -234,8 +234,12 @@ def smart_mix(r_ins, w_ins):
     return res
 
 
-def interleave(n_ins, s_ins):
-    """Interleave single NEON instructions with pairs of scalar instructions."""
+def interleave(n_ins, s_ins, *, scalar_lead=0):
+    """Mix one NEON instruction with two scalar instructions at a time.
+
+    A scalar lead advances the proportional comparison by that many
+    scalar instructions while preserving the order of each stream.
+    """
     if not s_ins:
         return list(n_ins)
     if not n_ins:
@@ -244,7 +248,7 @@ def interleave(n_ins, s_ins):
     i = j = 0
     nn, ns = len(n_ins), len(s_ins)
     while i < nn or j < ns:
-        if i < nn and (j >= ns or i * ns <= j * nn):
+        if i < nn and (j >= ns or i * ns <= (j - scalar_lead) * nn):
             res.append(n_ins[i])
             i += 1
         else:
@@ -961,7 +965,7 @@ def emit_h13_func(fn_name, batch_k=16):
 
     n_blk_ins, st_after = emit_neon_rel9(mixer=mixer)
     s_mid24 = emit_scalar_mid24_stack()
-    blk_ins = interleave(n_blk_ins, s_mid24)
+    blk_ins = interleave(n_blk_ins, s_mid24, scalar_lead=1)
 
     sp2_pre, sp2_post = emit_scalar_p2_split()
     s2_p1_pre, s2_p1_post = emit_scalar_p1_split(296, S_STEP_OFF)
