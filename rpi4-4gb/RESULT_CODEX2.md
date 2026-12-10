@@ -273,3 +273,106 @@ Every timed candidate passed the scalar, NEON, and hybrid cases in `test_sha256d
 The selected kernel schedules NEON instructions within each of the nine shared rounds. It spaces dependent operations, alternates shifts with other instructions when possible, and selects among instructions within four positions of the earliest ready instruction in the original order. The generator retains the original register dependencies. Its emitted assembly matches the benchmarked candidate byte for byte.
 
 The median fell from 709.19 to 708.19 cycles/hash, and four-thread throughput rose from 11,155,753 to 11,172,274 H/s. The selected schedule won all five paired one-thread runs and all four valid paired four-thread runs. One four-thread sample fell outside the cycle budget.
+
+## 2026-12-10 fifth round
+
+The live 13-way kernel from `7639319` served as the reference. Its library matched the Pi's installed binary. The Cortex-A72 ran with the performance governor at 2.0 GHz, and GCC 14.2.0 built the candidates. The sweep checked for benchmark processes and agy jobs, took the shared benchmark lock, and paused the miner during timing. The benchmark used core 3 for one thread and all four cores for four threads.
+
+Each timed candidate cleared the native `test_sha256d` suite. The Pi 4 skipped the SHA2-extension case. Screening scanned six to sixteen million nonces per run. The italicized rows use the medians of interleaved 16-million-nonce confirmation runs. IPC is retired instructions divided by PMU cycles. Samples outside 98–102% of the expected CPU cycle budget, more than 2 MHz from 2.0 GHz, or with current throttle flags were excluded. The first pass over the phase-control variants overlapped compilation of a different candidate, so that pass was rerun in isolation. Later retries and confirmation ran with the benchmark at nice level −5.
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| *Live 13-way kernel from 7639319* | 708.31 | 11,167,036 | 2.654 / 2.654 | Confirmed reference |
+| Scalar dependency spacing over 1-round windows | 708.82 | 11,158,343 | 2.653 / 2.652 | Rejected |
+| Scalar dependency spacing with a wider ready window over 1-round windows | 708.74 | 11,124,561 | 2.653 / 2.653 | Rejected |
+| Scalar critical-path weighting over 1-round windows | 708.65 | 11,171,260 | 2.653 / 2.653 | Rejected |
+| Scalar dependency spacing over 2-round windows | 708.73 | 11,167,910 | 2.653 / 2.653 | Rejected |
+| Scalar dependency spacing with a wider ready window over 2-round windows | 708.72 | 11,163,584 | 2.653 / 2.652 | Rejected |
+| Scalar critical-path weighting over 2-round windows | 709.40 | 11,160,214 | 2.650 / 2.652 | Rejected |
+| Scalar dependency spacing over 4-round windows | 708.94 | 11,162,465 | 2.652 / 2.651 | Rejected |
+| Scalar dependency spacing with a wider ready window over 4-round windows | 709.95 | 11,160,842 | 2.648 / 2.652 | Rejected |
+| Scalar critical-path weighting over 4-round windows | 708.89 | 11,131,735 | 2.652 / 2.652 | Rejected |
+| Scalar dependency spacing over 24-round windows | 708.78 | 11,151,630 | 2.653 / 2.651 | Rejected |
+| Scalar dependency spacing with a wider ready window over 24-round windows | 708.64 | 11,159,954 | 2.653 / 2.653 | Rejected |
+| Scalar critical-path weighting over 24-round windows | 709.28 | 11,167,492 | 2.651 / 2.653 | Rejected |
+| NEON dependency spacing from the original mix over 2-round windows | 710.84 | 11,086,551 | 2.645 / 2.645 | Rejected |
+| NEON dependency spacing after single-round scheduling over 2-round windows | 709.66 | 11,146,566 | 2.649 / 2.649 | Rejected |
+| NEON critical-path weighting over 2-round windows | 708.29 | 11,168,757 | 2.654 / 2.654 | Rejected |
+| NEON dependency spacing from the original mix over 3-round windows | 711.39 | 11,115,189 | 2.643 / 2.642 | Rejected |
+| NEON dependency spacing after single-round scheduling over 3-round windows | 709.84 | 11,132,984 | 2.649 / 2.648 | Rejected |
+| NEON critical-path weighting over 3-round windows | 709.24 | 11,098,355 | 2.651 / 2.650 | Rejected |
+| NEON dependency spacing from the original mix over 9-round windows | 711.76 | 11,115,872 | 2.642 / 2.641 | Rejected |
+| NEON dependency spacing after single-round scheduling over 9-round windows | 713.82 | 10,990,449 | 2.634 / 2.633 | Rejected |
+| NEON critical-path weighting over 9-round windows | 712.77 | 11,101,074 | 2.638 / 2.637 | Rejected |
+| Shared scalar groups of 1, 3, default phase | 725.85 | 10,882,773 | 2.590 / 2.590 | Rejected |
+| Shared scalar groups of 1, 3, scalar half-slot earlier | 724.54 | 10,877,865 | 2.595 / 2.595 | Rejected |
+| Shared scalar groups of 1, 3, scalar half-slot later | 725.75 | 10,896,532 | 2.591 / 2.591 | Rejected |
+| Shared scalar groups of 3, 1, default phase | 727.24 | 10,880,672 | 2.585 / 2.585 | Rejected |
+| Shared scalar groups of 3, 1, scalar half-slot earlier | 723.02 | 10,950,134 | 2.600 / 2.600 | Rejected |
+| Shared scalar groups of 3, 1, scalar half-slot later | 724.25 | 10,921,104 | 2.596 / 2.596 | Rejected |
+| Shared scalar groups of 2, 3, default phase | 718.68 | 10,992,105 | 2.616 / 2.616 | Rejected |
+| Shared scalar groups of 2, 3, scalar half-slot earlier | 718.90 | 10,928,115 | 2.615 / 2.615 | Rejected |
+| Shared scalar groups of 2, 3, scalar half-slot later | 721.53 | 10,971,819 | 2.606 / 2.606 | Rejected |
+| Shared scalar groups of 2, 1, default phase | 728.16 | 10,885,753 | 2.582 / 2.586 | Rejected |
+| Shared scalar groups of 2, 1, scalar half-slot earlier | 728.44 | 10,858,882 | 2.581 / 2.581 | Rejected |
+| Shared scalar groups of 2, 1, scalar half-slot later | 726.49 | 10,803,241 | 2.588 / 2.588 | Rejected |
+| Shared scalar groups of 2, 2, 2, 3, default phase | 714.67 | 11,049,828 | 2.631 / 2.631 | Rejected |
+| Shared scalar groups of 2, 2, 2, 3, scalar half-slot earlier | 717.11 | 10,974,386 | 2.622 / 2.622 | Rejected |
+| Shared scalar groups of 2, 2, 2, 3, scalar half-slot later | 714.02 | 11,081,571 | 2.633 / 2.634 | Rejected |
+| Shared scalar groups of 2, 2, 2, 1, default phase | 716.09 | 11,037,194 | 2.626 / 2.625 | Rejected |
+| Shared scalar groups of 2, 2, 2, 1, scalar half-slot earlier | 715.50 | 11,063,047 | 2.628 / 2.628 | Rejected |
+| Shared scalar groups of 2, 2, 2, 1, scalar half-slot later | 718.81 | 11,001,882 | 2.616 / 2.615 | Rejected |
+| Carry the phase test in NZCV through the shared call | 709.79 | 11,128,772 | 2.649 / 2.648 | Rejected |
+| Return directly to each phase tail | 710.11 | 11,149,058 | 2.647 / 2.648 | Rejected |
+| *Return to a dedicated branch for each phase tail* | 707.63 | 11,165,502 | 2.656 / 2.656 | Rejected after confirmation |
+| Swap the scalar nonces with 64-bit loads and stores | 708.73 | 11,171,717 | 2.653 / 2.652 | Rejected |
+| Separate phase returns plus swap the scalar nonces with 64-bit loads and stores | 709.77 | 11,094,853 | 2.648 / 2.648 | Rejected |
+| Restore both context registers after offset calls | 709.98 | 11,126,571 | 2.648 / 2.648 | Rejected |
+| Separate phase returns plus restore both context registers after offset calls | 709.07 | 11,166,046 | 2.650 / 2.650 | Rejected |
+| Pack the scalar nonce swaps into an LDP and STP | 708.72 | 11,161,966 | 2.653 / 2.653 | Rejected |
+| Separate phase returns plus pack the scalar nonce swaps into an ldp and stp | 709.72 | 11,146,783 | 2.648 / 2.648 | Rejected |
+| Restore both context registers after all shared calls | 709.54 | 11,153,661 | 2.649 / 2.649 | Rejected |
+| Separate phase returns plus restore both context registers after all shared calls | 709.11 | 11,160,947 | 2.650 / 2.650 | Rejected |
+| Use the spare scalar register and load constants late | 708.75 | 11,153,518 | 2.653 / 2.653 | Rejected |
+| Use the spare scalar register and load constants first | 708.73 | 11,149,861 | 2.653 / 2.653 | Rejected |
+| Use the spare scalar register and load constants after the rotates | 708.66 | 11,159,647 | 2.653 / 2.653 | Rejected |
+| Use the spare scalar register and load constants between XORs | 708.97 | 11,165,200 | 2.652 / 2.652 | Rejected |
+| Balance the scalar message additions with an early constant load | 708.70 | 11,094,998 | 2.653 / 2.652 | Rejected |
+| Balance the scalar message additions and add odd-round constants later | 709.31 | 11,061,229 | 2.651 / 2.652 | Rejected |
+| Compute scalar Choose before the message expansion | 708.73 | 11,170,763 | 2.653 / 2.653 | Rejected |
+| Compute scalar Choose early and balance the message additions | 708.65 | 11,169,152 | 2.653 / 2.653 | Rejected |
+| NEON Choose using BIT throughout the shared block | 708.70 | 11,165,712 | 2.653 / 2.652 | Rejected |
+| NEON Choose using BIT in even shared rounds | 708.79 | 11,164,070 | 2.653 / 2.653 | Rejected |
+| NEON Choose using BIT in odd shared rounds | 709.02 | 11,169,181 | 2.652 / 2.653 | Rejected |
+| NEON Choose using BIT with an earlier register copy | 709.82 | 11,140,258 | 2.649 / 2.648 | Rejected |
+| NEON Choose using BIF throughout the shared block | 708.93 | 11,168,533 | 2.652 / 2.653 | Rejected |
+| NEON Choose using BIF in even shared rounds | 708.69 | 11,162,563 | 2.653 / 2.653 | Rejected |
+| NEON Choose using BIF in odd shared rounds | 708.71 | 11,146,669 | 2.653 / 2.653 | Rejected |
+| NEON Choose using BIF with an earlier register copy | 709.82 | 11,149,661 | 2.649 / 2.649 | Rejected |
+| Start shared scalar Sigma1 with rotate 11 | — | — | — / — | Rejected by build or native test |
+| Start shared scalar Sigma0 with rotate 13 | — | — | — / — | Rejected by build or native test |
+| Two-round NEON scheduling with a ready window of 7 | 708.31 | 11,171,287 | 2.654 / 2.654 | Rejected |
+| Two-round NEON scheduling with a ready window of 8 | 708.30 | 11,134,369 | 2.655 / 2.654 | Rejected |
+| Two-round NEON scheduling with a ready window of 9 | 708.26 | 11,154,450 | 2.655 / 2.653 | Rejected |
+| Two-round NEON scheduling with a ready window of 11 | 708.20 | 11,174,523 | 2.655 / 2.655 | Rejected |
+| *Two-round NEON scheduling with a ready window of 12* | 707.83 | 11,177,713 | 2.656 / 2.655 | Verified improvement, superseded |
+| Two-round NEON scheduling with a ready window of 14 | 709.16 | 11,167,068 | 2.651 / 2.653 | Rejected |
+| Two-round NEON scheduling with more dependency spacing | 711.91 | 11,117,890 | 2.641 / 2.640 | Rejected |
+| Two-round NEON scheduling with more critical-path weighting | 711.05 | 11,133,796 | 2.644 / 2.645 | Rejected |
+| Two-round NEON scheduling with less issue-pipe alternation | 710.16 | 11,144,063 | 2.648 / 2.647 | Rejected |
+| Two-round NEON scheduling with more issue-pipe alternation | 711.30 | 11,126,804 | 2.643 / 2.643 | Rejected |
+| *Two-round NEON scheduling with critical-path weighting and dependency spacing* | 707.44 | 11,172,424 | 2.657 / 2.657 | **Kept** |
+| Schedule both NEON and scalar instructions over two-round windows | 709.76 | 11,148,580 | 2.649 / 2.649 | Rejected |
+| Schedule two NEON rounds and all 24 scalar rounds at a time | 708.30 | 11,171,045 | 2.655 / 2.654 | Rejected |
+| Two-round NEON scheduling with late scalar constant loads | 709.04 | 11,146,955 | 2.652 / 2.651 | Rejected |
+| Two-round NEON scheduling with earlier scalar constant loads | 711.41 | 11,102,327 | 2.643 / 2.642 | Rejected |
+| *Dedicated phase returns plus two-round NEON critical-path scheduling* | 708.78 | 11,163,344 | 2.652 / 2.651 | Rejected after confirmation |
+| *Dedicated phase returns plus two-round NEON scheduling with a ready window of 7* | 708.14 | 11,170,832 | 2.655 / 2.654 | Rejected after confirmation |
+| Start shared scalar Sigma1 with rotate 11, corrected | 708.30 | 11,169,896 | 2.654 / 2.653 | Rejected |
+| Start shared scalar Sigma0 with rotate 13, corrected | 708.33 | 11,168,948 | 2.654 / 2.653 | Rejected |
+
+The two initial scalar Sigma reorderings duplicated rotation counts and failed the native hybrid test. The corrected variants passed and are listed separately.
+
+The kept kernel schedules the compression and message expansion instructions over two shared NEON rounds at a time. The generator preserves register dependencies and uses estimated instruction latencies to prioritize the critical path. The wider scheduling window was also a verified improvement and appears in commit 22ab3b8. The kept schedule had the lowest one-thread cycle cost among the confirmed candidates and improved four-thread throughput over the live reference.
+
+Three interleaved 24-million-nonce trials confirmed the choice. The live reference measured 708.14 cycles/hash, 11,166,200 H/s at four threads, and 2.655 / 2.654 IPC. The kept kernel measured 707.47 cycles/hash, 11,173,756 H/s, and 2.657 / 2.657 IPC. It won all three paired one-thread trials and both valid paired four-thread trials. The third four-thread sample fell outside the CPU cycle budget. The phase-return combination with a window of seven measured 708.48 cycles/hash and 11,167,279 H/s in the longer trials.
