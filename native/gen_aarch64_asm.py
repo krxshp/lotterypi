@@ -566,7 +566,7 @@ def emit_neon_range_p2(r_start, r_end_excl, st_in, fast_lat=False, prime_first=F
                        prep_next=True, mixer=smart_mix):
     out = []
     pending = []
-    schedule_start = 57
+    schedule_start = 20
     st = list(st_in)
     if prime_first:
         out += gen_wk_p2(r_start)
