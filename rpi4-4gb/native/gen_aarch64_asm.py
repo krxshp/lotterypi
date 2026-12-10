@@ -239,12 +239,13 @@ def smart_mix(r_ins, w_ins):
     return res
 
 
-def schedule_shared_neon_round(round_ins, message_ins):
-    """Spread dependent NEON instructions across the shared round."""
-    instructions = smart_mix(round_ins, message_ins)
-    last_write = {}
+def schedule_shared_neon_rounds(instructions):
+    """List-schedule the mixed compression and message instructions across two rounds."""
+    writers = {}
     readers = {}
     dependencies = []
+    inputs = []
+    pipes = []
     for index, instruction in enumerate(instructions):
         op, operands = instruction.split(" ", 1)
         registers = re.findall(r"\b[vqsd](\d+)\b", operands)
@@ -254,34 +255,53 @@ def schedule_shared_neon_round(round_ins, message_ins):
         if op in ("usra", "bsl", "bit", "bif"):
             reads.update(writes)
 
-        required = {last_write[reg] for reg in reads | writes if reg in last_write}
+        producers = {writers[reg] for reg in reads if reg in writers}
+        required = producers | {writers[reg] for reg in writes if reg in writers}
         for reg in writes:
-            # Preserve reads of the previous value before overwriting a register.
+            # Preserve readers of the old value before overwriting the register.
             required.update(readers.pop(reg, ()))
-            last_write[reg] = index
+            writers[reg] = index
         for reg in reads - writes:
             readers.setdefault(reg, set()).add(index)
         dependencies.append(required)
+        inputs.append(producers)
 
+        if op in ("ldp", "ldr"):
+            pipes.append("load")
+        elif is_shift(instruction):
+            pipes.append("shift")
+        else:
+            pipes.append("alu")
+
+    # Use estimated latencies along the remaining true-dependency chains.
+    latencies = {"load": 4, "shift": 2, "alu": 1}
+    critical = [0] * len(instructions)
+    for index in reversed(range(len(instructions))):
+        depth = critical[index] + latencies[pipes[index]]
+        for producer in inputs[index]:
+            critical[producer] = max(critical[producer], depth)
+
+    ready_window = 12
     order = {}
     output = []
-    previous_shift = True
+    previous_pipe = "shift"
 
     def priority(index):
-        spacing = min((len(output) - order[dep] for dep in dependencies[index]), default=5)
-        alternate = is_shift(instructions[index]) != previous_shift
-        # Favor separation from inputs and alternation between shift and ALU instructions.
-        return 3 * min(spacing, 5) + 3 * alternate - index
+        spacing = min((len(output) - order[producer] for producer in inputs[index]), default=5)
+        alternates = pipes[index] != previous_pipe
+        score = 1 * min(spacing, 5) + 3 * alternates + 1 * critical[index] - index
+        return score, -index
 
     while len(output) < len(instructions):
-        ready = [index for index, required in enumerate(dependencies)
-                 if index not in order and required <= order.keys()]
-        # Preserve proximity to the original shift/ALU mix.
-        eligible = [index for index in ready if index <= ready[0] + 4]
-        index = max(eligible, key=priority)
+        first = next(index for index in range(len(instructions)) if index not in order)
+        # Preserve proximity to the original mix while allowing motion between rounds.
+        end = min(first + ready_window + 1, len(instructions))
+        ready = [index for index in range(first, end)
+                 if index not in order and dependencies[index] <= order.keys()]
+        index = max(ready, key=priority)
         order[index] = len(output)
         output.append(instructions[index])
-        previous_shift = is_shift(instructions[index])
+        previous_pipe = pipes[index]
     return output
 
 
@@ -564,9 +584,9 @@ def emit_neon_range_p2(r_start, r_end_excl, st_in, fast_lat=False, prime_first=F
     return out, st
 
 
-def emit_neon_rel9(mixer=smart_mix):
+def emit_neon_rel9():
     """9 full NEON rounds starting at W_N[0], st=v0..v7, v24=wk(r0). Leaves v24=wk(r0+9)."""
-    out = []
+    rounds = []
     st = ["v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7"]
     for i in range(9):
         r_rel = 32 + i
@@ -585,8 +605,13 @@ def emit_neon_rel9(mixer=smart_mix):
             "eor v24.16b, v24.16b, v30.16b", f"add {ws}.4s, {ws}.4s, v24.4s",
             f"add v24.4s, v29.4s, {ws}.4s",
         ]
-        out += pre + mixer(r_ins, w_next)
+        rounds.append(pre + smart_mix(r_ins, w_next))
         st = rot(st)
+
+    out = []
+    for i in range(0, len(rounds), 2):
+        instructions = [ins for one_round in rounds[i:i + 2] for ins in one_round]
+        out.extend(schedule_shared_neon_rounds(instructions))
     return out, st
 
 
@@ -1017,7 +1042,7 @@ def emit_h13_func(fn_name, batch_k=32):
     frame = ((BUF_BASE + batch_k * 32 + 63) // 64) * 64
     mixer = smart_mix
 
-    n_blk_ins, st_after = emit_neon_rel9(mixer=schedule_shared_neon_round)
+    n_blk_ins, st_after = emit_neon_rel9()
     s_mid24 = emit_scalar_mid24_stack()
     blk_ins = interleave(n_blk_ins, s_mid24)
 
