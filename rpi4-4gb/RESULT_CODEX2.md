@@ -927,3 +927,89 @@ Screening used 8, 9, and 10 million nonces per invocation. The table reports med
 The selected kernel uses NEON `BIT` to compute Choose directly in the old g state register in rounds 59 and 60. The filter already includes that word in the next round's pre-added state where needed. The change removes one instruction from each of the two rounds in each NEON pass. The 13-way function remains 46,968 bytes.
 
 The selected kernel beat the reference in all five paired one-thread trials and two of the three paired four-thread trials with valid samples. Two reference four-thread samples fell outside the cycle budget. In the 48-million-nonce four-thread trials, the reference measured 11,222,446 H/s, the selected kernel measured 11,232,015 H/s, and the build that also changed scalar Choose measured 11,229,232 H/s. The selected kernel won all four pairs with valid samples. One of its four-thread samples fell outside the cycle budget.
+
+## 2026-12-10 thirteenth round
+
+The Pi 4 reported 3,938,004 kB of usable RAM. Step A was already on `test-harness` through `6ff2f55`. The packaged 13-way reference (`efa5bfe` on `codex-wider`, `aceeeff` on `test-harness`) rebuilt byte for byte against the live library. The earlier wider-kernel sweeps showed instruction-cache pressure, so this round kept eight NEON lanes and five scalar lanes.
+
+GCC 14.2.0 built 68 timed candidates with 56 distinct candidate libraries. Each timed build passed `test_sha256d` for the scalar, NEON, and hybrid backends. The Pi skipped the SHA2-extension case. Initial digest cursor and paired-constant prototypes failed during generation, assembly, or the native test. The corrected builds passed before timing.
+
+The sweeps checked for competing benchmarks and agy jobs, held the shared Pi benchmark lock, and paused the live service during measurements. The performance governor held 2.0 GHz. One-thread scans used core 3, and four-thread scans used all cores. `perf stat` measured cycles and retired instructions. Samples were discarded if the cycle budget fell outside 98–102% of nominal, the clock deviated by more than 2 MHz, or the Pi reported active throttle flags.
+
+Screening used 9 or 12 million nonces per run. Two candidate four-thread samples outside the cycle budget were retried at 24 million nonces. Italicized rows show medians from five interleaved 24-million-nonce trials per thread count. The combination that starts using spare registers at round 59 had four valid four-thread samples.
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| *Deployed 13-way reference (`efa5bfe` / `aceeeff`)* | 704.61 | 11,225,961 | 2.667 / 2.667 | Kept |
+| Swap scalar nonce pairs with 64-bit loads and stores | 705.51 | 11,222,860 | 2.664 / 2.665 | Rejected |
+| Schedule the NEON filter in two-round windows with 2 state sums at entry | 706.34 | 11,202,483 | 2.661 / 2.660 | Rejected |
+| Schedule the NEON filter in two-round windows with 3 state sums at entry | 707.89 | 11,175,162 | 2.655 / 2.652 | Rejected |
+| Schedule the NEON filter in two-round windows with 4 state sums at entry | 707.50 | 11,129,719 | 2.657 / 2.656 | Rejected |
+| Schedule the NEON filter in single-round windows with 4 state sums at entry | 707.46 | 11,172,582 | 2.657 / 2.656 | Rejected |
+| Schedule the NEON filter in one window for all filter rounds with 2 state sums at entry | 707.47 | 11,183,865 | 2.657 / 2.656 | Rejected |
+| Schedule the NEON filter in one window for all filter rounds with 4 state sums at entry | 707.22 | 11,197,128 | 2.658 / 2.658 | Rejected |
+| Advance the digest pointer with the last paired store | 707.66 | 11,177,850 | 2.655 / 2.654 | Rejected |
+| Advance the digest pointer with the last paired store + Swap scalar nonce pairs with 64-bit loads and stores | 707.67 | 11,178,342 | 2.655 / 2.654 | Rejected |
+| Use a pointer and end pointer for the digest buffer | 707.64 | 11,174,996 | 2.655 / 2.654 | Rejected |
+| Use byte offsets for the digest-buffer cursor and end | 706.82 | 11,198,379 | 2.659 / 2.658 | Rejected |
+| Use byte offsets for the digest-buffer cursor and end + Swap scalar nonce pairs with 64-bit loads and stores | 706.80 | 11,128,962 | 2.659 / 2.658 | Rejected |
+| Use a pointer and end pointer for the digest buffer + Swap scalar nonce pairs with 64-bit loads and stores | 707.63 | 11,168,815 | 2.655 / 2.655 | Rejected |
+| Advance scalar pairs by half a pair in the shared block | 710.76 | 11,133,780 | 2.644 / 2.643 | Rejected |
+| Advance scalar pairs by a quarter of a pair in the shared block | 708.84 | 11,155,868 | 2.652 / 2.650 | Rejected |
+| Delay scalar pairs by a quarter of a pair in the shared block | 708.93 | 11,155,600 | 2.651 / 2.650 | Rejected |
+| Delay scalar pairs by half a pair in the shared block | 710.05 | 11,163,051 | 2.647 / 2.651 | Rejected |
+| Advance scalar pairs by half a pair in the first-hash inline block | 707.83 | 11,181,311 | 2.655 / 2.654 | Rejected |
+| Delay scalar pairs by half a pair in the first-hash inline block | 708.71 | 11,162,850 | 2.652 / 2.651 | Rejected |
+| Advance scalar pairs by half a pair in the first-to-second hash transition | 709.48 | 11,147,026 | 2.649 / 2.648 | Rejected |
+| Delay scalar pairs by half a pair in the first-to-second hash transition | 708.88 | 11,163,053 | 2.651 / 2.650 | Rejected |
+| Advance scalar pairs by half a pair in the second-hash inline block | 708.61 | 11,111,151 | 2.652 / 2.652 | Rejected |
+| Delay scalar pairs by half a pair in the second-hash inline block | 708.21 | 11,168,245 | 2.654 / 2.653 | Rejected |
+| Advance scalar pairs by half a pair in the final filter | 707.08 | 11,188,122 | 2.658 / 2.657 | Rejected |
+| Delay scalar pairs by half a pair in the final filter | 707.87 | 11,180,967 | 2.655 / 2.654 | Rejected |
+| List-schedule first-hash NEON code from round 32 in 2-round windows | 707.85 | 11,180,611 | 2.655 / 2.655 | Rejected |
+| List-schedule first-hash NEON code from round 33 in 2-round windows | 706.42 | 11,193,019 | 2.661 / 2.659 | Rejected |
+| List-schedule first-hash NEON code from round 40 in 2-round windows | 709.81 | 11,161,049 | 2.648 / 2.651 | Rejected |
+| List-schedule first-hash NEON code from round 41 in 2-round windows | 709.44 | 11,155,563 | 2.649 / 2.648 | Rejected |
+| List-schedule first-hash NEON code from round 32 in 3-round windows | 707.82 | 11,174,780 | 2.655 / 2.655 | Rejected |
+| List-schedule first-hash NEON code from round 32 in single-round windows | 706.23 | 11,203,199 | 2.661 / 2.660 | Rejected |
+| Allocate the split scalar hash’s Majority carry directly | 706.83 | 11,188,857 | 2.659 / 2.658 | Rejected |
+| Load four NEON feedforward constants before adding them | 708.59 | 11,110,817 | 2.653 / 2.652 | Rejected |
+| *Defer digest words 0 and 1 until after words 2–7* | 704.62 | 11,198,118 | 2.667 / 2.667 | Rejected after confirmation |
+| Alternate independent σ0 and σ1 instructions using spare message registers from round 58 (existing schedule) | 705.59 | 11,209,941 | 2.664 / 2.663 | Rejected |
+| Start both rotations before their XORs using spare message registers from round 58 (existing schedule) | 708.39 | 11,170,585 | 2.653 / 2.652 | Rejected |
+| Group σ0 and σ1 instructions separately using spare message registers from round 58 (existing schedule) | 707.50 | 11,185,042 | 2.656 / 2.656 | Rejected |
+| Alternate independent σ0 and σ1 instructions using spare message registers from round 59 (existing schedule) | 705.08 | 11,221,722 | 2.666 / 2.665 | Rejected |
+| Alternate independent σ0 and σ1 instructions using spare message registers from round 60 (existing schedule) | 705.10 | 11,218,672 | 2.666 / 2.665 | Rejected |
+| Alternate independent σ0 and σ1 instructions using spare message registers from round 58 (pairs starting at round 57) | 705.61 | 11,217,379 | 2.664 / 2.663 | Rejected, same binary as an earlier row |
+| Alternate independent σ0 and σ1 instructions using spare message registers from round 59 (pairs starting at round 57) | 705.02 | 11,226,708 | 2.666 / 2.665 | Rejected, same binary as an earlier row |
+| Alternate independent σ0 and σ1 instructions using spare message registers from round 58 (one window for all filter rounds) | 706.10 | 11,193,735 | 2.662 / 2.661 | Rejected |
+| Alternate independent σ0 and σ1 instructions using spare message registers from round 58 (original per-round order) | 707.92 | 11,166,837 | 2.655 / 2.654 | Rejected |
+| Carry paired constants for rounds 59 and 60 using spare message registers from round 58 (existing schedule) | 706.24 | 11,202,434 | 2.661 / 2.660 | Rejected |
+| Carry paired constants for rounds 59 and 60 using spare message registers from round 59 (pairs starting at round 57) | 705.71 | 11,222,908 | 2.663 / 2.665 | Rejected |
+| Carry paired constants for rounds 59 and 60 using spare message registers from round 59 (one window for all filter rounds) | 706.27 | 11,190,211 | 2.661 / 2.660 | Rejected |
+| Defer digest words 0 and 1 until after words 2–7 + Alternate independent σ0 and σ1 instructions using spare message registers from round 59 (pairs starting at round 57) | 705.63 | 11,219,744 | 2.664 / 2.665 | Rejected |
+| *Defer digest words 0 and 1 until after words 2–7 + Alternate independent σ0 and σ1 instructions using spare message registers from round 59 (existing schedule)* | 704.81 | 11,205,466 | 2.666 / 2.666 | Rejected after confirmation |
+| *Defer digest words 0 and 1 until after words 2–7 + Alternate independent σ0 and σ1 instructions using spare message registers from round 60 (existing schedule)* | 704.84 | 11,214,133 | 2.666 / 2.666 | Rejected after confirmation |
+| Schedule digest feedforward and second-hash setup with 0 compression instructions and a 5-instruction ready window | 705.40 | 11,226,532 | 2.664 / 2.666 | Rejected |
+| Schedule digest feedforward and second-hash setup with 8 compression instructions and a 5-instruction ready window | 706.99 | 11,200,107 | 2.658 / 2.660 | Rejected |
+| Schedule digest feedforward and second-hash setup with 18 compression instructions and a 5-instruction ready window | 708.53 | 11,164,757 | 2.653 / 2.652 | Rejected |
+| Schedule digest feedforward and second-hash setup with 32 compression instructions and a 5-instruction ready window | 705.62 | 11,212,388 | 2.664 / 2.663 | Rejected |
+| Schedule digest feedforward and second-hash setup with 0 compression instructions and a 10-instruction ready window | 705.12 | 11,224,412 | 2.665 / 2.665 | Rejected, same binary as an earlier row |
+| Schedule digest feedforward and second-hash setup with 8 compression instructions and a 10-instruction ready window | 706.40 | 11,195,848 | 2.661 / 2.660 | Rejected, same binary as an earlier row |
+| Schedule digest feedforward and second-hash setup with 18 compression instructions and a 10-instruction ready window | 709.26 | 11,163,416 | 2.650 / 2.652 | Rejected, same binary as an earlier row |
+| Schedule digest feedforward and second-hash setup with 32 compression instructions and a 10-instruction ready window | 705.64 | 11,216,813 | 2.663 / 2.663 | Rejected, same binary as an earlier row |
+| Schedule digest feedforward and second-hash setup with 64 compression instructions and a 10-instruction ready window | 706.40 | 11,200,442 | 2.661 / 2.660 | Rejected |
+| Schedule digest feedforward and second-hash setup with 18 compression instructions and a 16-instruction ready window | 708.53 | 11,142,363 | 2.653 / 2.652 | Rejected, same binary as an earlier row |
+| Schedule digest feedforward and second-hash setup with 32 compression instructions and a 16-instruction ready window | 705.90 | 11,214,789 | 2.663 / 2.663 | Rejected, same binary as an earlier row |
+| Schedule first-hash setup with 0 compression instructions and a 5-instruction ready window | 705.11 | 11,177,001 | 2.666 / 2.665 | Rejected |
+| Schedule first-hash setup with 8 compression instructions and a 5-instruction ready window | 707.00 | 11,193,792 | 2.658 / 2.658 | Rejected |
+| Schedule first-hash setup with 20 compression instructions and a 5-instruction ready window | 707.16 | 11,187,681 | 2.658 / 2.657 | Rejected |
+| Schedule first-hash setup with 0 compression instructions and a 10-instruction ready window | 706.03 | 11,224,400 | 2.662 / 2.665 | Rejected, same binary as an earlier row |
+| Schedule first-hash setup with 8 compression instructions and a 10-instruction ready window | 706.84 | 11,154,240 | 2.659 / 2.658 | Rejected, same binary as an earlier row |
+| Schedule first-hash setup with 20 compression instructions and a 10-instruction ready window | 707.16 | 11,145,054 | 2.658 / 2.657 | Rejected, same binary as an earlier row |
+| Defer digest words 0 and 1 until after words 2–7 + Schedule digest feedforward and second-hash setup with 8 compression instructions and a 5-instruction ready window | 706.94 | 11,162,777 | 2.659 / 2.658 | Rejected |
+| Defer digest words 0 and 1 until after words 2–7 + Schedule digest feedforward and second-hash setup with 18 compression instructions and a 10-instruction ready window | 708.57 | 11,130,705 | 2.653 / 2.651 | Rejected |
+
+The reference measured 704.61 cycles/hash and 11,225,961 H/s. Deferring digest words 0 and 1 gave the closest one-thread result at 704.62 cycles/hash, with 11,198,118 H/s on four cores. The post-indexed digest cursor retired about 0.5 fewer instructions per hash and increased cycle cost to 707.66 cycles/hash. No candidate improved both confirmed measurements. The deployed kernel remains 46,968 bytes.
+
+The `rpi4-4gb` package reproduced the tested assembly and library, passed all 48 Python harness tests and the native suite, and passed systemd unit verification in a staged installation. After timing, `lottery-miner.service` was active with a connected and authorized pool and 10,937,353 H/s on four workers at 62.4 seconds of uptime.
