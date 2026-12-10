@@ -14,7 +14,7 @@ Outputs native/sha256d_aarch64.S containing:
                                   23 `ldp q` vector constant-pair loads
                                 - Packed (target_top, hit_mask) `ldp` checks,
                                   M-pipe burst spreading, SHL + USRA rotations,
-                                  and batch_k=16 macro-batching
+                                  and batch_k=32 macro-batching
 """
 
 from pathlib import Path
@@ -187,6 +187,9 @@ BUF_BASE = 1360
 
 W_N = [f"v{8 + i}" for i in range(16)]
 
+# Rounds 9 through 14 consume only constants because the message words are zero.
+P2_CONSTANT_PAIRS = (9, 11, 13)
+
 
 def rot(st):
     return [st[7], st[0], st[1], st[2], st[3], st[4], st[5], st[6]]
@@ -355,13 +358,17 @@ def gen_wk_p1(r):
 
 
 def gen_wk_p2(r):
-    """Compute Pass 2 W[r&15] and leave wk in v24 (clobbers v24, v29, v30)."""
+    """Prepare Pass 2 W+K in v24, with paired constants carried in v30."""
     if r == 1: return [ld_vk_e("q24", "P2_R1_HK"), f"add v24.4s, v24.4s, {W_N[1]}.4s"]
     if r == 2: return [ld_vk_e("q24", "P2_R2_HK"), f"add v24.4s, v24.4s, {W_N[2]}.4s"]
     if r == 3: return [ld_vk_e("q24", "P2_R3_HK"), f"add v24.4s, v24.4s, {W_N[3]}.4s"]
     if 4 <= r <= 7: return [ld_vk_k("q24", r), f"add v24.4s, v24.4s, {W_N[r]}.4s"]
     if r == 8: return [ld_vk_e("q24", "P2_K8_W8")]
-    if 9 <= r <= 14: return [ld_vk_k("q24", r)]
+    if r in P2_CONSTANT_PAIRS:
+        return [f"ldp q24, q30, [x29, #{(KOFF + r) * 16}]"]
+    if r - 1 in P2_CONSTANT_PAIRS:
+        # The preceding round already loaded this constant in v30.
+        return []
     if r == 15: return [ld_vk_e("q24", "P2_K15_W15")]
     if r == 16:
         return v_sig0_3("v29", "v30", "v24", W_N[1]) + [
@@ -425,9 +432,9 @@ def gen_wk_p2(r):
     ]
 
 
-def gen_v_round(st, fast_lat=False, hk_ready=False, bcx_ldr=None, e_only=False):
+def gen_v_round(st, fast_lat=False, hk_ready=False, bcx_ldr=None, e_only=False, wk_reg="v24"):
     a, b, c, d, e, f, g_, h = st
-    pre = [f"mov {h}.16b, v24.16b"] if hk_ready else [f"add {h}.4s, {h}.4s, v24.4s"]
+    pre = [f"mov {h}.16b, {wk_reg}.16b"] if hk_ready else [f"add {h}.4s, {h}.4s, {wk_reg}.4s"]
     if e_only:
         ins = [
             f"shl v25.4s, {e}.4s, #26", f"mov v31.16b, {e}.16b",
@@ -501,7 +508,9 @@ def emit_neon_range_p2(r_start, r_end_excl, st_in, fast_lat=False, prime_first=F
         hk_ready = (r <= 3)
         bcx_ldr = f"ldr q31, [x29, #{EIDX['P2_R1_BC_XOR'] * 16}]" if r == 1 else None
         e_only = (r >= 57)
-        pre, r_ins = gen_v_round(st, fast_lat=fast_lat, hk_ready=hk_ready, bcx_ldr=bcx_ldr, e_only=e_only)
+        wk_reg = "v30" if r - 1 in P2_CONSTANT_PAIRS else "v24"
+        pre, r_ins = gen_v_round(st, fast_lat=fast_lat, hk_ready=hk_ready,
+                                 bcx_ldr=bcx_ldr, e_only=e_only, wk_reg=wk_reg)
         w_next = gen_wk_p2(r + 1) if (r + 1 < r_end_excl or prep_next) and r < 60 else []
         out += pre + mixer(r_ins, w_next)
         st = rot(st)
@@ -956,8 +965,8 @@ def emit_n4_func(fn_name):
     return lines
 
 
-def emit_h13_func(fn_name, batch_k=16):
-    """13-way (8 NEON + 5 scalar, batch_k=16 macro-batch) hybrid scan (~45.7 KiB)."""
+def emit_h13_func(fn_name, batch_k=32):
+    """13-way (8 NEON + 5 scalar, batch_k=32 macro-batch) hybrid scan (~45.7 KiB)."""
     frame = ((BUF_BASE + batch_k * 32 + 63) // 64) * 64
     mixer = smart_mix
 
@@ -1134,7 +1143,8 @@ def emit_h13_func(fn_name, batch_k=16):
         "    ldp x27, x28, [x10, #64]",  "    ldp x29, x30, [x10, #80]",
         f"    add sp, sp, #{frame}", "    ret",
 
-        ".align 6", f".Lblk_{fn_name}:",
+        # Start the shared rounds 48 bytes into a Cortex-A72 instruction-cache line.
+        ".align 6", ".space 48", f".Lblk_{fn_name}:",
     ]
     for ins in blk_ins:
         lines.append("    " + ins)
@@ -1153,7 +1163,7 @@ def main():
     ]
     out += emit_n4_func("sha256d_n4_chunk_aarch64")
     out.append("")
-    out += emit_h13_func("sha256d_h13_chunk_aarch64", batch_k=16)
+    out += emit_h13_func("sha256d_h13_chunk_aarch64", batch_k=32)
     out += [
         "",
         ".align 4",
