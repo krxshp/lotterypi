@@ -130,3 +130,66 @@ The Raspberry Pi 4 reported 3,938,004 kB of usable RAM. GCC 14.2.0 built the ker
 | Earlier scalar pairs in the shared block plus scalar pairs on ties | 711.90 | 11,115,419 | 2.642 / 2.643 | Rejected |
 
 The selected kernel reduced cycles per hash by 0.51% and raised four-thread throughput by 0.47% in the confirmation runs.
+
+## 2026-12-10 third round
+
+The deployed `7c46525` kernel served as the reference. The Pi reported 3,938,004 kB of usable RAM and ran GCC 14.2.0 with the performance governor at 2.0 GHz. The sweep followed the earlier LotteryPi results, the cpuminer comparison, and the wider-kernel experiments. The wider experiments found substantial L1 instruction-cache pressure above the 48 KiB capacity and already covered several scalar and NEON lane ratios.
+
+Each timed candidate passed `test_sha256d` on the Pi. Scans used six million nonces for screening and eight million for the final combination screen. The italicized rows show medians from five interleaved confirmation runs of 16 million nonces at each thread count. One-thread runs used core 3 and four-thread runs used all cores. The sweep acquired the shared benchmark lock, checked for benchmark processes and agy jobs, and paused the live service during timing. IPC uses retired instructions divided by PMU cycles. Samples outside 98–102% of the expected core cycle budget, outside 2 MHz of 2.0 GHz, or with active throttle flags were discarded.
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| *Live 13-way kernel (`7c46525`)* | 709.66 | 11,146,349 | 2.650 / 2.649 | Confirmed reference |
+| Start scalar message sigmas with rotate 18 or 19 | 710.22 | 11,136,844 | 2.648 / 2.647 | Rejected |
+| Start scalar message sigmas with a logical shift | 710.12 | 11,129,748 | 2.648 / 2.647 | Rejected |
+| Logical shift as first scalar XOR, initial variant | — | — | — | Rejected by `test_sha256d` |
+| Logical shift as first scalar XOR, corrected | 709.95 | 11,132,537 | 2.649 / 2.647 | Rejected |
+| Add the scalar message words before either sigma | 711.75 | 11,137,315 | 2.642 / 2.647 | Rejected |
+| Add the scalar message words between the two sigmas | 709.79 | 11,104,926 | 2.650 / 2.648 | Rejected |
+| Add the scalar message words after the first sigma | 710.43 | 11,124,573 | 2.647 / 2.647 | Rejected |
+| Move the NEON constant load ahead of the second shift-accumulate | 712.45 | 11,094,952 | 2.640 / 2.637 | Rejected |
+| Move the NEON message XOR ahead of the second shift-accumulate | 711.59 | 11,109,560 | 2.643 / 2.641 | Rejected |
+| Load precomputed sums directly into the first-hash NEON state | 714.56 | 11,064,944 | 2.631 / 2.634 | Rejected |
+| Load precomputed sums directly into the second-hash NEON state | 710.16 | 11,139,855 | 2.648 / 2.645 | Rejected |
+| Load precomputed sums directly into both NEON states | 713.01 | 11,092,263 | 2.636 / 2.635 | Rejected |
+| Start shared rounds 16 bytes into a cache line | 710.10 | 11,134,355 | 2.649 / 2.647 | Rejected |
+| Start shared rounds 32 bytes into a cache line | 709.97 | 11,134,590 | 2.649 / 2.647 | Rejected |
+| *Start shared rounds 48 bytes into a cache line* | 709.67 | 11,151,447 | 2.650 / 2.650 | Rejected after confirmation |
+| Start hybrid pass 16 bytes into a cache line with zero padding | — | — | — | Rejected by `test_sha256d` |
+| Start hybrid pass 32 bytes into a cache line with zero padding | — | — | — | Rejected by `test_sha256d` |
+| Start hybrid pass 48 bytes into a cache line with zero padding | — | — | — | Rejected by `test_sha256d` |
+| Start hybrid pass 16 bytes into a cache line with NOP padding | 710.29 | 11,143,565 | 2.648 / 2.647 | Rejected |
+| Start hybrid pass 32 bytes into a cache line with NOP padding | 710.17 | 11,134,375 | 2.648 / 2.647 | Rejected |
+| Start hybrid pass 48 bytes into a cache line with NOP padding | 711.78 | 11,139,424 | 2.642 / 2.647 | Rejected |
+| Initialize scalar Majority carry in its final register | 710.34 | 11,135,821 | 2.648 / 2.646 | Rejected |
+| Pair shared NEON constants starting at odd rounds | 714.10 | 11,080,074 | 2.632 / 2.631 | Rejected |
+| Pair shared NEON constants and interleave the second add | 712.06 | 11,109,973 | 2.639 / 2.638 | Rejected |
+| Pair shared NEON constants starting at even rounds | 711.74 | 11,112,259 | 2.641 / 2.640 | Rejected |
+| Pair shared NEON constants with the next message prefix interleaved | 712.06 | 11,108,903 | 2.639 / 2.638 | Rejected |
+| Pair shared NEON constants with the next add after the prefix | 714.00 | 11,082,256 | 2.632 / 2.630 | Rejected |
+| NEON Choose with BIT | 713.04 | 11,080,845 | 2.638 / 2.636 | Rejected |
+| NEON Choose with BIF | 712.86 | 11,094,827 | 2.638 / 2.637 | Rejected |
+| NEON Choose with BIT and an earlier move | 711.34 | 11,088,711 | 2.644 / 2.646 | Rejected |
+| NEON Choose with BIF and an earlier move | 711.34 | 11,115,135 | 2.644 / 2.643 | Rejected |
+| NEON Choose with BSL and an earlier move | 712.55 | 11,101,412 | 2.639 / 2.638 | Rejected |
+| Skip the scalar filter store on a miss | 711.69 | 11,116,437 | 2.642 / 2.640 | Rejected |
+| Skip both filter stores on a miss | 711.28 | 11,123,663 | 2.643 / 2.642 | Rejected |
+| Pair NEON constants for sparse rounds of the first hash | 712.30 | 11,028,148 | 2.639 / 2.638 | Rejected |
+| *Pair NEON constants for padding rounds of the second hash* | 709.53 | 11,152,778 | 2.650 / 2.650 | Rejected after confirmation |
+| Pair NEON constants for sparse rounds of both hashes | 711.54 | 11,114,040 | 2.641 / 2.640 | Rejected |
+| Pair sparse NEON constants and include earlier rounds | 712.85 | 11,097,388 | 2.636 / 2.635 | Rejected |
+| 8 groups per macro-batch | 710.07 | 11,140,739 | 2.649 / 2.648 | Rejected |
+| 24 groups per macro-batch | 710.07 | 11,125,067 | 2.649 / 2.646 | Rejected |
+| *32 groups per macro-batch* | 709.58 | 11,152,127 | 2.650 / 2.650 | Rejected after confirmation |
+| 64 groups per macro-batch | 710.00 | 11,066,547 | 2.649 / 2.648 | Rejected |
+| Prefer message expansion on NEON scheduling ties | 711.42 | 11,115,934 | 2.644 / 2.642 | Rejected |
+| Prefer message expansion on NEON scheduling ties after a shift | 711.38 | 11,112,378 | 2.644 / 2.642 | Rejected |
+| Prefer message expansion on NEON scheduling ties after an ALU operation | 710.13 | 11,138,623 | 2.648 / 2.647 | Rejected |
+| Copy packed scalar constants into the stack frame | 710.12 | 11,140,423 | 2.648 / 2.647 | Rejected |
+| Carry the next NEON sum and reuse a state register for Choose | 710.86 | 11,080,509 | 2.642 / 2.641 | Rejected |
+| Pair second-hash padding constants and offset the shared block by 48 bytes | 710.33 | 11,137,126 | 2.647 / 2.649 | Rejected |
+| *Pair second-hash padding constants, offset the shared block, and batch 32 groups* | 709.17 | 11,154,792 | 2.651 / 2.650 | **Kept, confirmed** |
+
+The selected kernel loads three adjacent pairs of NEON round constants for the zero-padded words in the second hash. It also offsets the shared rounds by 48 bytes within a cache line and batches 32 groups of 13 nonces. It improved the median by 0.49 cycles/hash and 8,443 H/s. It beat the reference on cycles in four of five comparisons and on four-thread throughput in all five. The individual changes produced smaller or less consistent gains.
+
+Four initial variants failed the native tests before timing. The scalar rotate rewrite duplicated one rotate, and the first pass-alignment variants placed zero bytes in an executable fall-through path. The corrected rotate and NOP-padding variants passed and are listed separately. The Pi skipped the native SHA2 extension test because the hardware lacks that extension.
