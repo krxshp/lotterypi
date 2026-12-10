@@ -1109,3 +1109,74 @@ The sweeps checked for running benchmarks and agy jobs, held the shared benchmar
 The deployed reference measured 704.64 cycles/hash and 11,227,213 H/s in the stack and digest buffer confirmation. Moving the digest buffer to offset 1408 saved 0.01 cycles/hash and cost 5,034 H/s. Retaining W16 and W17 for the split scalar hash gained 12,061 H/s and cost 0.03 cycles/hash in its separate confirmation, with four valid four-thread samples. No candidate improved both measurements.
 
 The packaged generator reproduced the checked-in assembly byte for byte, and the rebuilt and staged libraries matched the library on the Pi. All 48 Python harness tests and the native tests passed. The staged systemd units passed `systemd-analyze verify`. After timing, `lottery-miner.service` was active with four workers, `pool_connected=true`, `pool_authorized=true` and a live hashrate.
+
+## 2026-12-10 fifteenth round
+
+The Pi 4 reported 3,938,004 kB of usable RAM. The Step A merge was already on `test-harness` through `6ff2f55`. The deployed 13-way reference (`efa5bfe` on `codex-wider`, `aceeeff` on `test-harness`) rebuilt byte for byte against the installed library. The sweep retained eight NEON lanes and five scalar lanes based on the earlier instruction-cache measurements.
+
+GCC 14.2.0 built the 29 timed candidates. Each timed build passed `test_sha256d` for scalar, NEON and hybrid. The Pi skipped the SHA2-extension case. The initial paired index and vector-counter prototypes failed assembly because their stack offsets exceeded the signed immediate range. The measured builds used encodable offsets.
+
+Each sweep checked for competing workloads, held the shared Pi benchmark lock and stopped the miner during timing. The performance governor held the nominal clock at 2.0 GHz. One-thread scans ran on core 3 and four-thread scans used all four cores. `perf stat` measured cycles and retired instructions. Samples outside 98–102% of the nominal cycle budget, more than 2 MHz from 2.0 GHz or with current throttle flags were discarded. Screening used 12 million nonces and retried missing measurements at 24 or 48 million. Confirmation rows use medians from five interleaved 24-million-nonce trials per thread count. The scalar rotation repeat used three interleaved 36-million-nonce trials. Two four-thread samples for the shared-block scalar rotation variant were excluded from the first confirmation.
+
+### Screening
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way reference | 704.88 | 11,223,506 | 2.666 / 2.666 | Reference |
+| Pair NEON second-hash constants for rounds 4–5 | 708.90 | 11,159,725 | 2.651 / 2.650 | Rejected |
+| Pair NEON second-hash constants for rounds 6–7 | 709.81 | 11,127,795 | 2.648 / 2.647 | Rejected |
+| Pair NEON second-hash constants for rounds 4–7 | 707.31 | 11,188,227 | 2.657 / 2.657 | Rejected |
+| Reverse the scalar nonce before updating its counter | 708.20 | 11,136,686 | 2.654 / 2.653 | Rejected |
+| Accumulate the macro-batch minimum top word | 707.16 | 11,179,699 | 2.657 / 2.656 | Rejected |
+| Reverse the order of the first two scalar message rotations | 704.84 | 11,224,096 | 2.667 / 2.666 | Rejected |
+| Reverse the order of the first two scalar compression rotations | 704.84 | 11,225,641 | 2.666 / 2.666 | Advanced to confirmation |
+| Reverse the first two scalar rotations in message expansion and compression | 704.84 | 11,226,295 | 2.667 / 2.666 | Advanced to confirmation |
+| Reverse the first two scalar rotations only in the shared block | 704.83 | 11,216,275 | 2.667 / 2.665 | Advanced to confirmation |
+| Pair vector nonce swaps and load the vector step separately | 708.97 | 11,162,548 | 2.651 / 2.650 | Rejected |
+| Load the macro-batch limit and index together | 708.06 | 11,178,964 | 2.654 / 2.653 | Rejected |
+| Place both scalar nonce pairs in one paired load and store | 704.91 | 11,224,148 | 2.666 / 2.666 | Rejected |
+| Place both vector counters next to each other and retain the paired step load | 704.86 | 11,228,616 | 2.666 / 2.666 | Advanced to confirmation |
+| Load the phase and digest index together at phase dispatch | 705.37 | 11,225,094 | 2.665 / 2.666 | Rejected |
+| Reduce the NEON top word with two pairwise minima | 708.84 | 11,157,193 | 2.652 / 2.650 | Rejected |
+| Reduce the NEON top word by comparing halves first | 707.71 | 11,181,009 | 2.656 / 2.655 | Rejected |
+| Accumulate the macro-batch minimum top word + Branch around the minimum store for the NEON result | 709.47 | 11,153,382 | 2.648 / 2.647 | Rejected |
+| Accumulate the macro-batch minimum top word + Reduce the NEON top word with two pairwise minima | 710.03 | 11,121,331 | 2.647 / 2.646 | Rejected |
+| Pair NEON second-hash constants for rounds 4–7 + Load the macro-batch limit and index together | 709.56 | 11,155,282 | 2.648 / 2.649 | Rejected |
+| Place both vector counters next to each other and retain the paired step load + Load the macro-batch limit and index together | 708.36 | 11,179,759 | 2.653 / 2.653 | Rejected |
+| Accumulate the macro-batch minimum top word + Load the macro-batch limit and index together | 707.75 | 11,173,862 | 2.655 / 2.654 | Rejected |
+
+### Confirmation
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way reference | 704.66 | 11,222,087 | 2.667 / 2.666 | Kept |
+| Reverse the first two scalar rotations only in the shared block | 704.63 | 11,222,967 | 2.667 / 2.667 | Rejected after confirmation |
+| Place both vector counters next to each other and retain the paired step load | 704.66 | 11,212,838 | 2.667 / 2.666 | Rejected after confirmation |
+| Reverse the first two scalar rotations in message expansion and compression | 704.77 | 11,190,662 | 2.667 / 2.666 | Rejected after confirmation |
+| Reverse the order of the first two scalar compression rotations | 704.65 | 11,224,825 | 2.667 / 2.667 | Rejected after confirmation |
+
+### Zero top-word screening
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way reference | 705.04 | 11,216,204 | 2.666 / 2.666 | Reference |
+| Specialize a zero top word with separate scalar and NEON branches | 707.73 | 11,181,846 | 2.654 / 2.653 | Rejected |
+| Specialize a zero top word with a combined scalar and NEON check | 706.94 | 11,185,362 | 2.657 / 2.656 | Rejected |
+| Specialize a zero top word and retain filter instruction placement | 707.24 | 11,197,306 | 2.656 / 2.657 | Rejected |
+| Specialize all zero top-word checks | 707.10 | 11,157,759 | 2.654 / 2.653 | Rejected |
+| Specialize all zero top-word checks and retain filter instruction placement | 707.85 | 11,171,649 | 2.651 / 2.651 | Rejected |
+| Specialize all zero top-word checks + Load the macro-batch limit and index together | 707.02 | 11,194,125 | 2.654 / 2.654 | Rejected |
+| Specialize all zero top-word checks + Reverse the first two scalar rotations in message expansion and compression | 707.08 | 11,182,687 | 2.654 / 2.654 | Rejected |
+| Specialize all zero top-word checks + Place both vector counters next to each other and retain the paired step load | 707.03 | 11,185,472 | 2.654 / 2.655 | Rejected |
+
+### Scalar rotation repeat
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way reference | 704.61 | 11,216,673 | 2.667 / 2.667 | Kept |
+| Reverse the first two scalar rotations only in the shared block | 704.62 | 11,216,518 | 2.667 / 2.667 | Rejected after confirmation |
+| Reverse the order of the first two scalar compression rotations | 704.52 | 11,222,084 | 2.668 / 2.667 | Rejected after confirmation |
+
+The reference measured 704.66 cycles/hash and 11,222,087 H/s in the five-trial confirmation. Swapping the first two scalar compression rotations led both medians in the 36-million-nonce repeat, at 704.52 cycles/hash and 11,222,084 H/s against 704.61 cycles/hash and 11,216,673 H/s. Across the confirmation and repeat it won four of eight paired trials at each thread count. The shared-block rotation variant lost both medians in the longer repeat. The zero top-word variants retired fewer instructions and all increased cycles per hash. The existing 13-way kernel remains the default on the Pi and on `test-harness`.
+
+The package in `rpi4-4gb` reproduced the generated assembly and the benchmarked library. All 48 Python harness tests and the native suite passed, and systemd verified the staged install. The running service loaded the verified library. Its four workers reported 11,096,039 H/s at 72 seconds of uptime with `pool_connected=true` and `pool_authorized=true`.
