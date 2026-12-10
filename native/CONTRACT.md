@@ -5,9 +5,9 @@ Keep native/sha256d.h as the public ABI. Do not rename exported functions or cha
 ## Implementations
 
 - SHA256D_IMPL_SCALAR (0): portable C11 reference. Must match hashlib.sha256(sha256(data)).digest() for any length.
-- SHA256D_IMPL_NEON (1): multi-way SHA-256 using ARM NEON (8-lane interleaved with 4-lane tail in the nonce loop). Correctness identical to scalar.
+- SHA256D_IMPL_NEON (1): four-way AArch64 NEON nonce scanner with a scalar tail. Correctness identical to scalar.
 - SHA256D_IMPL_ARMV8_CRYPTO (2): optional SHA-256 via ARMv8 Crypto extensions (SHA256H / SHA256H2 / SHA256SU0 / SHA256SU1) for chips that actually implement SHA2 (for example Raspberry Pi 5 / Cortex-A76). Compile with -march=armv8-a+crypto. Runtime-detect with getauxval(AT_HWCAP) and HWCAP_SHA2; on Raspberry Pi 4 (BCM2711) and under qemu without crypto, the bit is clear and sha256d_best_impl() must not return 2.
-- SHA256D_IMPL_NEON_HYBRID (3): 6-way dual-issue NEON+scalar hybrid (4 NEON lanes interleaved with 2 sequential scalar nonces, with 4-lane NEON tail) for Cortex-A72 (Raspberry Pi 4). Default runtime path when ASIMD is present and SHA2 is absent. Correctness identical to scalar.
+- SHA256D_IMPL_NEON_HYBRID (3): 13-way dual-issue NEON+scalar hybrid for Cortex-A72 (Raspberry Pi 4). Each group scans eight NEON lanes and five scalar lanes. Remaining nonces use the four-way NEON scanner and scalar tail. This is the default runtime path when ASIMD is present and SHA2 is absent. Correctness identical to scalar.
 
 sha256d_best_impl() returns 2 if crypto is present, else 3 if NEON is present, else 0.
 
@@ -44,7 +44,7 @@ Makefile in native/:
 - `make test` runs test_sha256d (under qemu-aarch64 if the binary is aarch64 and the host is not)
 - `make bench` runs a hashrate benchmark (midstate nonce loop, 1 thread and 4 threads) and prints H/s per implementation. When the run is under qemu, the binary should say so (detect qemu via /proc or an env such as QEMU_LD_PREFIX / environment you also document). On a real Pi it should say "Raspberry Pi" or "native aarch64".
 
-No third-party SHA libraries. C11 only, pthreads for the threaded scan. Do not add Python in this native/ tree except that the header stays ctypes-friendly (no bitfields, no hidden padding tricks; midstate is uint32_t[8], tail is uint8_t[16]).
+The native build uses C11, AArch64 assembly, and pthreads for the threaded scan. It has no third-party SHA library dependency. Run `python3 native/gen_aarch64_asm.py` to regenerate the checked-in assembly. Keep the public header ctypes-friendly, including the `uint32_t[8]` midstate and `uint8_t[16]` tail.
 
 ## Out of scope for the hasher tree
 
