@@ -507,15 +507,25 @@ def gen_wk_p2(r):
 
 
 def gen_v_round(st, fast_lat=False, hk_ready=False, bcx_ldr=None, e_only=False,
-                wk_reg="v24", fold_tail=False):
+                wk_reg="v24", fold_tail=False, overwrite_choose_g=False):
     a, b, c, d, e, f, g_, h = st
     pre = [f"mov {h}.16b, {wk_reg}.16b"] if hk_ready else [f"add {h}.4s, {h}.4s, {wk_reg}.4s"]
     if e_only:
-        choose = [
-            f"shl v25.4s, {e}.4s, #26", f"mov v31.16b, {e}.16b",
-            f"shl v26.4s, {e}.4s, #21", f"bsl v31.16b, {f}.16b, {g_}.16b",
-            f"shl v27.4s, {e}.4s, #7",
-        ]
+        shift6 = f"shl v25.4s, {e}.4s, #26"
+        shift11 = f"shl v26.4s, {e}.4s, #21"
+        shift25 = f"shl v27.4s, {e}.4s, #7"
+        choice = "v31"
+        if overwrite_choose_g:
+            # The filter has already folded g's contribution to the next h.
+            # BIT overwrites g with Choose(e, f, g) once g has no further use.
+            choice = g_
+            choose = [shift6, shift11, f"bit {g_}.16b, {f}.16b, {e}.16b", shift25]
+        else:
+            choose = [
+                shift6, f"mov v31.16b, {e}.16b",
+                shift11, f"bsl v31.16b, {f}.16b, {g_}.16b",
+                shift25,
+            ]
         sigma1 = [
             f"usra v25.4s, {e}.4s, #6", f"usra v26.4s, {e}.4s, #11",
             f"usra v27.4s, {e}.4s, #25", "eor v25.16b, v25.16b, v26.16b",
@@ -523,8 +533,8 @@ def gen_v_round(st, fast_lat=False, hk_ready=False, bcx_ldr=None, e_only=False,
         ]
         if fold_tail:
             # Consume W+K before mixing in the next round's message instructions.
-            pre = choose + [f"add v31.4s, v31.4s, {wk_reg}.4s"]
-            return pre, sigma1 + [f"add {d}.4s, {d}.4s, v31.4s",
+            pre = choose + [f"add {choice}.4s, {choice}.4s, {wk_reg}.4s"]
+            return pre, sigma1 + [f"add {d}.4s, {d}.4s, {choice}.4s",
                                   f"add {d}.4s, {d}.4s, v25.4s"]
         return pre, choose + [f"add {h}.4s, {h}.4s, v31.4s"] + sigma1 + [
             f"add {h}.4s, {h}.4s, v25.4s", f"add {d}.4s, {d}.4s, {h}.4s",
@@ -604,7 +614,8 @@ def emit_neon_range_p2(r_start, r_end_excl, st_in, fast_lat=False, prime_first=F
         e_only = (r >= 57)
         wk_reg = "v30" if r - 1 in P2_CONSTANT_PAIRS else "v24"
         pre, r_ins = gen_v_round(st, fast_lat=fast_lat, hk_ready=hk_ready,
-                                 bcx_ldr=bcx_ldr, e_only=e_only, wk_reg=wk_reg, fold_tail=fold_tail)
+                                 bcx_ldr=bcx_ldr, e_only=e_only, wk_reg=wk_reg, fold_tail=fold_tail,
+                                 overwrite_choose_g=fold_tail and r >= 59)
         w_next = gen_wk_p2(r + 1) if (r + 1 < r_end_excl or prep_next) and r < 60 else []
         instructions = pre + mixer(r_ins, w_next)
         if not fast_lat and r >= schedule_start:

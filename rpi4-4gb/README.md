@@ -2,7 +2,7 @@
 
 This package contains the Cortex-A72 SHA-256d miner, native build and test sources, pool and hardware settings, and systemd units. The benchmark board is a Raspberry Pi 4 Model B with 3,938,004 kB of usable RAM reported by Linux. On 64-bit Raspberry Pi OS, the miner automatically selects the 13-way NEON + scalar backend and uses four workers by default.
 
-The bundled kernel schedules compression and message expansion across pairs of shared NEON rounds and inline second-hash rounds, starting the inline schedule at round 23. It pairs NEON constant loads, pre-adds the independent NEON state terms for the round-60 filter, and scans 32 groups per macro-batch. At 2.0 GHz it measured 705.09 cycles/hash on one core and 11,212,267 H/s on four cores in five alternating 20-million-nonce trials.
+The bundled kernel schedules compression and message expansion across pairs of shared NEON rounds and inline second-hash rounds, starting the inline schedule at round 23. It pairs NEON constant loads, pre-adds the independent NEON state terms for the round-60 filter, and scans 32 groups per macro-batch. The filter reuses a state register for Choose in rounds 59 and 60. At 2.0 GHz it measured 704.59 cycles/hash on one core and 11,228,423 H/s on four cores in five interleaved 24-million-nonce trials.
 
 ## Build and verify
 
