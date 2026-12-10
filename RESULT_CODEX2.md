@@ -524,3 +524,82 @@ Five longer interleaved comparisons used 24 million nonces per run. The referenc
 The incumbent 13-way kernel remained live. The nine-way kernel reached 2.91 IPC. Its two-lane SIMD passes increased cycle cost per hash by about 32% relative to the reference.
 
 The packaged release passed all 48 Python harness tests, the scalar, NEON, and hybrid native tests, and systemd unit verification in a staged install. The rebuilt library matched the benchmark reference and the installed library byte for byte. After the benchmarks, status.json reported an authorized pool connection and 10,993,103 H/s on four workers.
+
+## 2026-12-10 eighth round
+
+The live 13-way kernel from `df59705` served as the reference. Its native library matched the installed Pi binary. Step A was already complete through merge `6ff2f55` on `test-harness`. The 4 GB Pi 4 reported 3,938,004 kB of usable RAM. The sweep followed the LotteryPi results, the cpuminer comparison, and the agy wider-kernel measurements.
+
+GCC 14.2.0 built the candidates. The benchmarks checked for other benchmarks and agy jobs, took the shared benchmark lock, and paused the miner during timing. The CPU used the performance governor at 2.0 GHz. The benchmark pinned one thread to core 3 and let four threads use all cores. IPC divides PMU instructions by cycles. Samples outside 98–102% of the nominal core-cycle budget, more than 2 MHz from 2.0 GHz, or with current throttle flags were discarded.
+
+All 59 builds passed the scalar, NEON, and hybrid cases in `test_sha256d`. The Pi skipped the SHA2-extension case. The sweep timed 53 distinct candidate libraries. Six candidates produced byte-identical libraries and share the results of those builds. Screening used eight million nonces and retried the scalar candidate with an invalid sample at twelve million. Italicized rows show medians from five interleaved 16-million-nonce runs per thread count.
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| *Live 13-way kernel (`df59705`)* | 707.51 | 11,179,187 | 2.657 / 2.656 | Reference |
+| Rename NEON compression scratch registers in the second round of each pair | 707.90 | 11,169,021 | 2.656 / 2.655 | Rejected |
+| Reverse the NEON compression scratch-register order in the second round | 707.92 | 11,165,389 | 2.656 / 2.655 | Rejected |
+| Rotate NEON compression scratch registers in the second round | 707.81 | 11,077,303 | 2.656 / 2.653 | Rejected |
+| Swap the Choose and shift scratch registers in the second round | 707.87 | 11,138,112 | 2.656 / 2.655 | Rejected |
+| Rename NEON compression scratch registers in the first round of each pair | 707.96 | 11,113,552 | 2.656 / 2.655 | Rejected |
+| Swap NEON message-expansion scratch registers in the second round | 707.94 | 11,170,086 | 2.656 / 2.655 | Rejected |
+| Rename both NEON scratch-register groups in the second round | 707.87 | 11,176,863 | 2.656 / 2.655 | Rejected |
+| Pair schedules in first-hash inline rounds 32–63 | 708.31 | 11,163,738 | 2.654 / 2.653 | Rejected |
+| Pair schedules in first-hash inline rounds 4–31 | 709.75 | 11,085,003 | 2.649 / 2.648 | Rejected |
+| *Pair schedules from second-hash round 23 (`cc2f9d2`)* | 706.77 | 11,193,022 | 2.660 / 2.659 | **Kept** |
+| Pair schedules in second-hash inline rounds 1–22 | 712.81 | 11,069,881 | 2.638 / 2.637 | Rejected |
+| Schedule first-hash inline rounds 32–63 individually | 711.25 | 11,120,109 | 2.644 / 2.642 | Rejected |
+| Schedule second-hash inline rounds 23–60 individually | 709.40 | 11,128,819 | 2.650 / 2.650 | Rejected |
+| Balance scalar message-schedule adds in odd shared rounds | 707.86 | 11,112,014 | 2.656 / 2.655 | Rejected |
+| Balance scalar message-schedule adds in even shared rounds | 710.46 | 11,134,773 | 2.646 / 2.645 | Rejected |
+| Balance scalar message-schedule adds throughout the shared block | 710.52 | 11,139,253 | 2.646 / 2.645 | Rejected |
+| Balance scalar message-schedule adds and move the paired load | 709.73 | 11,145,762 | 2.649 / 2.648 | Rejected |
+| Advance the scalar pairing offset by one instruction | 711.72 | 11,108,645 | 2.642 / 2.641 | Rejected |
+| Delay the scalar pairing offset by one instruction | 713.79 | 11,080,981 | 2.634 / 2.634 | Rejected |
+| Advance the scalar pairing offset by two instructions | 711.57 | 11,122,622 | 2.642 / 2.641 | Rejected |
+| Delay the scalar pairing offset by two instructions | 710.81 | 11,130,670 | 2.645 / 2.644 | Rejected |
+| Advance scalar pairing in the shared block only | 710.00 | 11,063,436 | 2.648 / 2.647 | Rejected |
+| Delay scalar pairing in the shared block only | 712.53 | 11,118,944 | 2.639 / 2.642 | Rejected |
+| Use `USHR` + `SLI` for the 22-bit rotation in shared compression | 715.68 | 11,057,270 | 2.627 / 2.626 | Rejected |
+| Use `USHR` + `SLI` for the 25-bit rotation in shared compression | 710.96 | 11,132,588 | 2.645 / 2.644 | Rejected |
+| Use `USHR` + `SLI` for the 2-bit rotation in shared compression | 714.45 | 11,069,625 | 2.632 / 2.631 | Rejected |
+| Load four shared scalar constants at a time and fold K early | 711.73 | 11,127,373 | 2.639 / 2.640 | Rejected |
+| Load four shared scalar constants at a time and fold K during expansion | 711.22 | 11,113,218 | 2.641 / 2.639 | Rejected |
+| Load four shared scalar constants at a time and fold K late | 711.53 | 11,133,607 | 2.640 / 2.642 | Rejected |
+| Load four shared scalar constants at a time and vary when K is folded | 710.97 | 11,129,540 | 2.642 / 2.641 | Rejected |
+| Load four scalar constants at a time, fold K early, and balance adds | 711.16 | 11,089,504 | 2.641 / 2.640 | Rejected |
+| Load four scalar constants at a time, fold K during expansion, and balance adds | 711.02 | 11,088,436 | 2.642 / 2.641 | Rejected |
+| Copy the static stack constants in vectors during setup | 707.85 | 11,175,259 | 2.656 / 2.655 | Rejected |
+| Copy both scalar constant tables in vectors during setup | 707.83 | 11,174,424 | 2.656 / 2.655 | Rejected |
+| Copy both scalar constant tables and pair the context loads | 708.21 | 11,172,391 | 2.655 / 2.655 | Rejected |
+| Start initializing the second hash after the first digest pair | 711.34 | 11,111,311 | 2.643 / 2.642 | Rejected |
+| Compute the first digest pair last during feedforward | 707.87 | 11,177,287 | 2.656 / 2.655 | Rejected |
+| Change feedforward pair order and initialize second-hash state early | 712.20 | 11,123,643 | 2.640 / 2.642 | Rejected |
+| Pair schedules from second-hash round 16 | 710.97 | 11,127,082 | 2.645 / 2.644 | Rejected |
+| Pair schedules from second-hash round 18 | 710.95 | 11,127,395 | 2.645 / 2.643 | Rejected |
+| *Pair schedules from second-hash round 20 (`1660864`)* | 707.00 | 11,191,855 | 2.659 / 2.658 | Kept, superseded |
+| Pair schedules from second-hash round 22 | 709.70 | 11,147,523 | 2.649 / 2.650 | Rejected |
+| Pair schedules from second-hash round 24 | 709.67 | 11,150,750 | 2.649 / 2.648 | Rejected |
+| Pair schedules from second-hash round 25 | 707.16 | 11,121,329 | 2.659 / 2.658 | Rejected |
+| Pair schedules from second-hash round 26 | 711.43 | 11,077,885 | 2.643 / 2.642 | Rejected |
+| Pair schedules from second-hash round 30 | 711.75 | 11,109,051 | 2.642 / 2.641 | Rejected |
+| Pair schedules from second-hash round 32 | 710.07 | 11,111,106 | 2.648 / 2.647 | Rejected |
+| Pair schedules from second-hash round 41 | 710.01 | 11,134,052 | 2.648 / 2.647 | Rejected |
+| Pair schedules from second-hash round 43 | 707.79 | 11,175,846 | 2.656 / 2.655 | Rejected |
+| *Pair schedules from second-hash round 57 (`58a2a41`)* | 707.05 | 11,190,281 | 2.659 / 2.658 | Kept, superseded |
+| Pair schedules from round 23 through round 31 | 707.54 | 11,164,750 | 2.657 / 2.656 | Rejected |
+| Pair schedules from round 23 through round 42 | 708.36 | 11,163,846 | 2.654 / 2.653 | Rejected |
+| Pair schedules from round 23 through round 47 | 709.22 | 11,152,466 | 2.651 / 2.650 | Rejected |
+| End the schedule before round 41 | 707.54 | 11,164,750 | 2.657 / 2.656 | Same binary as ending before round 32 |
+| End the schedule before round 57 | 709.22 | 11,152,466 | 2.651 / 2.650 | Same binary as ending before round 48 |
+| Pair from round 23 with a ready window of 6 | 706.77 | 11,193,022 | 2.660 / 2.659 | Same binary as the kept schedule |
+| Pair from round 23 with a ready window of 8 | 706.77 | 11,193,022 | 2.660 / 2.659 | Same binary as the kept schedule |
+| Pair from round 23 with a ready window of 12 | 706.77 | 11,193,022 | 2.660 / 2.659 | Same binary as the kept schedule |
+| Pair from round 23 with a ready window of 14 | 706.77 | 11,193,022 | 2.660 / 2.659 | Same binary as the kept schedule |
+
+The two intermediate schedules each improved cycles/hash and four-thread throughput in all five paired 16-million-nonce comparisons with the reference. The selected kernel runs the dependency scheduler across pairs of inline NEON rounds in the second hash, starting at zero-based round 23. Both the reference and the selected 13-way function occupied 46,968 bytes.
+
+At 24 million nonces, the reference measured 707.36 cycles/hash and 11,185,639 H/s. The selected kernel measured 706.63 cycles/hash and 11,195,562 H/s with 2.660 IPC at both thread counts. It won all five one-thread comparisons and all three four-thread comparisons with valid reference samples. Two reference four-thread samples fell outside the cycle budget.
+
+In the 48-million-nonce throughput check, the median rose from 11,180,971 to 11,194,550 H/s. The selected kernel won all three pairs with valid measurements for both builds. Four reference samples and three candidate samples passed the cycle-budget check.
+
+The packaged release passed all 48 Python harness tests, the scalar, NEON, and hybrid native tests, and systemd unit verification in a staged install. Its generated assembly and rebuilt library matched the timed candidate byte for byte.
