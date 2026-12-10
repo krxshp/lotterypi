@@ -58,7 +58,7 @@ bench_sha256d: bench_sha256d.o $(LINK_LIB)
 %.o: %.S
 	$(CC) $(CPPFLAGS) $(ARCH_FLAGS) -c -o $@ $<
 
-$(OBJECTS): sha256d_internal.h
+$(OBJECTS) test_sha256d.o: sha256d_internal.h
 
 test: test_sha256d
 	$(RUNNER) ./test_sha256d

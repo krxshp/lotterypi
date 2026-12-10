@@ -377,6 +377,154 @@ The kept kernel schedules the compression and message expansion instructions ove
 
 Three interleaved 24-million-nonce trials confirmed the choice. The live reference measured 708.14 cycles/hash, 11,166,200 H/s at four threads, and 2.655 / 2.654 IPC. The kept kernel measured 707.47 cycles/hash, 11,173,756 H/s, and 2.657 / 2.657 IPC. It won all three paired one-thread trials and both valid paired four-thread trials. The third four-thread sample fell outside the CPU cycle budget. The phase-return combination with a window of seven measured 708.48 cycles/hash and 11,167,279 H/s in the longer trials.
 
+## 2026-12-10 sixth round
+
+The live 13-way kernel from df59705 served as the reference. Its rebuilt library matched the installed Pi binary. Linux reported 3,938,004 kB of usable RAM. The sweep tested NEON scheduling and alignment, first-hash constant loads, digest-buffer addressing, the top-word filter, scalar constant placement, and macro-batch and scan-chunk sizes.
+
+GCC 14.2.0 built the candidates. The benchmark used the Pi's performance governor at 2.0 GHz, pinned one-thread runs to core 3, and used all cores for four-thread runs. Each timed sweep acquired the shared benchmark lock, checked for competing processes and agy jobs, and paused the miner until the sweep finished. Screening used six or eight million nonces per invocation, with retries at twelve or twenty-four million. The reference and four batch finalists use medians from five interleaved 16-million-nonce runs. IPC divides PMU instructions by cycles. Samples outside 98–102% of the nominal CPU cycle budget, more than 2 MHz from 2.0 GHz, or with any current throttle flags were excluded.
+
+All 66 timed candidates passed the scalar, NEON, and hybrid cases in `test_sha256d`. The Pi 4 skipped the SHA2-extension case. Two initial early-verification variants dropped the scalar check for earlier lanes and failed the genesis test. The corrected versions passed and were slower.
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Live 13-way kernel (df59705) | 707.46 | 11,180,113 | 2.657 / 2.657 | **Kept** |
+| Pair first-hash padding constants in an unused message register | 709.98 | 11,058,782 | 2.648 / 2.646 | Rejected |
+| Pair first-hash padding and context constants in a message register | 710.96 | 11,125,985 | 2.643 / 2.642 | Rejected |
+| Pair first-hash padding constants in a scratch register | 709.98 | 11,074,564 | 2.648 / 2.646 | Rejected |
+| Pair first-hash padding and context constants in a scratch register | 710.96 | 11,123,958 | 2.643 / 2.643 | Rejected |
+| Index the scalar digest buffer in bytes | 708.91 | 11,166,015 | 2.652 / 2.651 | Rejected |
+| Index the digest buffer in bytes and derive the scanned group count | 708.90 | 11,163,246 | 2.652 / 2.651 | Rejected |
+| Pair first-hash constants and index the digest buffer in bytes | 710.97 | 11,131,928 | 2.643 / 2.642 | Rejected |
+| Weight paired NEON loads more heavily in the interleaver | 711.87 | 11,116,543 | 2.641 / 2.640 | Rejected |
+| Weight NEON bit selects more heavily in the interleaver | 717.06 | 11,036,977 | 2.622 / 2.621 | Rejected |
+| Weight paired NEON loads and bit selects more heavily | 714.55 | 11,074,528 | 2.631 / 2.631 | Rejected |
+| Weight NEON bit selects more heavily in the shared block | 712.04 | 11,114,255 | 2.641 / 2.639 | Rejected |
+| Weight NEON shifts more heavily in the shared block | 710.99 | 11,047,716 | 2.645 / 2.644 | Rejected |
+| Weight NEON non-shift instructions more heavily | 717.10 | 10,938,987 | 2.622 / 2.620 | Rejected |
+| Weight paired NEON loads and change the scalar pairing phase | 714.22 | 10,982,350 | 2.633 / 2.631 | Rejected |
+| Use a shared NEON ready window of 8 | 708.10 | 11,174,809 | 2.655 / 2.654 | Rejected |
+| Use a shared NEON ready window of 9 | 708.16 | 11,115,720 | 2.655 / 2.653 | Rejected |
+| Use a shared NEON ready window of 11 | 708.11 | 11,097,151 | 2.655 / 2.654 | Rejected |
+| Use a longer NEON shift latency in the shared scheduler | 708.57 | 11,108,460 | 2.654 / 2.653 | Rejected |
+| Use a longer NEON load latency in the shared scheduler | 708.14 | 11,171,658 | 2.655 / 2.654 | Rejected |
+| Use longer NEON ALU and shift latencies in the shared scheduler | 709.86 | 11,146,085 | 2.649 / 2.648 | Rejected |
+| Give dependency spacing and critical-path depth more weight | 710.21 | 11,138,322 | 2.647 / 2.648 | Rejected |
+| Use longer NEON latencies and a wider ready window | 709.88 | 11,114,586 | 2.649 / 2.648 | Rejected |
+| Place the shared block at offset 0 from a cache-line boundary | 708.10 | 11,174,066 | 2.655 / 2.654 | Rejected |
+| Place the shared block at offset 16 from a cache-line boundary | 708.13 | 11,172,641 | 2.655 / 2.654 | Rejected |
+| Place the shared block at offset 32 from a cache-line boundary | 708.10 | 11,183,396 | 2.655 / 2.654 | Rejected |
+| Place the shared block at offset 64 from a cache-line boundary | 708.13 | 11,169,870 | 2.655 / 2.654 | Rejected |
+| Place the shared block at offset 80 from a cache-line boundary | 708.12 | 11,157,004 | 2.655 / 2.654 | Rejected |
+| Place the shared block at offset 96 from a cache-line boundary | 708.09 | 11,179,044 | 2.655 / 2.654 | Rejected |
+| Place the shared block at offset 112 from a cache-line boundary | 708.12 | 11,173,190 | 2.655 / 2.654 | Rejected |
+| Branch to full verification on a possible top-word match | 712.13 | 11,106,614 | 2.639 / 2.637 | Rejected |
+| Early verification with a combined final top-word check, initial | â€” | â€” | â€” / â€” | Rejected by native test |
+| Early verification with the final scalar top word checked first, initial | â€” | â€” | â€” / â€” | Rejected by native test |
+| Early verification with comparison in the vector registers | 712.55 | 11,102,910 | 2.637 / 2.636 | Rejected |
+| 16 groups per macro-batch | 708.07 | 11,165,512 | 2.656 / 2.654 | Rejected |
+| 48 groups per macro-batch | 707.80 | 11,171,848 | 2.656 / 2.655 | Rejected |
+| 64 groups per macro-batch | 707.78 | 11,165,326 | 2.656 / 2.655 | Rejected |
+| 80 groups per macro-batch | 707.37 | 11,176,423 | 2.658 / 2.657 | Rejected after confirmation |
+| 256 groups per hybrid scan chunk | 707.94 | 11,173,613 | 2.656 / 2.655 | Rejected |
+| 384 groups per hybrid scan chunk | 707.88 | 11,177,245 | 2.656 / 2.655 | Rejected |
+| 448 groups per hybrid scan chunk | 707.91 | 11,174,334 | 2.656 / 2.653 | Rejected |
+| 576 groups per hybrid scan chunk | 708.02 | 11,179,900 | 2.656 / 2.655 | Rejected |
+| Early verification with a combined final top-word check, corrected | 712.05 | 11,110,368 | 2.639 / 2.637 | Rejected |
+| Early verification with the final scalar top word checked first, corrected | 712.16 | 11,111,125 | 2.639 / 2.638 | Rejected |
+| Early verification with the shared block at offset 0 | 712.50 | 11,107,379 | 2.637 / 2.638 | Rejected |
+| Early verification with the shared block at offset 16 | 712.11 | 11,113,769 | 2.639 / 2.638 | Rejected |
+| Early verification with the shared block at offset 32 | 712.14 | 11,078,531 | 2.639 / 2.637 | Rejected |
+| Early verification with the shared block at offset 64 | 712.12 | 11,112,189 | 2.639 / 2.637 | Rejected |
+| Early verification with the shared block at offset 96 | 712.13 | 11,109,815 | 2.639 / 2.638 | Rejected |
+| Accumulate possible top-word matches in condition flags | 709.66 | 11,075,641 | 2.647 / 2.646 | Rejected |
+| Condition flags and shared block at offset 0 | 709.64 | 11,147,681 | 2.647 / 2.646 | Rejected |
+| Condition flags and shared block at offset 16 | 709.62 | 11,147,450 | 2.647 / 2.646 | Rejected |
+| Condition flags and shared block at offset 32 | 709.60 | 11,151,169 | 2.647 / 2.646 | Rejected |
+| Condition flags and shared block at offset 96 | 709.63 | 11,077,161 | 2.647 / 2.646 | Rejected |
+| 80-group macro-batches and 400-group scan chunks | 707.79 | 11,161,497 | 2.656 / 2.655 | Rejected |
+| 80-group macro-batches and 480-group scan chunks | 707.34 | 11,180,064 | 2.658 / 2.657 | Rejected after confirmation |
+| 48-group macro-batches and 480-group scan chunks | 707.77 | 11,128,882 | 2.656 / 2.655 | Rejected |
+| 48-group macro-batches and 384-group scan chunks | 707.81 | 11,128,613 | 2.656 / 2.655 | Rejected |
+| 64-group macro-batches and 384-group scan chunks | 707.71 | 11,151,175 | 2.657 / 2.656 | Rejected |
+| 96 groups per macro-batch | 707.77 | 11,177,726 | 2.656 / 2.655 | Rejected |
+| 128 groups per macro-batch | 707.35 | 11,161,880 | 2.658 / 2.656 | Rejected after confirmation |
+| 256 groups per macro-batch | 707.35 | 11,176,640 | 2.658 / 2.657 | Rejected after confirmation |
+| Fold the first scalar constant of each pair into the first-hash state | 708.79 | 11,178,230 | 2.653 / 2.655 | Rejected |
+| Fold the carried scalar constants into the first-hash state | 707.86 | 11,173,856 | 2.656 / 2.655 | Rejected |
+| Fold both scalar constants into the first-hash state | 707.89 | 11,105,422 | 2.656 / 2.655 | Rejected |
+| Fold constants early in the scalar second-hash tail | 707.86 | 11,175,704 | 2.656 / 2.655 | Rejected |
+| Fold constants early throughout the scalar tails | 708.19 | 11,162,020 | 2.655 / 2.654 | Rejected |
+| Fold first-hash scalar constants before message expansion | 710.38 | 11,139,427 | 2.647 / 2.645 | Rejected |
+| Fold scalar tail constants before message expansion | 712.39 | 11,031,512 | 2.639 / 2.638 | Rejected |
+
+The 80-group macro-batch with 480-group scan chunks had the lowest confirmed one-thread cycle cost. The reference and candidate measured 707.37 and 707.23 cycles/hash in six interleaved 24-million-nonce trials. Their four-thread medians were 11,185,110 and 11,186,153 H/s. Seven additional 48-million-nonce four-thread trials yielded six valid measurements for each kernel, with medians of 11,175,738 and 11,173,852 H/s respectively. Each kernel measured 2.658 four-thread IPC in the longer throughput runs.
+
+The four-thread results varied in direction across run lengths, so the live 13-way kernel was retained. The native test now derives the replay boundary from the configured macro-batch size and checks hits and top-word false positives on both sides of that boundary.
+
+The packaged release passed all 48 Python tests and the scalar, NEON, and hybrid native tests on the Pi. Its rebuilt library matched the benchmark reference and the installed library byte for byte. A staged install passed systemd unit verification, and the live service reported a connected and authorized pool after the benchmarks.
+
+## 2026-12-10 seventh round
+
+The Pi 4 reported 3,938,004 kB of usable RAM. The rebuilt reference matched the installed 13-way library from `df59705` byte for byte. Step A was already complete on `origin/test-harness` through merge `6ff2f55`. Prior LotteryPi results, the cpuminer comparison, and the agy wider-kernel results informed this sweep.
+
+GCC 14.2.0 built the candidates. The benchmarks checked for competing processes and agy jobs, held the shared Pi benchmark lock, and paused the live miner during timing. The performance governor held the nominal clock at 2.0 GHz. The one-thread test used core 3 and the four-thread test used all four cores. The screening scans used six or twelve million nonces. Italicized candidates use medians from five interleaved 16-million-nonce runs per thread count. IPC divides PMU instructions by cycles. Samples outside 98–102% of the nominal cycle budget, more than 2 MHz from 2.0 GHz, or with current throttle flags were excluded. The Pi reported historical throttle flags and cleared current flags during valid samples.
+
+All 42 timed candidates passed the scalar, NEON, and hybrid cases in `test_sha256d`. The Pi skipped the SHA2-extension case. The 64-bit NEON variants used nine nonces per hybrid group and adjusted the expected scan boundary in the native tests. Four initial Choose rewrites failed the native test after overwriting an unrelated shift, and four initial nonce-step pair-load builds exceeded the AArch64 immediate range. The corrected variants passed before timing.
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| *Live 13-way kernel (df59705)* | 707.48 | 11,181,551 | 2.657 / 2.657 | **Kept** |
+| Start scalar Sigma1 before message expansion in shared rounds | 708.93 | 11,150,989 | 2.652 / 2.651 | Rejected |
+| Overlap scalar Sigma1 with shared-round Choose | 710.74 | 11,120,330 | 2.646 / 2.644 | Rejected |
+| Balance scalar message and Choose sums across shared rounds | 710.05 | 11,116,644 | 2.648 / 2.647 | Rejected |
+| Carry scalar Choose during message expansion in shared rounds | 708.93 | 11,059,789 | 2.652 / 2.651 | Rejected |
+| Start scalar Sigma1 early in even shared rounds | 708.95 | 11,164,615 | 2.652 / 2.651 | Rejected |
+| Start scalar Sigma1 early in odd shared rounds | 709.36 | 11,179,940 | 2.651 / 2.654 | Rejected |
+| Balance scalar message and Choose sums in even shared rounds | 710.02 | 11,145,425 | 2.648 / 2.647 | Rejected |
+| *Balance scalar message and Choose sums in odd shared rounds* | 707.48 | 11,180,334 | 2.657 / 2.657 | Rejected after confirmation |
+| Carry scalar Choose during message expansion in even shared rounds | 708.96 | 11,075,567 | 2.652 / 2.651 | Rejected |
+| Carry scalar Choose during message expansion in odd shared rounds | 708.21 | 11,170,102 | 2.655 / 2.654 | Rejected |
+| Use NEON SRI for the 6-bit Sigma1 rotation | 718.49 | 10,923,659 | 2.617 / 2.616 | Rejected |
+| Use NEON SRI for the 11-bit Sigma1 rotation | 718.48 | 11,005,275 | 2.617 / 2.616 | Rejected |
+| Use NEON SRI for the 25-bit Sigma1 rotation | 717.11 | 11,034,028 | 2.622 / 2.621 | Rejected |
+| Use NEON SRI for the 2-bit Sigma0 rotation | 719.05 | 10,999,737 | 2.615 / 2.613 | Rejected |
+| Use NEON SRI for the 13-bit Sigma0 rotation | 716.91 | 11,031,728 | 2.623 / 2.621 | Rejected |
+| Use NEON SRI for the 22-bit Sigma0 rotation | 709.98 | 11,115,155 | 2.648 / 2.647 | Rejected |
+| Overwrite the dead NEON state word in the first two eligible Choose operations of both hashes | 712.03 | 11,071,363 | 2.640 / 2.638 | Rejected |
+| Overwrite the dead NEON state word for Choose in first-hash rounds 4 and 5 | 709.26 | 11,157,256 | 2.651 / 2.649 | Rejected |
+| Overwrite the dead NEON state word for Choose in second-hash rounds 1 and 2 | 712.21 | 11,072,232 | 2.640 / 2.638 | Rejected |
+| Overwrite the dead NEON state word for Choose in the first eligible round of each hash | 711.77 | 11,074,902 | 2.641 / 2.640 | Rejected |
+| Joint scalar and NEON scheduling with a ready window of 6 | 720.76 | 10,975,613 | 2.609 / 2.608 | Rejected |
+| Joint scalar and NEON scheduling with a ready window of 8 | 720.82 | 10,981,508 | 2.609 / 2.608 | Rejected |
+| Joint scalar and NEON scheduling with a ready window of 12 | 720.75 | 10,975,266 | 2.609 / 2.609 | Rejected |
+| Joint scheduling with critical-path priority and window 8 | 718.62 | 11,005,498 | 2.617 / 2.615 | Rejected |
+| Joint scheduling with critical-path priority and window 12 | 720.97 | 10,977,027 | 2.608 / 2.609 | Rejected |
+| Joint scheduling with critical-path priority and window 16 | 716.28 | 11,044,305 | 2.625 / 2.624 | Rejected |
+| Joint scheduling with stronger port weighting and window 12 | 722.53 | 10,945,250 | 2.602 / 2.601 | Rejected |
+| Joint scheduling with window 12 and zero weight on dependency spacing | 721.12 | 10,972,991 | 2.608 / 2.606 | Rejected |
+| Joint scheduling with window 12 and zero weight on port usage and critical path | 721.46 | 10,960,934 | 2.606 / 2.605 | Rejected |
+| Nine-way hybrid (four NEON lanes in two 64-bit passes and five scalar lanes) | 933.50 | 8,462,293 | 2.909 / 2.908 | Rejected |
+| Nine-way 64-bit NEON hybrid with SRI rotations | 933.32 | 8,476,240 | 2.910 / 2.909 | Rejected |
+| Carry next-round NEON h and reuse g for Choose, start message expansion early | 709.09 | 11,160,348 | 2.650 / 2.649 | Rejected |
+| Carry next-round NEON h and reuse g for Choose, load the constant first | 710.73 | 11,131,010 | 2.644 / 2.643 | Rejected |
+| Carry next-round NEON h and reuse g for Choose, overlap the constant load with shifts | 711.19 | 11,125,285 | 2.642 / 2.642 | Rejected |
+| *Pair stores of scalar constants during kernel setup* | 707.47 | 11,183,528 | 2.657 / 2.657 | Rejected after confirmation |
+| Count down through macro-batch digest slots | 709.65 | 11,132,762 | 2.649 / 2.648 | Rejected |
+| Digest-slot countdown and paired scalar setup stores | 709.93 | 11,142,868 | 2.648 / 2.648 | Rejected |
+| Load scalar nonce and step together and update with a shifted add | 714.28 | 11,074,169 | 2.632 / 2.631 | Rejected |
+| Packed scalar nonce and step with paired record swaps | 714.81 | 11,080,408 | 2.630 / 2.631 | Rejected |
+| Digest-slot countdown and packed scalar nonce records | 714.28 | 11,070,019 | 2.631 / 2.630 | Rejected |
+| Digest-slot countdown, packed nonce records, and paired setup stores | 714.27 | 11,042,103 | 2.631 / 2.630 | Rejected |
+| *Paired setup stores and balanced sums in odd shared scalar rounds* | 707.62 | 11,177,516 | 2.657 / 2.657 | Rejected after confirmation |
+
+The reference measured 707.48 cycles/hash and 11,181,551 H/s. Pairing the setup stores measured 707.47 cycles/hash and 11,183,528 H/s. Balancing the odd scalar shared rounds measured 707.48 cycles/hash and 11,180,334 H/s. Combining both changes measured 707.62 cycles/hash and 11,177,516 H/s.
+
+Five longer interleaved comparisons used 24 million nonces per run. The reference measured 707.39 cycles/hash and 11,183,492 H/s. Paired setup stores measured 707.47 cycles/hash and 11,188,274 H/s. The candidate reduced one-thread cycles in two of five pairs. Two candidate four-thread samples fell outside the cycle budget.
+
+The incumbent 13-way kernel remained live. The nine-way kernel reached 2.91 IPC. Its two-lane SIMD passes increased cycle cost per hash by about 32% relative to the reference.
+
+The packaged release passed all 48 Python harness tests, the scalar, NEON, and hybrid native tests, and systemd unit verification in a staged install. The rebuilt library matched the benchmark reference and the installed library byte for byte. After the benchmarks, status.json reported an authorized pool connection and 10,993,103 H/s on four workers.
+
 ## 2026-12-10 eighth round
 
 The live 13-way kernel from `df59705` served as the reference. Its native library matched the installed Pi binary. Step A was already complete through merge `6ff2f55` on `test-harness`. The 4 GB Pi 4 reported 3,938,004 kB of usable RAM. The sweep followed the LotteryPi results, the cpuminer comparison, and the agy wider-kernel measurements.
@@ -453,5 +601,75 @@ The two intermediate schedules each improved cycles/hash and four-thread through
 At 24 million nonces, the reference measured 707.36 cycles/hash and 11,185,639 H/s. The selected kernel measured 706.63 cycles/hash and 11,195,562 H/s with 2.660 IPC at both thread counts. It won all five one-thread comparisons and all three four-thread comparisons with valid reference samples. Two reference four-thread samples fell outside the cycle budget.
 
 In the 48-million-nonce throughput check, the median rose from 11,180,971 to 11,194,550 H/s. The selected kernel won all three pairs with valid measurements for both builds. Four reference samples and three candidate samples passed the cycle-budget check.
+
+The packaged release passed all 48 Python harness tests, the scalar, NEON, and hybrid native tests, and systemd unit verification in a staged install. Its generated assembly and rebuilt library matched the timed candidate byte for byte.
+
+## 2026-12-10 ninth round
+
+Step A was already deployed through `6ff2f55` on `test-harness`. The rebuilt reference from `8908e86` matched the installed Pi library. Linux reported 3,938,004 kB of usable RAM. Earlier LotteryPi results, the cpuminer comparison, and the agy wider-kernel measurements guided this round toward the 13-way kernel.
+
+GCC 14.2.0 built the candidates. The sweeps checked for other benchmarks and agy jobs, held the shared benchmark lock, and paused the live miner during timing. One-thread tests ran on core 3 and four-thread tests used all four cores. The performance governor held 2.0 GHz. IPC divides PMU instructions by cycles. Samples outside 98–102% of the nominal core-cycle budget, more than 2 MHz from 2.0 GHz, or with current throttle flags were discarded.
+
+All 49 timed candidates passed `test_sha256d` for the scalar, NEON, and hybrid backends. The Pi skipped the SHA2-extension test. The first terminal pair-load variant exceeded the signed immediate range in the AArch64 assembler. The screening scans used eight or twelve million nonces. The italicized rows use medians from five interleaved comparisons with 24 million nonces per run at each thread count. Two register-placement refinements use medians from three interleaved 16-million-nonce comparisons. Missing four-thread screening measurements were retried at 24 million nonces.
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| *Starting live 13-way kernel (`8908e86`)* | 706.94 | 11,195,852 | 2.659 / 2.660 | Reference |
+| Pair first-hash constants for rounds 7–14 and 16–17 | 709.22 | 11,118,873 | 2.650 / 2.649 | Rejected |
+| Pair first-hash constants for rounds 7–14 | 709.40 | 11,152,274 | 2.650 / 2.648 | Rejected |
+| Pair first-hash constants for rounds 8–13 | 707.99 | 11,182,438 | 2.655 / 2.656 | Rejected |
+| Pair first-hash constants for rounds 16–17 | 708.53 | 11,171,832 | 2.653 / 2.654 | Rejected |
+| *Pair first-hash constants for rounds 25–28 (`89c29e3`)* | 705.71 | 11,212,555 | 2.664 / 2.663 | **Kept** |
+| Pair second-hash constants for rounds 25–28 | 710.74 | 11,124,936 | 2.645 / 2.647 | Rejected |
+| Pair constants for rounds 25–28 in both hashes | 707.73 | 11,185,129 | 2.656 / 2.655 | Rejected |
+| Pair second-hash constants for rounds 58–59, initial build | — | — | — | Rejected at assembly |
+| Pair second-hash constants for rounds 59–60 | 709.40 | 11,155,292 | 2.650 / 2.649 | Rejected |
+| Shared scalar list schedule, 1-round groups, window 8, depth 1, spacing 1, offset 0 | 710.28 | 11,158,720 | 2.647 / 2.649 | Rejected |
+| Shared scalar list schedule, 2-round groups, window 6, depth 1, spacing 1, offset 0 | 709.42 | 11,155,082 | 2.650 / 2.649 | Rejected |
+| Shared scalar list schedule, 2-round groups, window 10, depth 1, spacing 1, offset 0 | 709.38 | 11,119,100 | 2.650 / 2.649 | Rejected |
+| Shared scalar list schedule, 2-round groups, window 10, depth 0, spacing 2, offset 0 | 709.39 | 11,147,224 | 2.650 / 2.650 | Rejected |
+| Shared scalar list schedule, 2-round groups, window 10, depth 2, spacing 1, offset 0 | 709.42 | 11,137,379 | 2.650 / 2.649 | Rejected |
+| Shared scalar list schedule, 2-round groups, window 10, depth 1, spacing 1, offset 1 | 707.11 | 11,192,285 | 2.659 / 2.658 | Rejected |
+| Shared scalar list schedule, 3-round groups, window 10, depth 1, spacing 1, offset 0 | 709.38 | 11,156,538 | 2.650 / 2.649 | Rejected |
+| Shared scalar list schedule, 3-round groups, window 16, depth 1, spacing 1, offset 0 | 709.36 | 11,139,042 | 2.651 / 2.651 | Rejected |
+| Shared scalar list schedule, 4-round groups, window 16, depth 1, spacing 1, offset 0 | 709.38 | 11,162,035 | 2.650 / 2.650 | Rejected |
+| Shared scalar list schedule, 2-round groups, window 14, depth 3, spacing 2, offset 0 | 709.97 | 11,143,532 | 2.648 / 2.647 | Rejected |
+| Shared scalar list schedule, 2-round groups, window 14, depth 1, spacing 0, offset 0 | 707.17 | 11,195,039 | 2.659 / 2.658 | Rejected |
+| Pair sparse message constants in both hashes and early first-hash constants | 711.06 | 11,129,267 | 2.642 / 2.641 | Rejected |
+| Pair expanded NEON constants in shared rounds, even starts | 708.39 | 11,165,814 | 2.652 / 2.651 | Rejected |
+| Pair expanded NEON constants in shared rounds, odd starts | 710.95 | 11,137,666 | 2.642 / 2.643 | Rejected |
+| Pair expanded NEON constants in inline first-hash rounds, even starts | 709.15 | 11,155,468 | 2.649 / 2.647 | Rejected |
+| Pair expanded NEON constants in inline first-hash rounds, odd starts | 711.93 | 11,113,678 | 2.639 / 2.638 | Rejected |
+| Pair expanded NEON constants in inline second-hash rounds, even starts | 707.23 | 11,176,224 | 2.658 / 2.657 | Rejected |
+| Pair expanded NEON constants in inline second-hash rounds, odd starts | 709.52 | 11,126,599 | 2.650 / 2.649 | Rejected |
+| Pair expanded NEON constants in shared and both inline regions, even starts | 709.75 | 11,145,684 | 2.644 / 2.643 | Rejected |
+| Pair expanded NEON constants in shared and both inline regions, odd starts | 711.26 | 11,125,623 | 2.639 / 2.638 | Rejected |
+| Pair expanded NEON constants in shared rounds, even starts, from round 36 | 711.61 | 11,121,330 | 2.641 / 2.640 | Rejected |
+| Pair expanded NEON constants in shared rounds, odd starts, from round 36 | 708.12 | 11,175,817 | 2.654 / 2.653 | Rejected |
+| Pair expanded NEON constants in shared rounds, even starts, with the first message addition before the fold | 710.57 | 11,124,885 | 2.644 / 2.643 | Rejected |
+| Pair expanded NEON constants in shared rounds, odd starts, with the first message addition before the fold | 710.66 | 11,143,815 | 2.643 / 2.644 | Rejected |
+| Pair expanded NEON constants in shared rounds, even starts, with two message instructions before Choose | 709.71 | 11,147,041 | 2.647 / 2.646 | Rejected |
+| Pair expanded NEON constants in shared rounds, odd starts, with two message instructions before Choose | 710.24 | 11,141,119 | 2.645 / 2.644 | Rejected |
+| Pair expanded NEON constants in both inline regions, even starts, with the first message addition before the fold | 710.22 | 11,139,386 | 2.644 / 2.643 | Rejected |
+| Pair expanded NEON constants in both inline regions, odd starts, with two message instructions before Choose | 710.73 | 11,123,990 | 2.643 / 2.642 | Rejected |
+| Pair first-hash constants for rounds 25–26 | 708.48 | 11,171,849 | 2.653 / 2.653 | Rejected |
+| Pair first-hash constants for rounds 27–28 | 709.84 | 11,133,863 | 2.648 / 2.650 | Rejected |
+| Pair first-hash constants for rounds 26–27 | 708.12 | 11,175,916 | 2.655 / 2.654 | Rejected |
+| Pair first-hash constants for rounds 26–29 | 706.79 | 11,153,469 | 2.660 / 2.659 | Rejected |
+| Carry first-hash constants for rounds 26 and 28 in q22 | 705.82 | 11,197,666 | 2.663 / 2.662 | Rejected after confirmation |
+| Carry first-hash constants for rounds 26 and 28 in q23 | 706.52 | 11,197,941 | 2.661 / 2.662 | Rejected |
+| Load first-hash constant pairs before the message sigma | 707.12 | 11,153,968 | 2.658 / 2.657 | Rejected |
+| Load first-hash constant pairs before the sigma and swap destination registers | 707.11 | 11,189,913 | 2.658 / 2.657 | Rejected |
+| Load first-hash constant pairs after the sigma into q23 and q22 | 705.82 | 11,208,285 | 2.663 / 2.662 | Rejected after confirmation |
+| Load second-hash constant pairs before the message sigma | 709.60 | 11,129,536 | 2.649 / 2.647 | Rejected |
+| Load both hashes' constant pairs before the message sigma | 708.04 | 11,173,386 | 2.654 / 2.654 | Rejected |
+| Pair first-hash constants and reschedule rounds 24–28 | 706.05 | 11,204,121 | 2.662 / 2.661 | Rejected |
+| Pair sparse constants in both hashes and schedule second-hash pairs from round 25 | 707.74 | 11,111,982 | 2.656 / 2.655 | Rejected |
+
+The kept kernel pairs the vector constant loads for first-hash rounds 25–26 and 27–28. It holds the second constant in v21 until the following round. The message schedule first writes that register in round 29. The 13-way function remains 46,968 bytes.
+
+The reference measured 706.94 cycles/hash and 11,195,852 H/s. The kept kernel measured 705.71 cycles/hash and 11,212,555 H/s. It won all five one-thread comparisons and the two four-thread comparisons with valid samples from both builds. One reference four-thread sample and two candidate four-thread samples fell outside the cycle budget.
+
+In the 48-million-nonce four-thread check, the reference measured 11,196,821 H/s and the kept kernel measured 11,214,138 H/s. The medians use five reference samples and four candidate samples. The candidate won all four comparisons with two valid samples.
 
 The packaged release passed all 48 Python harness tests, the scalar, NEON, and hybrid native tests, and systemd unit verification in a staged install. Its generated assembly and rebuilt library matched the timed candidate byte for byte.

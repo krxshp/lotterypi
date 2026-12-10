@@ -386,8 +386,18 @@ def gen_wk_p1(r):
             f"add {W_N[8]}.4s, v30.4s, v29.4s", "add v24.4s, v24.4s, v29.4s"]
     if 25 <= r <= 29:
         s = r & 15
-        return v_sig1_3("v29", "v30", "v24", W_N[s - 2]) + [
-            ld_vk_k("q24", r), f"add {W_N[s]}.4s, {W_N[s - 7]}.4s, v29.4s", f"add v24.4s, v24.4s, {W_N[s]}.4s"]
+        # W[13] is first written in round 29, leaving v21 free to carry K[26] or K[28].
+        if r in (25, 27):
+            constants = [f"ldp q24, q21, [x29, #{(KOFF + r) * 16}]"]
+        elif r in (26, 28):
+            constants = []
+        else:
+            constants = [ld_vk_k("q24", r)]
+        wk_reg = "v21" if r in (26, 28) else "v24"
+        return v_sig1_3("v29", "v30", "v24", W_N[s - 2]) + constants + [
+            f"add {W_N[s]}.4s, {W_N[s - 7]}.4s, v29.4s",
+            f"add v24.4s, {wk_reg}.4s, {W_N[s]}.4s",
+        ]
     if r == 30:
         return v_sig1_3("v29", "v30", "v24", W_N[12]) + [
             f"add v29.4s, {W_N[7]}.4s, v29.4s",
