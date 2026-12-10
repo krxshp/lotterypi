@@ -5,16 +5,7 @@ Outputs native/sha256d_aarch64.S containing:
   - sha256d_n4_chunk_aarch64  : 4-way zero-spill software-pipelined NEON scan
   - sha256d_h13_chunk_aarch64 : 13-way (8 NEON + 5 scalar, 6.5 lanes/pass)
                                 dual-issue hybrid scan tuned for Cortex-A72's
-                                3-wide decode, F0/F1+ALU pipes, and 48 KiB L1i:
-                                - Packed ldp-reachable scalar constant tables
-                                  at [sp, #0..247] and [x30, #-256..-4]
-                                - Permanently free w28 in the hot loop for
-                                  1-uop `ldp w25, w28` round-constant pair loads
-                                - Reordered .Lvk / VCTX layouts unlocking all
-                                  23 `ldp q` vector constant-pair loads
-                                - Packed (target_top, hit_mask) `ldp` checks,
-                                  M-pipe burst spreading, non-adjacent SRI
-                                  mixing, and batch_k=16 macro-batching
+                                48 KiB 3-way L1i cache
 """
 
 from pathlib import Path
@@ -38,8 +29,6 @@ K = [
     0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ]
 
-# Placed at offset 0..512 of .Lvk_sha256d so all adjacent pairs sit within
-# AArch64 `ldp qA, qB` signed immediate range (-1024..+1008).
 EXTRAS = [
     ("P1_K15_640",   (K[15] + 640) & 0xffffffff),
     ("BIT31",        0x80000000),
@@ -66,17 +55,16 @@ EXTRAS = [
     ("P2_K22_256",   (K[22] + 256) & 0xffffffff),
     ("SIGMA0_80",    0x11002000),
     ("P2_K23_S0",    (K[23] + 0x11002000) & 0xffffffff),
-    ("BIT31_P2",     0x80000000),
     ("P2_K24_80",    (K[24] + 0x80000000) & 0xffffffff),
     ("SIGMA0_256",   0x00400022),
     ("P2_K30_S0",    (K[30] + 0x00400022) & 0xffffffff),
-    ("C256_P2",      256),
     ("P2_K31_256",   (K[31] + 256) & 0xffffffff),
     ("P2_K60_H7",    0xec9fcd13),
     ("P2_R1_BC_XOR", 0xd16e48e2),
+    ("P2_R1_BC_AND", 0x2a01a605),
+    ("P2_R1_FG_XOR", 0xca0b3af3),
 ]
-EIDX = {name: i for i, (name, _) in enumerate(EXTRAS)}
-KOFF = len(EXTRAS)
+EIDX = {name: 64 + i for i, (name, _) in enumerate(EXTRAS)}
 
 # Byte offsets into struct sha256d_midstate_ctx (checked via _Static_assert in C).
 CTX = {
@@ -90,100 +78,18 @@ CTX = {
     "w31_base": 136, "w32_base": 140, "w31_k31": 144, "w32_k32": 148,
 }
 
-# Reordered so every (base, base+K) vector pair is adjacent for `ldp q30, q24`.
 VCTX_FIELDS = [
     ("r3_a_base", 64), ("r3_e_base", 68),
     ("s3_0", 32), ("s3_1", 36), ("s3_2", 40), ("s3_4", 48), ("s3_5", 52),
     ("r4_hk", 72), ("r5_hk", 76), ("r6_hk", 80), ("r4_bc_xor", 84),
-    ("w16_k16", 112), ("w17_k17", 116),
-    ("w18_base", 104), ("w18_k18", 120),
-    ("w19_base", 108), ("w19_k19", 124),
-    ("w16", 96),       ("w16_k23", 128),
-    ("w17", 100),      ("w17_k24", 132),
-    ("w31_base", 136), ("w31_k31", 144),
-    ("w32_base", 140), ("w32_k32", 148),
+    ("w16", 96), ("w17", 100), ("w18_base", 104), ("w19_base", 108),
+    ("w16_k16", 112), ("w17_k17", 116), ("w18_k18", 120), ("w19_k19", 124),
+    ("w16_k23", 128), ("w17_k24", 132),
+    ("w31_base", 136), ("w32_base", 140), ("w31_k31", 144), ("w32_k32", 148),
     ("mid0", 0), ("mid1", 4), ("mid2", 8), ("mid3", 12),
     ("mid4", 16), ("mid5", 20), ("mid6", 24), ("mid7", 28),
 ]
 VCTX = {name: i * 16 for i, (name, _) in enumerate(VCTX_FIELDS)}
-
-# Packed scalar constant tables for 1-uop `ldp wA, wB` loads:
-#   Region A at [sp, #0..247]   (62 words; [sp, #248] = target_top, [sp, #252] = hit_mask)
-#   Region B at [x30, #-256..-4] (64 words; all midstate CTX + P1/P2 init & sparse pairs)
-SP_WORDS = (
-    [("K", r) for r in range(32, 64)]  # 0..124
-    + [("E", "P2_R1_HK"), ("E", "P2_R2_HK"), ("E", "P2_R3_HK"),
-       ("K", 4), ("K", 5), ("K", 6), ("K", 7), ("E", "P2_K8_W8"),
-       ("K", 9), ("K", 10), ("K", 11), ("K", 12), ("K", 13), ("K", 14),
-       ("E", "P2_K15_W15"), ("K", 16)]  # 128..188
-    + [("K", 18), ("K", 19), ("K", 20), ("K", 21),
-       ("E", "P2_K22_256"), ("E", "P2_K24_80"),
-       ("K", 25), ("K", 26), ("K", 27), ("K", 28), ("K", 29),
-       ("E", "P2_K31_256")]  # 192..236
-    + [("E", "SIGMA0_256"), ("E", "P2_K30_S0")]  # 240..244
-)
-assert len(SP_WORDS) == 62
-
-X30_WORDS = (
-    # P1 init (-256..-228)
-    [("C", CTX["r3_a_base"]), ("C", CTX["r3_e_base"]),
-     ("C", CTX["state3"] + 0), ("C", CTX["state3"] + 4),
-     ("C", CTX["state3"] + 8), ("C", CTX["r4_bc_xor"]),
-     ("C", CTX["state3"] + 16), ("C", CTX["state3"] + 20)]
-    # P1 mid[0..7] (-224..-196)
-    + [("C", i * 4) for i in range(8)]
-    # P1 r=4..17 (-192..-140)
-    + [("C", CTX["r4_hk"]), ("C", CTX["r5_hk"]), ("C", CTX["r6_hk"]),
-       ("K", 7), ("K", 8), ("K", 9), ("K", 10), ("K", 11), ("K", 12), ("K", 13), ("K", 14),
-       ("E", "P1_K15_640"), ("C", CTX["w16_k16"]), ("C", CTX["w17_k17"])]
-    # P1 sparse pairs (-136..-84)
-    + [("C", CTX["w18_base"]), ("C", CTX["w18_k18"]),
-       ("C", CTX["w19_base"]), ("C", CTX["w19_k19"]),
-       ("C", CTX["w16"]),      ("C", CTX["w16_k23"]),
-       ("C", CTX["w17"]),      ("C", CTX["w17_k24"]),
-       ("E", "SIGMA0_640"),    ("E", "P1_K30_S0"),
-       ("C", CTX["w31_base"]), ("C", CTX["w31_k31"]),
-       ("C", CTX["w32_base"]), ("C", CTX["w32_k32"])]
-    # P1 r=20..29 extras (-80..-52)
-    + [("E", "P1_K20_80"), ("K", 21), ("E", "P1_K22_640"),
-       ("K", 25), ("K", 26), ("K", 27), ("K", 28), ("K", 29)]
-    # P2 init (-48..-20)
-    + [("E", "P2_R0_A"), ("E", "P2_R0_E"),
-       ("E", "H0"), ("E", "H1"),
-       ("E", "H2"), ("E", "P2_R1_BC_XOR"),
-       ("E", "H4"), ("E", "H5")]
-    # P2 sparse pairs (-16..-4)
-    + [("E", "SIGMA1_256"), ("E", "P2_K17_S1"),
-       ("E", "SIGMA0_80"),  ("E", "P2_K23_S0")]
-)
-assert len(X30_WORDS) == 64
-
-SP_K32 = 0
-SP_P2_R1 = 128
-SP_P2_R18 = 192
-SP_P2_S0_256 = 240
-TTOP_OFF = 248
-HMASK_OFF = 252
-S_STEP_OFF = 312
-
-X30_P1_INIT = -256
-X30_MID     = -224
-X30_P1_R4   = -192
-X30_W18     = -136
-X30_W19     = -128
-X30_W16_23  = -120
-X30_W17_24  = -112
-X30_P1_R30  = -104
-X30_W31     = -96
-X30_W32     = -88
-X30_P1_R20  = -80
-X30_P2_INIT = -48
-X30_P2_R17  = -16
-X30_P2_R23  = -8
-
-X30_BASE = 672
-SAVE_BASE = 1200
-BUF_BASE = 1360
 
 W_N = [f"v{8 + i}" for i in range(16)]
 
@@ -192,12 +98,8 @@ def rot(st):
     return [st[7], st[0], st[1], st[2], st[3], st[4], st[5], st[6]]
 
 
-def ld_vk_e(qreg, name):
-    return f"ldr {qreg}, [x29, #{EIDX[name] * 16}]"
-
-
-def ld_vk_k(qreg, r):
-    return f"ldr {qreg}, [x29, #{(KOFF + r) * 16}]"
+def ld_vk(qreg, idx):
+    return f"ldr {qreg}, [x29, #{idx * 16}]"
 
 
 def ld_vctx(qreg, name):
@@ -205,7 +107,7 @@ def ld_vctx(qreg, name):
 
 
 def is_shift(ins):
-    return ins.split()[0] in ("shl", "ushr", "sri")
+    return ins.split()[0] in ("shl", "ushr", "usra")
 
 
 def smart_mix(r_ins, w_ins):
@@ -218,9 +120,11 @@ def smart_mix(r_ins, w_ins):
     last_shift = False
     while i < nr or j < nw:
         if i >= nr:
-            res.append(w_ins[j]); j += 1
+            res.append(w_ins[j])
+            j += 1
         elif j >= nw:
-            res.append(r_ins[i]); i += 1
+            res.append(r_ins[i])
+            i += 1
         else:
             rs, ws = is_shift(r_ins[i]), is_shift(w_ins[j])
             if last_shift:
@@ -228,43 +132,13 @@ def smart_mix(r_ins, w_ins):
             else:
                 pick_r = True if (rs and not ws) else (False if (not rs and ws) else (i * nw <= j * nr))
             if pick_r:
-                res.append(r_ins[i]); last_shift = rs; i += 1
+                res.append(r_ins[i])
+                last_shift = rs
+                i += 1
             else:
-                res.append(w_ins[j]); last_shift = ws; j += 1
-    return res
-
-
-def smart_mix_no_sri_pair(r_ins, w_ins):
-    """Alternate shift and ALU vector ops while avoiding adjacent SRI instructions."""
-    if not w_ins:
-        return r_ins
-    res = []
-    i = j = 0
-    nr, nw = len(r_ins), len(w_ins)
-    last_op = ""
-    while i < nr or j < nw:
-        if i >= nr:
-            res.append(w_ins[j]); last_op = w_ins[j].split()[0]; j += 1
-        elif j >= nw:
-            res.append(r_ins[i]); last_op = r_ins[i].split()[0]; i += 1
-        else:
-            ro, wo = r_ins[i].split()[0], w_ins[j].split()[0]
-            rs = ro in ("shl", "ushr", "sri")
-            ws = wo in ("shl", "ushr", "sri")
-            if last_op == "sri":
-                if not rs and ws: pick_r = True
-                elif rs and not ws: pick_r = False
-                elif ro != "sri" and wo == "sri": pick_r = True
-                elif ro == "sri" and wo != "sri": pick_r = False
-                else: pick_r = (i * nw <= j * nr)
-            elif last_op in ("shl", "ushr"):
-                pick_r = True if (not rs and ws) else (False if (rs and not ws) else (i * nw <= j * nr))
-            else:
-                pick_r = True if (rs and not ws) else (False if (not rs and ws) else (i * nw <= j * nr))
-            if pick_r:
-                res.append(r_ins[i]); last_op = ro; i += 1
-            else:
-                res.append(w_ins[j]); last_op = wo; j += 1
+                res.append(w_ins[j])
+                last_shift = ws
+                j += 1
     return res
 
 
@@ -279,19 +153,24 @@ def interleave(n_ins, s_ins):
     nn, ns = len(n_ins), len(s_ins)
     while i < nn or j < ns:
         if i < nn and (j >= ns or i * ns <= j * nn):
-            res.append(n_ins[i]); i += 1
+            res.append(n_ins[i])
+            i += 1
         else:
-            res.append(s_ins[j]); j += 1
+            res.append(s_ins[j])
+            j += 1
     return res
 
 
+# Each rotate adds the disjoint halves (x << (32 - n)) and (x >> n).
+# On Cortex-A72, USRA.4S issues once per cycle on F1. SRI.4S issues
+# once every two cycles on that pipe.
 def v_sig0_3(dst, t1, t2, x):
     return [
         f"shl {dst}.4s, {x}.4s, #25",
         f"shl {t1}.4s, {x}.4s, #14",
         f"ushr {t2}.4s, {x}.4s, #3",
-        f"sri {dst}.4s, {x}.4s, #7",
-        f"sri {t1}.4s, {x}.4s, #18",
+        f"usra {dst}.4s, {x}.4s, #7",
+        f"usra {t1}.4s, {x}.4s, #18",
         f"eor {dst}.16b, {dst}.16b, {t2}.16b",
         f"eor {dst}.16b, {dst}.16b, {t1}.16b",
     ]
@@ -302,8 +181,8 @@ def v_sig1_3(dst, t1, t2, x):
         f"shl {dst}.4s, {x}.4s, #15",
         f"shl {t1}.4s, {x}.4s, #13",
         f"ushr {t2}.4s, {x}.4s, #10",
-        f"sri {dst}.4s, {x}.4s, #17",
-        f"sri {t1}.4s, {x}.4s, #19",
+        f"usra {dst}.4s, {x}.4s, #17",
+        f"usra {t1}.4s, {x}.4s, #19",
         f"eor {dst}.16b, {dst}.16b, {t2}.16b",
         f"eor {dst}.16b, {dst}.16b, {t1}.16b",
     ]
@@ -314,67 +193,74 @@ def gen_wk_p1(r):
     if r == 4: return [ld_vctx("q24", "r4_hk")]
     if r == 5: return [ld_vctx("q24", "r5_hk")]
     if r == 6: return [ld_vctx("q24", "r6_hk")]
-    if 7 <= r <= 14: return [ld_vk_k("q24", r)]
-    if r == 15: return [ld_vk_e("q24", "P1_K15_640")]
+    if 7 <= r <= 14: return [ld_vk("q24", r)]
+    if r == 15: return [ld_vk("q24", EIDX["P1_K15_640"])]
     if r == 16: return [ld_vctx("q24", "w16_k16")]
     if r == 17: return [ld_vctx("q24", "w17_k17")]
     if r == 18:
-        return v_sig0_3("v29", "v30", "v24", W_N[3]) + [
-            f"ldp q30, q24, [x30, #{VCTX['w18_base']}]",
-            f"add {W_N[2]}.4s, v30.4s, v29.4s", "add v24.4s, v24.4s, v29.4s"]
+        ins = v_sig0_3("v29", "v30", "v24", W_N[3])
+        ins += [ld_vctx("q30", "w18_base"), ld_vctx("q24", "w18_k18"),
+                f"add {W_N[2]}.4s, v30.4s, v29.4s", "add v24.4s, v24.4s, v29.4s"]
+        return ins
     if r == 19:
-        return [f"ldp q30, q24, [x30, #{VCTX['w19_base']}]",
+        return [ld_vctx("q24", "w19_k19"), ld_vctx("q30", "w19_base"),
                 f"add v24.4s, v24.4s, {W_N[3]}.4s", f"add {W_N[3]}.4s, v30.4s, {W_N[3]}.4s"]
     if r == 20:
-        return v_sig1_3("v29", "v30", "v24", W_N[2]) + [
-            f"ldp q30, q24, [x29, #{EIDX['BIT31'] * 16}]",
-            f"add {W_N[4]}.4s, v30.4s, v29.4s", "add v24.4s, v24.4s, v29.4s"]
+        ins = v_sig1_3("v29", "v30", "v24", W_N[2])
+        ins += [ld_vk("q30", EIDX["BIT31"]), ld_vk("q24", EIDX["P1_K20_80"]),
+                f"add {W_N[4]}.4s, v30.4s, v29.4s", "add v24.4s, v24.4s, v29.4s"]
+        return ins
     if r == 21:
-        return v_sig1_3(W_N[5], "v29", "v30", W_N[3]) + [
-            ld_vk_k("q24", 21), f"add v24.4s, v24.4s, {W_N[5]}.4s"]
+        ins = v_sig1_3(W_N[5], "v29", "v30", W_N[3])
+        ins += [ld_vk("q24", 21), f"add v24.4s, v24.4s, {W_N[5]}.4s"]
+        return ins
     if r == 22:
-        return v_sig1_3("v29", "v30", "v24", W_N[4]) + [
-            f"ldp q30, q24, [x29, #{EIDX['C640'] * 16}]",
-            f"add {W_N[6]}.4s, v30.4s, v29.4s", "add v24.4s, v24.4s, v29.4s"]
+        ins = v_sig1_3("v29", "v30", "v24", W_N[4])
+        ins += [ld_vk("q30", EIDX["C640"]), ld_vk("q24", EIDX["P1_K22_640"]),
+                f"add {W_N[6]}.4s, v30.4s, v29.4s", "add v24.4s, v24.4s, v29.4s"]
+        return ins
     if r == 23:
-        return v_sig1_3("v29", "v30", "v24", W_N[5]) + [
-            f"ldp q30, q24, [x30, #{VCTX['w16']}]",
-            f"add {W_N[7]}.4s, v30.4s, v29.4s", "add v24.4s, v24.4s, v29.4s"]
+        ins = v_sig1_3("v29", "v30", "v24", W_N[5])
+        ins += [ld_vctx("q30", "w16"), ld_vctx("q24", "w16_k23"),
+                f"add {W_N[7]}.4s, v30.4s, v29.4s", "add v24.4s, v24.4s, v29.4s"]
+        return ins
     if r == 24:
-        return v_sig1_3("v29", "v30", "v24", W_N[6]) + [
-            f"ldp q30, q24, [x30, #{VCTX['w17']}]",
-            f"add {W_N[8]}.4s, v30.4s, v29.4s", "add v24.4s, v24.4s, v29.4s"]
+        ins = v_sig1_3("v29", "v30", "v24", W_N[6])
+        ins += [ld_vctx("q30", "w17"), ld_vctx("q24", "w17_k24"),
+                f"add {W_N[8]}.4s, v30.4s, v29.4s", "add v24.4s, v24.4s, v29.4s"]
+        return ins
     if 25 <= r <= 29:
         s = r & 15
-        return v_sig1_3("v29", "v30", "v24", W_N[s - 2]) + [
-            ld_vk_k("q24", r), f"add {W_N[s]}.4s, {W_N[s - 7]}.4s, v29.4s", f"add v24.4s, v24.4s, {W_N[s]}.4s"]
+        ins = v_sig1_3("v29", "v30", "v24", W_N[s - 2])
+        ins += [ld_vk("q24", r), f"add {W_N[s]}.4s, {W_N[s - 7]}.4s, v29.4s", f"add v24.4s, v24.4s, {W_N[s]}.4s"]
+        return ins
     if r == 30:
-        return v_sig1_3("v29", "v30", "v24", W_N[12]) + [
-            f"add v29.4s, {W_N[7]}.4s, v29.4s",
-            f"ldp q30, q24, [x29, #{EIDX['SIGMA0_640'] * 16}]",
-            f"add {W_N[14]}.4s, v30.4s, v29.4s", "add v24.4s, v24.4s, v29.4s"]
+        ins = v_sig1_3("v29", "v30", "v24", W_N[12])
+        ins += [f"add v29.4s, {W_N[7]}.4s, v29.4s", ld_vk("q30", EIDX["SIGMA0_640"]), ld_vk("q24", EIDX["P1_K30_S0"]),
+                f"add {W_N[14]}.4s, v30.4s, v29.4s", "add v24.4s, v24.4s, v29.4s"]
+        return ins
     if r == 31:
-        return v_sig1_3("v29", "v30", "v24", W_N[13]) + [
-            f"add v29.4s, {W_N[8]}.4s, v29.4s",
-            f"ldp q30, q24, [x30, #{VCTX['w31_base']}]",
-            f"add {W_N[15]}.4s, v30.4s, v29.4s", "add v24.4s, v24.4s, v29.4s"]
+        ins = v_sig1_3("v29", "v30", "v24", W_N[13])
+        ins += [f"add v29.4s, {W_N[8]}.4s, v29.4s", ld_vctx("q30", "w31_base"), ld_vctx("q24", "w31_k31"),
+                f"add {W_N[15]}.4s, v30.4s, v29.4s", "add v24.4s, v24.4s, v29.4s"]
+        return ins
     if r == 32:
-        return v_sig1_3("v29", "v30", "v24", W_N[14]) + [
-            f"add v29.4s, {W_N[9]}.4s, v29.4s",
-            f"ldp q30, q24, [x30, #{VCTX['w32_base']}]",
-            f"add {W_N[0]}.4s, v30.4s, v29.4s", "add v24.4s, v24.4s, v29.4s"]
+        ins = v_sig1_3("v29", "v30", "v24", W_N[14])
+        ins += [f"add v29.4s, {W_N[9]}.4s, v29.4s", ld_vctx("q30", "w32_base"), ld_vctx("q24", "w32_k32"),
+                f"add {W_N[0]}.4s, v30.4s, v29.4s", "add v24.4s, v24.4s, v29.4s"]
+        return ins
     s = r & 15
     ws, w1, w9, w14 = W_N[s], W_N[(s + 1) & 15], W_N[(s + 9) & 15], W_N[(s + 14) & 15]
     ins = [ld_vctx("q9", "w17")] if r == 33 else []
     ins += [
         f"add {ws}.4s, {ws}.4s, {w9}.4s",
         f"shl v29.4s, {w1}.4s, #25", f"shl v30.4s, {w1}.4s, #14", f"ushr v24.4s, {w1}.4s, #3",
-        f"sri v29.4s, {w1}.4s, #7",  f"sri v30.4s, {w1}.4s, #18",
+        f"usra v29.4s, {w1}.4s, #7",  f"usra v30.4s, {w1}.4s, #18",
         "eor v29.16b, v29.16b, v24.16b", f"shl v24.4s, {w14}.4s, #15",
         "eor v29.16b, v29.16b, v30.16b", f"shl v30.4s, {w14}.4s, #13",
         f"add {ws}.4s, {ws}.4s, v29.4s", f"ushr v29.4s, {w14}.4s, #10",
-        f"sri v24.4s, {w14}.4s, #17", f"sri v30.4s, {w14}.4s, #19",
-        "eor v24.16b, v24.16b, v29.16b", ld_vk_k("q29", r),
+        f"usra v24.4s, {w14}.4s, #17", f"usra v30.4s, {w14}.4s, #19",
+        "eor v24.16b, v24.16b, v29.16b", ld_vk("q29", r),
         "eor v24.16b, v24.16b, v30.16b", f"add {ws}.4s, {ws}.4s, v24.4s",
         f"add v24.4s, v29.4s, {ws}.4s",
     ]
@@ -383,70 +269,76 @@ def gen_wk_p1(r):
 
 def gen_wk_p2(r):
     """Compute Pass 2 W[r&15] and leave wk in v24 (clobbers v24, v29, v30)."""
-    if r == 1: return [ld_vk_e("q24", "P2_R1_HK"), f"add v24.4s, v24.4s, {W_N[1]}.4s"]
-    if r == 2: return [ld_vk_e("q24", "P2_R2_HK"), f"add v24.4s, v24.4s, {W_N[2]}.4s"]
-    if r == 3: return [ld_vk_e("q24", "P2_R3_HK"), f"add v24.4s, v24.4s, {W_N[3]}.4s"]
-    if 4 <= r <= 7: return [ld_vk_k("q24", r), f"add v24.4s, v24.4s, {W_N[r]}.4s"]
-    if r == 8: return [ld_vk_e("q24", "P2_K8_W8")]
-    if 9 <= r <= 14: return [ld_vk_k("q24", r)]
-    if r == 15: return [ld_vk_e("q24", "P2_K15_W15")]
+    if r == 1: return [ld_vk("q24", EIDX["P2_R1_HK"]), f"add v24.4s, v24.4s, {W_N[1]}.4s"]
+    if r == 2: return [ld_vk("q24", EIDX["P2_R2_HK"]), f"add v24.4s, v24.4s, {W_N[2]}.4s"]
+    if r == 3: return [ld_vk("q24", EIDX["P2_R3_HK"]), f"add v24.4s, v24.4s, {W_N[3]}.4s"]
+    if 4 <= r <= 7: return [ld_vk("q24", r), f"add v24.4s, v24.4s, {W_N[r]}.4s"]
+    if r == 8: return [ld_vk("q24", EIDX["P2_K8_W8"])]
+    if 9 <= r <= 14: return [ld_vk("q24", r)]
+    if r == 15: return [ld_vk("q24", EIDX["P2_K15_W15"])]
     if r == 16:
-        return v_sig0_3("v29", "v30", "v24", W_N[1]) + [
-            ld_vk_k("q24", 16), f"add {W_N[0]}.4s, {W_N[0]}.4s, v29.4s", f"add v24.4s, v24.4s, {W_N[0]}.4s"]
+        ins = v_sig0_3("v29", "v30", "v24", W_N[1])
+        ins += [ld_vk("q24", 16), f"add {W_N[0]}.4s, {W_N[0]}.4s, v29.4s", f"add v24.4s, v24.4s, {W_N[0]}.4s"]
+        return ins
     if r == 17:
-        return v_sig0_3("v29", "v30", "v24", W_N[2]) + [
-            f"add v29.4s, {W_N[1]}.4s, v29.4s",
-            f"ldp q30, q24, [x29, #{EIDX['SIGMA1_256'] * 16}]",
-            f"add {W_N[1]}.4s, v29.4s, v30.4s", "add v24.4s, v29.4s, v24.4s"]
+        ins = v_sig0_3("v29", "v30", "v24", W_N[2])
+        ins += [f"add v29.4s, {W_N[1]}.4s, v29.4s", ld_vk("q30", EIDX["SIGMA1_256"]), ld_vk("q24", EIDX["P2_K17_S1"]),
+                f"add {W_N[1]}.4s, v29.4s, v30.4s", "add v24.4s, v29.4s, v24.4s"]
+        return ins
     if 18 <= r <= 21:
         s = r & 15
-        return v_sig0_3("v29", "v30", "v24", W_N[s + 1]) + [f"add {W_N[s]}.4s, {W_N[s]}.4s, v29.4s"] + \
-            v_sig1_3("v29", "v30", "v24", W_N[s - 2]) + [
-            ld_vk_k("q24", r), f"add {W_N[s]}.4s, {W_N[s]}.4s, v29.4s", f"add v24.4s, v24.4s, {W_N[s]}.4s"]
+        ins = v_sig0_3("v29", "v30", "v24", W_N[s + 1])
+        ins += [f"add {W_N[s]}.4s, {W_N[s]}.4s, v29.4s"]
+        ins += v_sig1_3("v29", "v30", "v24", W_N[s - 2])
+        ins += [ld_vk("q24", r), f"add {W_N[s]}.4s, {W_N[s]}.4s, v29.4s", f"add v24.4s, v24.4s, {W_N[s]}.4s"]
+        return ins
     if r == 22:
-        return v_sig0_3("v29", "v30", "v24", W_N[7]) + [f"add {W_N[6]}.4s, {W_N[6]}.4s, v29.4s"] + \
-            v_sig1_3("v29", "v30", "v24", W_N[4]) + [
-            f"add v29.4s, {W_N[6]}.4s, v29.4s",
-            f"ldp q30, q24, [x29, #{EIDX['C256'] * 16}]",
-            f"add {W_N[6]}.4s, v29.4s, v30.4s", "add v24.4s, v29.4s, v24.4s"]
+        ins = v_sig0_3("v29", "v30", "v24", W_N[7])
+        ins += [f"add {W_N[6]}.4s, {W_N[6]}.4s, v29.4s"]
+        ins += v_sig1_3("v29", "v30", "v24", W_N[4])
+        ins += [f"add v29.4s, {W_N[6]}.4s, v29.4s", ld_vk("q30", EIDX["C256"]), ld_vk("q24", EIDX["P2_K22_256"]),
+                f"add {W_N[6]}.4s, v29.4s, v30.4s", "add v24.4s, v29.4s, v24.4s"]
+        return ins
     if r == 23:
-        return [f"add {W_N[7]}.4s, {W_N[7]}.4s, {W_N[0]}.4s"] + \
-            v_sig1_3("v29", "v30", "v24", W_N[5]) + [
-            f"add v29.4s, {W_N[7]}.4s, v29.4s",
-            f"ldp q30, q24, [x29, #{EIDX['SIGMA0_80'] * 16}]",
-            f"add {W_N[7]}.4s, v29.4s, v30.4s", "add v24.4s, v29.4s, v24.4s"]
+        ins = [f"add {W_N[7]}.4s, {W_N[7]}.4s, {W_N[0]}.4s"]
+        ins += v_sig1_3("v29", "v30", "v24", W_N[5])
+        ins += [f"add v29.4s, {W_N[7]}.4s, v29.4s", ld_vk("q30", EIDX["SIGMA0_80"]), ld_vk("q24", EIDX["P2_K23_S0"]),
+                f"add {W_N[7]}.4s, v29.4s, v30.4s", "add v24.4s, v29.4s, v24.4s"]
+        return ins
     if r == 24:
-        return v_sig1_3("v29", "v30", "v24", W_N[6]) + [
-            f"add v29.4s, {W_N[1]}.4s, v29.4s",
-            f"ldp q30, q24, [x29, #{EIDX['BIT31_P2'] * 16}]",
-            f"add {W_N[8]}.4s, v29.4s, v30.4s", "add v24.4s, v29.4s, v24.4s"]
+        ins = v_sig1_3("v29", "v30", "v24", W_N[6])
+        ins += [f"add v29.4s, {W_N[1]}.4s, v29.4s", ld_vk("q30", EIDX["BIT31"]), ld_vk("q24", EIDX["P2_K24_80"]),
+                f"add {W_N[8]}.4s, v29.4s, v30.4s", "add v24.4s, v29.4s, v24.4s"]
+        return ins
     if 25 <= r <= 29:
         s = r & 15
-        return v_sig1_3("v29", "v30", "v24", W_N[s - 2]) + [
-            ld_vk_k("q24", r), f"add {W_N[s]}.4s, {W_N[s - 7]}.4s, v29.4s", f"add v24.4s, v24.4s, {W_N[s]}.4s"]
+        ins = v_sig1_3("v29", "v30", "v24", W_N[s - 2])
+        ins += [ld_vk("q24", r), f"add {W_N[s]}.4s, {W_N[s - 7]}.4s, v29.4s", f"add v24.4s, v24.4s, {W_N[s]}.4s"]
+        return ins
     if r == 30:
-        return v_sig1_3("v29", "v30", "v24", W_N[12]) + [
-            f"add v29.4s, {W_N[7]}.4s, v29.4s",
-            f"ldp q30, q24, [x29, #{EIDX['SIGMA0_256'] * 16}]",
-            f"add {W_N[14]}.4s, v29.4s, v30.4s", "add v24.4s, v29.4s, v24.4s"]
+        ins = v_sig1_3("v29", "v30", "v24", W_N[12])
+        ins += [f"add v29.4s, {W_N[7]}.4s, v29.4s", ld_vk("q30", EIDX["SIGMA0_256"]), ld_vk("q24", EIDX["P2_K30_S0"]),
+                f"add {W_N[14]}.4s, v29.4s, v30.4s", "add v24.4s, v29.4s, v24.4s"]
+        return ins
     if r == 31:
-        return v_sig0_3("v29", "v30", "v24", W_N[0]) + [f"add {W_N[15]}.4s, {W_N[8]}.4s, v29.4s"] + \
-            v_sig1_3("v29", "v30", "v24", W_N[13]) + [
-            f"add v29.4s, {W_N[15]}.4s, v29.4s",
-            f"ldp q30, q24, [x29, #{EIDX['C256_P2'] * 16}]",
-            f"add {W_N[15]}.4s, v29.4s, v30.4s", "add v24.4s, v29.4s, v24.4s"]
+        ins = v_sig0_3("v29", "v30", "v24", W_N[0])
+        ins += [f"add {W_N[15]}.4s, {W_N[8]}.4s, v29.4s"]
+        ins += v_sig1_3("v29", "v30", "v24", W_N[13])
+        ins += [f"add v29.4s, {W_N[15]}.4s, v29.4s", ld_vk("q30", EIDX["C256"]), ld_vk("q24", EIDX["P2_K31_256"]),
+                f"add {W_N[15]}.4s, v29.4s, v30.4s", "add v24.4s, v29.4s, v24.4s"]
+        return ins
     s = r & 15
     ws, w1, w9, w14 = W_N[s], W_N[(s + 1) & 15], W_N[(s + 9) & 15], W_N[(s + 14) & 15]
-    k_ldr = ld_vk_e("q29", "P2_K60_H7") if r == 60 else ld_vk_k("q29", r)
+    kidx = EIDX["P2_K60_H7"] if r == 60 else r
     return [
         f"add {ws}.4s, {ws}.4s, {w9}.4s",
         f"shl v29.4s, {w1}.4s, #25", f"shl v30.4s, {w1}.4s, #14", f"ushr v24.4s, {w1}.4s, #3",
-        f"sri v29.4s, {w1}.4s, #7",  f"sri v30.4s, {w1}.4s, #18",
+        f"usra v29.4s, {w1}.4s, #7",  f"usra v30.4s, {w1}.4s, #18",
         "eor v29.16b, v29.16b, v24.16b", f"shl v24.4s, {w14}.4s, #15",
         "eor v29.16b, v29.16b, v30.16b", f"shl v30.4s, {w14}.4s, #13",
         f"add {ws}.4s, {ws}.4s, v29.4s", f"ushr v29.4s, {w14}.4s, #10",
-        f"sri v24.4s, {w14}.4s, #17", f"sri v30.4s, {w14}.4s, #19",
-        "eor v24.16b, v24.16b, v29.16b", k_ldr,
+        f"usra v24.4s, {w14}.4s, #17", f"usra v30.4s, {w14}.4s, #19",
+        "eor v24.16b, v24.16b, v29.16b", ld_vk("q29", kidx),
         "eor v24.16b, v24.16b, v30.16b", f"add {ws}.4s, {ws}.4s, v24.4s",
         f"add v24.4s, v29.4s, {ws}.4s",
     ]
@@ -460,8 +352,8 @@ def gen_v_round(st, fast_lat=False, hk_ready=False, bcx_ldr=None, e_only=False):
             f"shl v25.4s, {e}.4s, #26", f"mov v31.16b, {e}.16b",
             f"shl v26.4s, {e}.4s, #21", f"bsl v31.16b, {f}.16b, {g_}.16b",
             f"shl v27.4s, {e}.4s, #7",  f"add {h}.4s, {h}.4s, v31.4s",
-            f"sri v25.4s, {e}.4s, #6",  f"sri v26.4s, {e}.4s, #11",
-            f"sri v27.4s, {e}.4s, #25", "eor v25.16b, v25.16b, v26.16b",
+            f"usra v25.4s, {e}.4s, #6",  f"usra v26.4s, {e}.4s, #11",
+            f"usra v27.4s, {e}.4s, #25", "eor v25.16b, v25.16b, v26.16b",
             "eor v25.16b, v25.16b, v27.16b", f"add {h}.4s, {h}.4s, v25.4s",
             f"add {d}.4s, {d}.4s, {h}.4s",
         ]
@@ -472,15 +364,15 @@ def gen_v_round(st, fast_lat=False, hk_ready=False, bcx_ldr=None, e_only=False):
             f"shl v25.4s, {e}.4s, #26", f"mov v31.16b, {e}.16b",
             f"shl v26.4s, {e}.4s, #21", f"bsl v31.16b, {f}.16b, {g_}.16b",
             f"shl v27.4s, {e}.4s, #7",  f"add {h}.4s, {h}.4s, v31.4s",
-            f"sri v25.4s, {e}.4s, #6",  bcx_op,
-            f"sri v26.4s, {e}.4s, #11", f"add {d}.4s, {d}.4s, {h}.4s",
-            f"sri v27.4s, {e}.4s, #25", f"bsl v31.16b, {a}.16b, {b}.16b",
+            f"usra v25.4s, {e}.4s, #6",  bcx_op,
+            f"usra v26.4s, {e}.4s, #11", f"add {d}.4s, {d}.4s, {h}.4s",
+            f"usra v27.4s, {e}.4s, #25", f"bsl v31.16b, {a}.16b, {b}.16b",
             f"shl v28.4s, {a}.4s, #30", "eor v25.16b, v25.16b, v26.16b",
             f"add {h}.4s, {h}.4s, v31.4s", f"shl v26.4s, {a}.4s, #19",
             "eor v25.16b, v25.16b, v27.16b", f"shl v27.4s, {a}.4s, #10",
-            f"add {d}.4s, {d}.4s, v25.4s", f"sri v28.4s, {a}.4s, #2",
-            f"add {h}.4s, {h}.4s, v25.4s", f"sri v26.4s, {a}.4s, #13",
-            f"sri v27.4s, {a}.4s, #22", "eor v28.16b, v28.16b, v26.16b",
+            f"add {d}.4s, {d}.4s, v25.4s", f"usra v28.4s, {a}.4s, #2",
+            f"add {h}.4s, {h}.4s, v25.4s", f"usra v26.4s, {a}.4s, #13",
+            f"usra v27.4s, {a}.4s, #22", "eor v28.16b, v28.16b, v26.16b",
             "eor v28.16b, v28.16b, v27.16b", f"add {h}.4s, {h}.4s, v28.4s",
         ]
     else:
@@ -488,22 +380,21 @@ def gen_v_round(st, fast_lat=False, hk_ready=False, bcx_ldr=None, e_only=False):
             f"shl v25.4s, {e}.4s, #26", f"mov v31.16b, {e}.16b",
             f"shl v26.4s, {e}.4s, #21", f"bsl v31.16b, {f}.16b, {g_}.16b",
             f"shl v27.4s, {e}.4s, #7",  f"add {h}.4s, {h}.4s, v31.4s",
-            f"sri v25.4s, {e}.4s, #6",  bcx_op,
-            f"sri v26.4s, {e}.4s, #11", f"shl v28.4s, {a}.4s, #30",
-            f"sri v27.4s, {e}.4s, #25", f"bsl v31.16b, {a}.16b, {b}.16b",
+            f"usra v25.4s, {e}.4s, #6",  bcx_op,
+            f"usra v26.4s, {e}.4s, #11", f"shl v28.4s, {a}.4s, #30",
+            f"usra v27.4s, {e}.4s, #25", f"bsl v31.16b, {a}.16b, {b}.16b",
             "eor v25.16b, v25.16b, v26.16b", f"shl v26.4s, {a}.4s, #19",
             "eor v25.16b, v25.16b, v27.16b", f"shl v27.4s, {a}.4s, #10",
-            f"add {h}.4s, {h}.4s, v25.4s", f"sri v28.4s, {a}.4s, #2",
-            f"add {d}.4s, {d}.4s, {h}.4s", f"sri v26.4s, {a}.4s, #13",
-            f"sri v27.4s, {a}.4s, #22", "eor v28.16b, v28.16b, v26.16b",
+            f"add {h}.4s, {h}.4s, v25.4s", f"usra v28.4s, {a}.4s, #2",
+            f"add {d}.4s, {d}.4s, {h}.4s", f"usra v26.4s, {a}.4s, #13",
+            f"usra v27.4s, {a}.4s, #22", "eor v28.16b, v28.16b, v26.16b",
             "eor v28.16b, v28.16b, v27.16b", "add v31.4s, v31.4s, v28.4s",
             f"add {h}.4s, {h}.4s, v31.4s",
         ]
     return pre, ins
 
 
-def emit_neon_range_p1(r_start, r_end_excl, st_in, fast_lat=False, prime_first=False,
-                       prep_next=True, mixer=smart_mix):
+def emit_neon_range_p1(r_start, r_end_excl, st_in, fast_lat=False, prime_first=False, prep_next=True):
     out = []
     st = list(st_in)
     if prime_first:
@@ -513,13 +404,12 @@ def emit_neon_range_p1(r_start, r_end_excl, st_in, fast_lat=False, prime_first=F
         bcx_ldr = f"ldr q31, [x30, #{VCTX['r4_bc_xor']}]" if r == 4 else None
         pre, r_ins = gen_v_round(st, fast_lat=fast_lat, hk_ready=hk_ready, bcx_ldr=bcx_ldr)
         w_next = gen_wk_p1(r + 1) if (r + 1 < r_end_excl or prep_next) and r < 63 else []
-        out += pre + mixer(r_ins, w_next)
+        out += pre + smart_mix(r_ins, w_next)
         st = rot(st)
     return out, st
 
 
-def emit_neon_range_p2(r_start, r_end_excl, st_in, fast_lat=False, prime_first=False,
-                       prep_next=True, mixer=smart_mix):
+def emit_neon_range_p2(r_start, r_end_excl, st_in, fast_lat=False, prime_first=False, prep_next=True):
     out = []
     st = list(st_in)
     if prime_first:
@@ -530,12 +420,12 @@ def emit_neon_range_p2(r_start, r_end_excl, st_in, fast_lat=False, prime_first=F
         e_only = (r >= 57)
         pre, r_ins = gen_v_round(st, fast_lat=fast_lat, hk_ready=hk_ready, bcx_ldr=bcx_ldr, e_only=e_only)
         w_next = gen_wk_p2(r + 1) if (r + 1 < r_end_excl or prep_next) and r < 60 else []
-        out += pre + mixer(r_ins, w_next)
+        out += pre + smart_mix(r_ins, w_next)
         st = rot(st)
     return out, st
 
 
-def emit_neon_rel9(mixer=smart_mix_no_sri_pair):
+def emit_neon_rel9():
     """9 full NEON rounds starting at W_N[0], st=v0..v7, v24=wk(r0). Leaves v24=wk(r0+9)."""
     out = []
     st = ["v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7"]
@@ -547,24 +437,25 @@ def emit_neon_rel9(mixer=smart_mix_no_sri_pair):
         w_next = [
             f"add {ws}.4s, {ws}.4s, {w9}.4s",
             f"shl v29.4s, {w1}.4s, #25", f"shl v30.4s, {w1}.4s, #14", f"ushr v24.4s, {w1}.4s, #3",
-            f"sri v29.4s, {w1}.4s, #7",  f"sri v30.4s, {w1}.4s, #18",
+            f"usra v29.4s, {w1}.4s, #7",  f"usra v30.4s, {w1}.4s, #18",
             "eor v29.16b, v29.16b, v24.16b", f"shl v24.4s, {w14}.4s, #15",
             "eor v29.16b, v29.16b, v30.16b", f"shl v30.4s, {w14}.4s, #13",
             f"add {ws}.4s, {ws}.4s, v29.4s", f"ushr v29.4s, {w14}.4s, #10",
-            f"sri v24.4s, {w14}.4s, #17", f"sri v30.4s, {w14}.4s, #19",
-            "eor v24.16b, v24.16b, v29.16b", ld_vk_k("q29", r_rel + 1),
+            f"usra v24.4s, {w14}.4s, #17", f"usra v30.4s, {w14}.4s, #19",
+            "eor v24.16b, v24.16b, v29.16b", ld_vk("q29", r_rel + 1),
             "eor v24.16b, v24.16b, v30.16b", f"add {ws}.4s, {ws}.4s, v24.4s",
             f"add v24.4s, v29.4s, {ws}.4s",
         ]
-        out += pre + mixer(r_ins, w_next)
+        out += pre + smart_mix(r_ins, w_next)
         st = rot(st)
     return out, st
 
 
 def _scalar_helpers(out, bcx_st):
     W = [f"w{8 + i}" for i in range(16)]
-
-    def s_round(st, hk_ready=False, k_reg="w25"):
+    def ld_k(wreg, idx):
+        out.append(f"ldr {wreg}, [x29, #{idx * 16}]")
+    def s_round(st, hk_ready=False):
         a, b, c, d, e, f, g_, h = st
         bcx = bcx_st[0]
         nbcx = "w27" if bcx == "w24" else "w24"
@@ -572,11 +463,11 @@ def _scalar_helpers(out, bcx_st):
             out.extend([
                 f"eor w26, {f}, {g_}", f"ror {nbcx}, {e}, #6", f"and w26, {e}, w26",
                 f"eor {nbcx}, {nbcx}, {e}, ror #11", f"eor w26, {g_}, w26",
-                f"eor {nbcx}, {nbcx}, {e}, ror #25", f"add {h}, {k_reg}, w26", f"add {h}, {h}, {nbcx}",
+                f"eor {nbcx}, {nbcx}, {e}, ror #25", f"add {h}, w25, w26", f"add {h}, {h}, {nbcx}",
             ])
         else:
             out.extend([
-                f"add {h}, {h}, {k_reg}", f"and w26, {e}, {f}", f"bic w25, {g_}, {e}",
+                f"add {h}, {h}, w25", f"and w26, {e}, {f}", f"bic w25, {g_}, {e}",
                 f"ror {nbcx}, {e}, #6", "orr w26, w26, w25", f"eor {nbcx}, {nbcx}, {e}, ror #11",
                 f"add {h}, {h}, w26", f"eor {nbcx}, {nbcx}, {e}, ror #25", f"add {h}, {h}, {nbcx}",
             ])
@@ -586,195 +477,176 @@ def _scalar_helpers(out, bcx_st):
             f"eor w25, w25, {a}, ror #22", "add w26, w26, w25", f"add {h}, {h}, w26",
         ])
         bcx_st[0] = nbcx
-
     def s_sigma0(dst, x):
         out.extend([f"ror {dst}, {x}, #7", f"eor {dst}, {dst}, {x}, ror #18", f"eor {dst}, {dst}, {x}, lsr #3"])
-
     def s_sigma1(dst, x):
         out.extend([f"ror {dst}, {x}, #17", f"eor {dst}, {dst}, {x}, ror #19", f"eor {dst}, {dst}, {x}, lsr #10"])
-
-    def s_w_step_k(s, k_insn=None, k_src="w25"):
-        """M-pipe spread W step with early K load/pair-load."""
+    def s_w_step(s):
         ws, w1, w9, w14 = W[s], W[(s + 1) & 15], W[(s + 9) & 15], W[(s + 14) & 15]
         out.extend([
-            f"ror w25, {w1}, #7",
-            f"eor w25, w25, {w1}, ror #18",
-            f"ror w26, {w14}, #17",
-            f"eor w26, w26, {w14}, ror #19",
-            f"add {ws}, {ws}, {w9}",
-            f"eor w25, w25, {w1}, lsr #3",
-            f"add {ws}, {ws}, w25",
+            f"ror w25, {w1}, #7", f"ror w26, {w14}, #17", f"add {ws}, {ws}, {w9}",
+            f"eor w25, w25, {w1}, ror #18", f"eor w26, w26, {w14}, ror #19",
+            f"eor w25, w25, {w1}, lsr #3",  f"eor w26, w26, {w14}, lsr #10",
+            f"add {ws}, {ws}, w25", f"add {ws}, {ws}, w26",
         ])
-        if k_insn:
-            out.append(k_insn)
-        out.extend([
-            f"eor w26, w26, {w14}, lsr #10",
-            f"add {ws}, {ws}, w26",
-            f"add w25, {k_src}, {ws}",
-        ])
-
-    return W, s_round, s_sigma0, s_sigma1, s_w_step_k
-
-
-def _emit_scalar_p1_r4_to_r31(out, bcx_st, nonce_slot_off, step_slot_off):
-    W, s_round, s_sigma0, s_sigma1, _ = _scalar_helpers(out, bcx_st)
-    out.extend([
-        f"ldr w25, [sp, #{nonce_slot_off}]", f"ldr w26, [sp, #{step_slot_off}]",
-        "add w26, w25, w26", f"str w26, [sp, #{nonce_slot_off}]", f"rev {W[3]}, w25",
-        f"ldp w4, w0, [x30, #{X30_P1_INIT}]", f"add w4, w4, {W[3]}", f"add w0, w0, {W[3]}",
-        f"ldp w5, w6, [x30, #{X30_P1_INIT + 8}]",
-        f"ldp w7, w24, [x30, #{X30_P1_INIT + 16}]",
-        f"ldp w1, w2, [x30, #{X30_P1_INIT + 24}]",
-    ])
-    st = ["w4", "w5", "w6", "w7", "w0", "w1", "w2", "w3"]
-    for r in range(4, 18, 2):
-        off = X30_P1_R4 + (r - 4) * 4
-        out.append(f"ldp w25, w28, [x30, #{off}]")
-        s_round(st, hk_ready=(r <= 6), k_reg="w25"); st = rot(st)
-        s_round(st, hk_ready=(r + 1 <= 6), k_reg="w28"); st = rot(st)
-    s_sigma0("w26", W[3])
-    out.extend([f"ldp {W[2]}, w25, [x30, #{X30_W18}]", f"add {W[2]}, {W[2]}, w26", "add w25, w25, w26"])
-    s_round(st); st = rot(st)
-    out.extend([f"ldp w26, w25, [x30, #{X30_W19}]", f"add w25, w25, {W[3]}", f"add {W[3]}, w26, {W[3]}"])
-    s_round(st); st = rot(st)
-    s_sigma1("w26", W[2])
-    out.extend([f"eor {W[4]}, w26, #0x80000000", f"ldp w25, w28, [x30, #{X30_P1_R20}]", "add w25, w25, w26"])
-    s_round(st); st = rot(st)
-    s_sigma1(W[5], W[3]); out.append(f"add w25, w28, {W[5]}")
-    s_round(st); st = rot(st)
-    s_sigma1("w26", W[4])
-    out.extend([f"add {W[6]}, w26, #640", f"ldp w25, w28, [x30, #{X30_P1_R20 + 8}]", "add w25, w25, w26"])
-    s_round(st); st = rot(st)
-    s_sigma1("w26", W[5])
-    out.extend([f"ldp {W[7]}, w25, [x30, #{X30_W16_23}]", f"add {W[7]}, {W[7]}, w26", "add w25, w25, w26"])
-    s_round(st); st = rot(st)
-    s_sigma1("w26", W[6])
-    out.extend([f"ldp {W[8]}, w25, [x30, #{X30_W17_24}]", f"add {W[8]}, {W[8]}, w26", "add w25, w25, w26"])
-    s_round(st); st = rot(st)
-    s_sigma1("w26", W[7]); out.extend([f"add {W[9]}, {W[2]}, w26", f"add w25, w28, {W[9]}"])
-    s_round(st); st = rot(st)
-    for r in (26, 28):
-        off = X30_P1_R20 + 16 + (r - 26) * 4
-        s = r & 15
-        s_sigma1("w26", W[s - 2])
-        out.extend([f"add {W[s]}, {W[s - 7]}, w26", f"ldp w25, w28, [x30, #{off}]", f"add w25, w25, {W[s]}"])
-        s_round(st); st = rot(st)
-        s2 = (r + 1) & 15
-        s_sigma1("w26", W[s2 - 2])
-        out.extend([f"add {W[s2]}, {W[s2 - 7]}, w26", f"add w25, w28, {W[s2]}"])
-        s_round(st); st = rot(st)
-    s_sigma1("w26", W[12])
-    out.extend([f"add w26, {W[7]}, w26", f"ldp {W[14]}, w25, [x30, #{X30_P1_R30}]",
-                f"add {W[14]}, {W[14]}, w26", "add w25, w25, w26"])
-    s_round(st); st = rot(st)
-    s_sigma1("w26", W[13])
-    out.extend([f"add w26, {W[8]}, w26", f"ldp {W[15]}, w25, [x30, #{X30_W31}]",
-                f"add {W[15]}, {W[15]}, w26", "add w25, w25, w26"])
-    s_round(st); st = rot(st)
-    assert st == ["w0", "w1", "w2", "w3", "w4", "w5", "w6", "w7"]
-    return st
+    return W, ld_k, s_round, s_sigma0, s_sigma1, s_w_step
 
 
 def emit_scalar_p1(nonce_slot_off, step_slot_off):
     out = []
     bcx_st = ["w24"]
-    st = _emit_scalar_p1_r4_to_r31(out, bcx_st, nonce_slot_off, step_slot_off)
-    W, s_round, _, s_sigma1, s_w_step_k = _scalar_helpers(out, bcx_st)
-    s_sigma1("w26", W[14])
-    out.extend([f"add w26, {W[9]}, w26", f"ldp {W[0]}, w25, [x30, #{X30_W32}]",
-                f"add {W[0]}, {W[0]}, w26", "add w25, w25, w26"])
+    W, ld_k, s_round, s_sigma0, s_sigma1, s_w_step = _scalar_helpers(out, bcx_st)
+    out.extend([
+        f"ldr w25, [sp, #{nonce_slot_off}]", f"ldr w26, [sp, #{step_slot_off}]",
+        "add w26, w25, w26", f"str w26, [sp, #{nonce_slot_off}]", f"rev {W[3]}, w25",
+        f"ldp w4, w0, [x28, #{CTX['r3_a_base']}]", f"add w4, w4, {W[3]}", f"add w0, w0, {W[3]}",
+        f"ldp w5, w6, [x28, #{CTX['state3']}]", f"ldr w7, [x28, #{CTX['state3'] + 8}]",
+        f"ldp w1, w2, [x28, #{CTX['state3'] + 16}]", "mov w3, #0",
+        f"ldr w24, [x28, #{CTX['r4_bc_xor']}]",
+    ])
+    st = ["w4", "w5", "w6", "w7", "w0", "w1", "w2", "w3"]
+    for nm in ("r4_hk", "r5_hk", "r6_hk"):
+        out.append(f"ldr w25, [x28, #{CTX[nm]}]"); s_round(st, hk_ready=True); st = rot(st)
+    for r in range(7, 15):
+        ld_k("w25", r); s_round(st); st = rot(st)
+    ld_k("w25", EIDX["P1_K15_640"]); s_round(st); st = rot(st)
+    out.append(f"ldr w25, [x28, #{CTX['w16_k16']}]"); s_round(st); st = rot(st)
+    out.append(f"ldr w25, [x28, #{CTX['w17_k17']}]"); s_round(st); st = rot(st)
+    s_sigma0("w26", W[3])
+    out.extend([f"ldr {W[2]}, [x28, #{CTX['w18_base']}]", f"add {W[2]}, {W[2]}, w26",
+                f"ldr w25, [x28, #{CTX['w18_k18']}]", "add w25, w25, w26"])
     s_round(st); st = rot(st)
-    out.append(f"ldr {W[1]}, [x30, #{X30_W17_24}]")
-    for r in range(33, 63, 2):
-        s_w_step_k(r & 15, f"ldp w25, w28, [sp, #{SP_K32 + (r - 32) * 4}]", "w25")
-        s_round(st); st = rot(st)
-        s_w_step_k((r + 1) & 15, None, "w28")
-        s_round(st); st = rot(st)
-    s_w_step_k(63 & 15, f"ldr w25, [sp, #{SP_K32 + 31 * 4}]", "w25")
+    out.extend([f"ldr w25, [x28, #{CTX['w19_k19']}]", f"add w25, w25, {W[3]}",
+                f"ldr w26, [x28, #{CTX['w19_base']}]", f"add {W[3]}, w26, {W[3]}"])
     s_round(st); st = rot(st)
+    s_sigma1("w26", W[2])
+    ld_k("w25", EIDX["BIT31"]); out.append(f"add {W[4]}, w26, w25")
+    ld_k("w25", EIDX["P1_K20_80"]); out.append("add w25, w25, w26")
+    s_round(st); st = rot(st)
+    s_sigma1(W[5], W[3]); ld_k("w25", 21); out.append(f"add w25, w25, {W[5]}")
+    s_round(st); st = rot(st)
+    s_sigma1("w26", W[4]); out.append(f"add {W[6]}, w26, #640")
+    ld_k("w25", EIDX["P1_K22_640"]); out.append("add w25, w25, w26")
+    s_round(st); st = rot(st)
+    s_sigma1("w26", W[5])
+    out.extend([f"ldr {W[7]}, [x28, #{CTX['w16']}]", f"add {W[7]}, {W[7]}, w26",
+                f"ldr w25, [x28, #{CTX['w16_k23']}]", "add w25, w25, w26"])
+    s_round(st); st = rot(st)
+    s_sigma1("w26", W[6])
+    out.extend([f"ldr {W[8]}, [x28, #{CTX['w17']}]", f"add {W[8]}, {W[8]}, w26",
+                f"ldr w25, [x28, #{CTX['w17_k24']}]", "add w25, w25, w26"])
+    s_round(st); st = rot(st)
+    for r in range(25, 30):
+        s = r & 15
+        s_sigma1("w26", W[s - 2]); out.append(f"add {W[s]}, {W[s - 7]}, w26")
+        ld_k("w25", r); out.append(f"add w25, w25, {W[s]}")
+        s_round(st); st = rot(st)
+    s_sigma1("w26", W[12]); out.append(f"add w26, {W[7]}, w26")
+    ld_k("w25", EIDX["SIGMA0_640"]); out.append(f"add {W[14]}, w26, w25")
+    ld_k("w25", EIDX["P1_K30_S0"]); out.append("add w25, w25, w26")
+    s_round(st); st = rot(st)
+    s_sigma1("w26", W[13]); out.append(f"add w26, {W[8]}, w26")
+    out.extend([f"ldr {W[15]}, [x28, #{CTX['w31_base']}]", f"add {W[15]}, {W[15]}, w26",
+                f"ldr w25, [x28, #{CTX['w31_k31']}]", "add w25, w25, w26"])
+    s_round(st); st = rot(st)
+    s_sigma1("w26", W[14]); out.append(f"add w26, {W[9]}, w26")
+    out.extend([f"ldr {W[0]}, [x28, #{CTX['w32_base']}]", f"add {W[0]}, {W[0]}, w26",
+                f"ldr w25, [x28, #{CTX['w32_k32']}]", "add w25, w25, w26"])
+    s_round(st); st = rot(st)
+    out.append(f"ldr {W[1]}, [x28, #{CTX['w17']}]")
+    for r in range(33, 64):
+        s = r & 15
+        s_w_step(s); ld_k("w25", r); out.append(f"add w25, w25, {W[s]}")
+        s_round(st); st = rot(st)
     assert st == ["w0", "w1", "w2", "w3", "w4", "w5", "w6", "w7"]
-    for i in range(0, 8, 2):
-        out.extend([f"ldp w25, w26, [x30, #{X30_MID + i * 4}]",
-                    f"add {W[i]}, w25, {st[i]}", f"add {W[i+1]}, w26, {st[i+1]}"])
+    for i in range(8):
+        out.extend([f"ldr w25, [x28, #{i * 4}]", f"add {W[i]}, w25, {st[i]}"])
     return out
 
 
 def emit_scalar_p1_split(nonce_slot_off, step_slot_off):
     pre_out, post_out = [], []
     bcx_st = ["w24"]
-    st = _emit_scalar_p1_r4_to_r31(pre_out, bcx_st, nonce_slot_off, step_slot_off)
-    W = [f"w{8 + i}" for i in range(16)]
+    W, ld_k, s_round, s_sigma0, s_sigma1, s_w_step = _scalar_helpers(pre_out, bcx_st)
     pre_out.extend([
-        f"ldr {W[0]}, [x30, #{X30_W16_23}]",
-        f"ldr {W[1]}, [x30, #{X30_W17_24}]",
-        "mov w27, w24",
+        f"ldr w25, [sp, #{nonce_slot_off}]", f"ldr w26, [sp, #{step_slot_off}]",
+        "add w26, w25, w26", f"str w26, [sp, #{nonce_slot_off}]", f"rev {W[3]}, w25",
+        f"ldp w4, w0, [x28, #{CTX['r3_a_base']}]", f"add w4, w4, {W[3]}", f"add w0, w0, {W[3]}",
+        f"ldp w5, w6, [x28, #{CTX['state3']}]", f"ldr w7, [x28, #{CTX['state3'] + 8}]",
+        f"ldp w1, w2, [x28, #{CTX['state3'] + 16}]", "mov w3, #0",
+        f"ldr w24, [x28, #{CTX['r4_bc_xor']}]",
     ])
+    st = ["w4", "w5", "w6", "w7", "w0", "w1", "w2", "w3"]
+    for nm in ("r4_hk", "r5_hk", "r6_hk"):
+        pre_out.append(f"ldr w25, [x28, #{CTX[nm]}]"); s_round(st, hk_ready=True); st = rot(st)
+    for r in range(7, 15):
+        ld_k("w25", r); s_round(st); st = rot(st)
+    ld_k("w25", EIDX["P1_K15_640"]); s_round(st); st = rot(st)
+    pre_out.append(f"ldr w25, [x28, #{CTX['w16_k16']}]"); s_round(st); st = rot(st)
+    pre_out.append(f"ldr w25, [x28, #{CTX['w17_k17']}]"); s_round(st); st = rot(st)
+    s_sigma0("w26", W[3])
+    pre_out.extend([f"ldr {W[2]}, [x28, #{CTX['w18_base']}]", f"add {W[2]}, {W[2]}, w26",
+                    f"ldr w25, [x28, #{CTX['w18_k18']}]", "add w25, w25, w26"])
+    s_round(st); st = rot(st)
+    pre_out.extend([f"ldr w25, [x28, #{CTX['w19_k19']}]", f"add w25, w25, {W[3]}",
+                    f"ldr w26, [x28, #{CTX['w19_base']}]", f"add {W[3]}, w26, {W[3]}"])
+    s_round(st); st = rot(st)
+    s_sigma1("w26", W[2])
+    ld_k("w25", EIDX["BIT31"]); pre_out.append(f"add {W[4]}, w26, w25")
+    ld_k("w25", EIDX["P1_K20_80"]); pre_out.append("add w25, w25, w26")
+    s_round(st); st = rot(st)
+    s_sigma1(W[5], W[3]); ld_k("w25", 21); pre_out.append(f"add w25, w25, {W[5]}")
+    s_round(st); st = rot(st)
+    s_sigma1("w26", W[4]); pre_out.append(f"add {W[6]}, w26, #640")
+    ld_k("w25", EIDX["P1_K22_640"]); pre_out.append("add w25, w25, w26")
+    s_round(st); st = rot(st)
+    s_sigma1("w26", W[5])
+    pre_out.extend([f"ldr {W[7]}, [x28, #{CTX['w16']}]", f"add {W[7]}, {W[7]}, w26",
+                    f"ldr w25, [x28, #{CTX['w16_k23']}]", "add w25, w25, w26"])
+    s_round(st); st = rot(st)
+    s_sigma1("w26", W[6])
+    pre_out.extend([f"ldr {W[8]}, [x28, #{CTX['w17']}]", f"add {W[8]}, {W[8]}, w26",
+                    f"ldr w25, [x28, #{CTX['w17_k24']}]", "add w25, w25, w26"])
+    s_round(st); st = rot(st)
+    for r in range(25, 30):
+        s = r & 15
+        s_sigma1("w26", W[s - 2]); pre_out.append(f"add {W[s]}, {W[s - 7]}, w26")
+        ld_k("w25", r); pre_out.append(f"add w25, w25, {W[s]}")
+        s_round(st); st = rot(st)
+    s_sigma1("w26", W[12]); pre_out.append(f"add w26, {W[7]}, w26")
+    ld_k("w25", EIDX["SIGMA0_640"]); pre_out.append(f"add {W[14]}, w26, w25")
+    ld_k("w25", EIDX["P1_K30_S0"]); pre_out.append("add w25, w25, w26")
+    s_round(st); st = rot(st)
+    s_sigma1("w26", W[13]); pre_out.append(f"add w26, {W[8]}, w26")
+    pre_out.extend([f"ldr {W[15]}, [x28, #{CTX['w31_base']}]", f"add {W[15]}, {W[15]}, w26",
+                    f"ldr w25, [x28, #{CTX['w31_k31']}]", "add w25, w25, w26"])
+    s_round(st); st = rot(st)
+    pre_out.append(f"ldr {W[0]}, [x28, #{CTX['w16']}]")
+    pre_out.append(f"ldr {W[1]}, [x28, #{CTX['w17']}]")
+    pre_out.append("mov w27, w24")
+    assert st == ["w0", "w1", "w2", "w3", "w4", "w5", "w6", "w7"]
     bcx_st[0] = "w27"
 
-    W3, s_round3, _, _, s_w_step_k3 = _scalar_helpers(post_out, bcx_st)
-    for r in range(56, 64, 2):
-        s_w_step_k3(r & 15, f"ldp w25, w28, [sp, #{SP_K32 + (r - 32) * 4}]", "w25")
-        s_round3(st); st = rot(st)
-        s_w_step_k3((r + 1) & 15, None, "w28")
+    W3, ld_k3, s_round3, _, _, s_w_step3 = _scalar_helpers(post_out, bcx_st)
+    for r in range(56, 64):
+        s = r & 15
+        s_w_step3(s); ld_k3("w25", r); post_out.append(f"add w25, w25, {W3[s]}")
         s_round3(st); st = rot(st)
     assert st == ["w0", "w1", "w2", "w3", "w4", "w5", "w6", "w7"]
-    for i in range(0, 8, 2):
-        post_out.extend([f"ldp w25, w26, [x30, #{X30_MID + i * 4}]",
-                         f"add {W3[i]}, w25, {st[i]}", f"add {W3[i+1]}, w26, {st[i+1]}"])
+    for i in range(8):
+        post_out.extend([f"ldr w25, [x28, #{i * 4}]", f"add {W3[i]}, w25, {st[i]}"])
     return pre_out, post_out
 
 
 def emit_scalar_mid24_stack():
-    """24 full scalar rounds r=32..55 using 12 `ldp w25, w28` and early `h += K`."""
     out = []
     bcx_st = ["w27"]
-    W = [f"w{8 + i}" for i in range(16)]
+    W, _, s_round, _, _, s_w_step = _scalar_helpers(out, bcx_st)
     st = ["w0", "w1", "w2", "w3", "w4", "w5", "w6", "w7"]
-    for i in range(24):
-        s = i & 15
-        a, b, c, d, e, f, g_, h = st
-        ws, w1, w9, w14 = W[s], W[(s + 1) & 15], W[(s + 9) & 15], W[(s + 14) & 15]
-        bcx = bcx_st[0]
-        nbcx = "w27" if bcx == "w24" else "w24"
-        if (i & 1) == 0:
-            out.extend([
-                f"ror w25, {w1}, #7",
-                f"eor w25, w25, {w1}, ror #18",
-                f"ror w26, {w14}, #17",
-                f"eor w26, w26, {w14}, ror #19",
-                f"add {ws}, {ws}, {w9}",
-                f"eor w25, w25, {w1}, lsr #3",
-                f"add {ws}, {ws}, w25",
-                f"ldp w25, w28, [sp, #{SP_K32 + i * 4}]",
-                f"eor w26, w26, {w14}, lsr #10",
-                f"add {ws}, {ws}, w26",
-                f"add {h}, {h}, w25",
-                f"add {h}, {h}, {ws}",
-            ])
-        else:
-            out.extend([
-                f"add {h}, {h}, w28",
-                f"ror w25, {w1}, #7",
-                f"eor w25, w25, {w1}, ror #18",
-                f"ror w26, {w14}, #17",
-                f"eor w26, w26, {w14}, ror #19",
-                f"add {ws}, {ws}, {w9}",
-                f"eor w25, w25, {w1}, lsr #3",
-                f"add {ws}, {ws}, w25",
-                f"eor w26, w26, {w14}, lsr #10",
-                f"add {ws}, {ws}, w26",
-                f"add {h}, {h}, {ws}",
-            ])
-        out.extend([
-            f"and w26, {e}, {f}", f"bic w25, {g_}, {e}",
-            f"ror {nbcx}, {e}, #6", "orr w26, w26, w25", f"eor {nbcx}, {nbcx}, {e}, ror #11",
-            f"add {h}, {h}, w26", f"eor {nbcx}, {nbcx}, {e}, ror #25", f"add {h}, {h}, {nbcx}",
-            f"add {d}, {d}, {h}", f"eor {nbcx}, {a}, {b}", f"ror w25, {a}, #2",
-            f"and w26, {nbcx}, {bcx}", f"eor w25, w25, {a}, ror #13", f"eor w26, {b}, w26",
-            f"eor w25, w25, {a}, ror #22", "add w26, w26, w25", f"add {h}, {h}, w26",
-        ])
-        bcx_st[0] = nbcx
-        st = rot(st)
+    for r in range(32, 56):
+        s = r & 15
+        s_w_step(s); out.append(f"ldr w25, [sp, #{1056 + (r - 32) * 4}]"); out.append(f"add w25, w25, {W[s]}")
+        s_round(st); st = rot(st)
     assert st == ["w0", "w1", "w2", "w3", "w4", "w5", "w6", "w7"]
     assert bcx_st[0] == "w27"
     return out
@@ -783,90 +655,63 @@ def emit_scalar_mid24_stack():
 def emit_scalar_p2_split():
     pre_out, post_out = [], []
     bcx_st = ["w24"]
-    W, s_round, s_sigma0, s_sigma1, _ = _scalar_helpers(pre_out, bcx_st)
-    pre_out.extend([
-        f"ldp w7, w3, [x30, #{X30_P2_INIT}]",
-        f"add w7, w7, {W[0]}", f"add w3, w3, {W[0]}",
-        f"ldp w0, w1, [x30, #{X30_P2_INIT + 8}]",
-        f"ldp w2, w24, [x30, #{X30_P2_INIT + 16}]",
-        f"ldp w4, w5, [x30, #{X30_P2_INIT + 24}]",
-    ])
+    W, ld_k, s_round, s_sigma0, s_sigma1, s_w_step = _scalar_helpers(pre_out, bcx_st)
+    ld_k("w7", EIDX["P2_R0_A"]); pre_out.append(f"add w7, w7, {W[0]}")
+    ld_k("w3", EIDX["P2_R0_E"]); pre_out.append(f"add w3, w3, {W[0]}")
+    ld_k("w0", EIDX["H0"]); ld_k("w1", EIDX["H1"]); ld_k("w2", EIDX["H2"])
+    ld_k("w4", EIDX["H4"]); ld_k("w5", EIDX["H5"]); pre_out.append("mov w6, #0")
+    ld_k("w24", EIDX["P2_R1_BC_XOR"]); bcx_st[0] = "w24"
     st = ["w7", "w0", "w1", "w2", "w3", "w4", "w5", "w6"]
-    for r in range(1, 15, 2):
-        off = SP_P2_R1 + (r - 1) * 4
-        pre_out.append(f"ldp w25, w28, [sp, #{off}]")
-        if r <= 7:
-            pre_out.append(f"add w25, w25, {W[r]}")
-        s_round(st, hk_ready=(r <= 3), k_reg="w25"); st = rot(st)
-        if r + 1 <= 7:
-            pre_out.append(f"add w28, w28, {W[r + 1]}")
-        s_round(st, hk_ready=(r + 1 <= 3), k_reg="w28"); st = rot(st)
-    pre_out.append(f"ldp w25, w28, [sp, #{SP_P2_R1 + 14 * 4}]")
-    s_round(st, k_reg="w25"); st = rot(st)
-    s_sigma0("w26", W[1]); pre_out.extend([f"add {W[0]}, {W[0]}, w26", f"add w25, w28, {W[0]}"])
-    s_round(st); st = rot(st)
-    s_sigma0("w26", W[2])
-    pre_out.extend([f"add w26, {W[1]}, w26", f"ldp {W[1]}, w25, [x30, #{X30_P2_R17}]",
-                    f"add {W[1]}, {W[1]}, w26", "add w25, w25, w26"])
-    s_round(st); st = rot(st)
-    for r in (18, 20):
-        off = SP_P2_R18 + (r - 18) * 4
-        for sub_i, rr in enumerate((r, r + 1)):
-            s = rr & 15
-            s_sigma0("w26", W[s + 1]); pre_out.append(f"add {W[s]}, {W[s]}, w26")
-            s_sigma1("w26", W[s - 2]); pre_out.append(f"add {W[s]}, {W[s]}, w26")
-            if sub_i == 0:
-                pre_out.extend([f"ldp w25, w28, [sp, #{off}]", f"add w25, w25, {W[s]}"])
-            else:
-                pre_out.append(f"add w25, w28, {W[s]}")
-            s_round(st); st = rot(st)
+    for r, nm in ((1, "P2_R1_HK"), (2, "P2_R2_HK"), (3, "P2_R3_HK")):
+        ld_k("w25", EIDX[nm]); pre_out.append(f"add w25, w25, {W[r]}"); s_round(st, hk_ready=True); st = rot(st)
+    for r in range(4, 8):
+        ld_k("w25", r); pre_out.append(f"add w25, w25, {W[r]}"); s_round(st); st = rot(st)
+    ld_k("w25", EIDX["P2_K8_W8"]); s_round(st); st = rot(st)
+    for r in range(9, 15):
+        ld_k("w25", r); s_round(st); st = rot(st)
+    ld_k("w25", EIDX["P2_K15_W15"]); s_round(st); st = rot(st)
+    s_sigma0("w26", W[1]); pre_out.append(f"add {W[0]}, {W[0]}, w26")
+    ld_k("w25", 16); pre_out.append(f"add w25, w25, {W[0]}"); s_round(st); st = rot(st)
+    s_sigma0("w26", W[2]); pre_out.append(f"add w26, {W[1]}, w26")
+    ld_k("w25", EIDX["SIGMA1_256"]); pre_out.append(f"add {W[1]}, w26, w25")
+    ld_k("w25", EIDX["P2_K17_S1"]); pre_out.append("add w25, w25, w26"); s_round(st); st = rot(st)
+    for r in range(18, 22):
+        s = r & 15
+        s_sigma0("w26", W[s + 1]); pre_out.append(f"add {W[s]}, {W[s]}, w26")
+        s_sigma1("w26", W[s - 2]); pre_out.append(f"add {W[s]}, {W[s]}, w26")
+        ld_k("w25", r); pre_out.append(f"add w25, w25, {W[s]}"); s_round(st); st = rot(st)
     s_sigma0("w26", W[7]); pre_out.append(f"add {W[6]}, {W[6]}, w26")
     s_sigma1("w26", W[4]); pre_out.append(f"add w26, {W[6]}, w26")
-    pre_out.extend([f"add {W[6]}, w26, #256", f"ldp w25, w28, [sp, #{SP_P2_R18 + 16}]", "add w25, w25, w26"])
+    pre_out.append(f"add {W[6]}, w26, #256"); ld_k("w25", EIDX["P2_K22_256"]); pre_out.append("add w25, w25, w26")
     s_round(st); st = rot(st)
     pre_out.append(f"add {W[7]}, {W[7]}, {W[0]}")
     s_sigma1("w26", W[5]); pre_out.append(f"add w26, {W[7]}, w26")
-    pre_out.extend([f"ldp {W[7]}, w25, [x30, #{X30_P2_R23}]", f"add {W[7]}, {W[7]}, w26", "add w25, w25, w26"])
-    s_round(st); st = rot(st)
+    ld_k("w25", EIDX["SIGMA0_80"]); pre_out.append(f"add {W[7]}, w26, w25")
+    ld_k("w25", EIDX["P2_K23_S0"]); pre_out.append("add w25, w25, w26"); s_round(st); st = rot(st)
     s_sigma1("w26", W[6]); pre_out.append(f"add w26, {W[1]}, w26")
-    pre_out.extend([f"eor {W[8]}, w26, #0x80000000", "add w25, w28, w26"])
-    s_round(st); st = rot(st)
-    for r in (25, 27):
-        off = SP_P2_R18 + 24 + (r - 25) * 4
+    ld_k("w25", EIDX["BIT31"]); pre_out.append(f"add {W[8]}, w26, w25")
+    ld_k("w25", EIDX["P2_K24_80"]); pre_out.append("add w25, w25, w26"); s_round(st); st = rot(st)
+    for r in range(25, 30):
         s = r & 15
-        s_sigma1("w26", W[s - 2])
-        pre_out.extend([f"add {W[s]}, {W[s - 7]}, w26", f"ldp w25, w28, [sp, #{off}]", f"add w25, w25, {W[s]}"])
-        s_round(st); st = rot(st)
-        s2 = (r + 1) & 15
-        s_sigma1("w26", W[s2 - 2])
-        pre_out.extend([f"add {W[s2]}, {W[s2 - 7]}, w26", f"add w25, w28, {W[s2]}"])
-        s_round(st); st = rot(st)
-    s_sigma1("w26", W[11])
-    pre_out.extend([f"add {W[13]}, {W[6]}, w26", f"ldp w25, w28, [sp, #{SP_P2_R18 + 40}]", f"add w25, w25, {W[13]}"])
-    s_round(st); st = rot(st)
+        s_sigma1("w26", W[s - 2]); pre_out.append(f"add {W[s]}, {W[s - 7]}, w26")
+        ld_k("w25", r); pre_out.append(f"add w25, w25, {W[s]}"); s_round(st); st = rot(st)
     s_sigma1("w26", W[12]); pre_out.append(f"add w26, {W[7]}, w26")
-    pre_out.extend([f"ldp {W[14]}, w25, [sp, #{SP_P2_S0_256}]", f"add {W[14]}, {W[14]}, w26", "add w25, w25, w26"])
-    s_round(st); st = rot(st)
+    ld_k("w25", EIDX["SIGMA0_256"]); pre_out.append(f"add {W[14]}, w26, w25")
+    ld_k("w25", EIDX["P2_K30_S0"]); pre_out.append("add w25, w25, w26"); s_round(st); st = rot(st)
     s_sigma0("w26", W[0]); pre_out.append(f"add {W[15]}, {W[8]}, w26")
     s_sigma1("w26", W[13]); pre_out.append(f"add w26, {W[15]}, w26")
-    pre_out.extend([f"add {W[15]}, w26, #256", "add w25, w28, w26"])
+    pre_out.append(f"add {W[15]}, w26, #256"); ld_k("w25", EIDX["P2_K31_256"]); pre_out.append("add w25, w25, w26")
     s_round(st); st = rot(st)
     assert st == ["w0", "w1", "w2", "w3", "w4", "w5", "w6", "w7"]
     assert bcx_st[0] == "w27"
 
-    W3, s_round3, _, _, s_w_step_k3 = _scalar_helpers(post_out, bcx_st)
-    s_w_step_k3(8, f"ldp w25, w28, [sp, #{SP_K32 + 24 * 4}]", "w25")
+    W3, ld_k3, s_round3, _, _, s_w_step3 = _scalar_helpers(post_out, bcx_st)
+    s_w_step3(8); ld_k3("w25", 56); post_out.append(f"add w25, w25, {W3[8]}")
     s_round3(st); st = rot(st)
     for r in range(57, 61):
         s = r & 15
-        if r == 57:
-            s_w_step_k3(s, None, "w28")
-        elif r == 58:
-            s_w_step_k3(s, f"ldp w25, w28, [sp, #{SP_K32 + 26 * 4}]", "w25")
-        elif r == 59:
-            s_w_step_k3(s, None, "w28")
-        else:
-            s_w_step_k3(s, f"ldr w25, [x29, #{EIDX['P2_K60_H7'] * 16}]", "w25")
+        s_w_step3(s); ld_k3("w25", EIDX["P2_K60_H7"] if r == 60 else r)
+        post_out.append(f"add w25, w25, {W3[s]}")
         a, b, c, d, e, f, g_, h = st
         post_out.extend([
             f"add {h}, {h}, w25", f"and w26, {e}, {f}", f"bic w25, {g_}, {e}",
@@ -877,48 +722,45 @@ def emit_scalar_p2_split():
         st = rot(st)
     assert st[4] == "w7"
     post_out.extend([
-        "rev w25, w7",
-        f"ldp w26, w27, [sp, #{TTOP_OFF}]",
-        "cmp w25, w26",
-        "orr w25, w27, #2",
-        "csel w27, w25, w27, ls",
-        f"str w27, [sp, #{HMASK_OFF}]",
+        "rev w25, w7", "ldr w26, [sp, #204]", "ldr w27, [sp, #216]",
+        "cmp w25, w26", "orr w25, w27, #2", "csel w27, w25, w27, ls",
+        "str w27, [sp, #216]",
     ])
     return pre_out, post_out
 
 
 NEON_CHECK_GP = [
     "fmov w25, s24",
-    f"ldp w26, w27, [sp, #{TTOP_OFF}]",
+    "ldr w26, [sp, #204]",
+    "ldr w27, [sp, #216]",
     "cmp w25, w26",
     "orr w25, w27, #1",
     "csel w27, w25, w27, ls",
-    f"str w27, [sp, #{HMASK_OFF}]",
+    "str w27, [sp, #216]",
 ]
 
 
 def emit_n4_func(fn_name):
-    """4-way zero-spill software-pipelined NEON scan (~19.0 KiB)."""
+    """4-way zero-spill software-pipelined NEON scan (~19.1 KiB)."""
     body = [
-        "ldp q25, q26, [sp, #160]",
+        "ldr q25, [sp, #160]", "ldr q26, [sp, #176]",
         "add v26.4s, v25.4s, v26.4s", "str q26, [sp, #160]",
         f"rev32 {W_N[3]}.16b, v25.16b",
-        "ldp q24, q25, [x30, #0]",
+        ld_vctx("q24", "r3_a_base"), ld_vctx("q25", "r3_e_base"),
         f"add v4.4s, v24.4s, {W_N[3]}.4s", f"add v0.4s, v25.4s, {W_N[3]}.4s",
-        f"ldp q5, q6, [x30, #{VCTX['s3_0']}]", ld_vctx("q7", "s3_2"),
-        f"ldp q1, q2, [x30, #{VCTX['s3_4']}]",
+        ld_vctx("q5", "s3_0"), ld_vctx("q6", "s3_1"), ld_vctx("q7", "s3_2"),
+        ld_vctx("q1", "s3_4"), ld_vctx("q2", "s3_5"), "movi v3.4s, #0",
     ]
     ins, st = emit_neon_range_p1(4, 64, ["v4", "v5", "v6", "v7", "v0", "v1", "v2", "v3"],
                                  fast_lat=True, prime_first=True, prep_next=False)
     body += ins
-    for i in range(0, 8, 2):
-        body += [f"ldp q24, q25, [x30, #{VCTX[f'mid{i}']}]",
-                 f"add {W_N[i]}.4s, v24.4s, {st[i]}.4s", f"add {W_N[i+1]}.4s, v25.4s, {st[i+1]}.4s"]
+    for i in range(8):
+        body += [ld_vctx("q24", f"mid{i}"), f"add {W_N[i]}.4s, v24.4s, {st[i]}.4s"]
     body += [
-        f"ldp q24, q25, [x29, #{EIDX['P2_R0_A'] * 16}]",
+        ld_vk("q24", EIDX["P2_R0_A"]), ld_vk("q25", EIDX["P2_R0_E"]),
         f"add v7.4s, v24.4s, {W_N[0]}.4s", f"add v3.4s, v25.4s, {W_N[0]}.4s",
-        f"ldp q0, q1, [x29, #{EIDX['H0'] * 16}]", ld_vk_e("q2", "H2"),
-        f"ldp q4, q5, [x29, #{EIDX['H4'] * 16}]",
+        ld_vk("q0", EIDX["H0"]), ld_vk("q1", EIDX["H1"]), ld_vk("q2", EIDX["H2"]),
+        ld_vk("q4", EIDX["H4"]), ld_vk("q5", EIDX["H5"]), "movi v6.4s, #0",
     ]
     ins, st = emit_neon_range_p2(1, 61, ["v7", "v0", "v1", "v2", "v3", "v4", "v5", "v6"],
                                  fast_lat=True, prime_first=True, prep_next=False)
@@ -983,59 +825,55 @@ def emit_n4_func(fn_name):
     return lines
 
 
-def emit_h13_func(fn_name, batch_k=16):
-    """13-way (8 NEON + 5 scalar, batch_k=16 macro-batch) hybrid scan (~45.7 KiB)."""
-    frame = ((BUF_BASE + batch_k * 32 + 63) // 64) * 64
-    mixer = smart_mix_no_sri_pair
-
-    n_blk_ins, st_after = emit_neon_rel9(mixer=mixer)
+def emit_h13_func(fn_name, batch_k=8):
+    """13-way (8 NEON + 5 scalar, batch_k=8 macro-batch) hybrid scan (~44.6 KiB)."""
+    n_blk_ins, st_after = emit_neon_rel9()
     s_mid24 = emit_scalar_mid24_stack()
     blk_ins = interleave(n_blk_ins, s_mid24)
 
     sp2_pre, sp2_post = emit_scalar_p2_split()
-    s2_p1_pre, s2_p1_post = emit_scalar_p1_split(296, S_STEP_OFF)
+    s2_p1_pre, s2_p1_post = emit_scalar_p1_split(200, 208)
 
     n_seg1 = [
-        "ldp q25, q26, [sp, #256]",
-        "add v26.4s, v25.4s, v26.4s", "str q26, [sp, #256]",
+        "ldr q25, [sp, #160]", "ldr q26, [sp, #176]",
+        "add v26.4s, v25.4s, v26.4s", "str q26, [sp, #160]",
         f"rev32 {W_N[3]}.16b, v25.16b",
-        "ldp q24, q25, [x30, #0]",
+        ld_vctx("q24", "r3_a_base"), ld_vctx("q25", "r3_e_base"),
         f"add v4.4s, v24.4s, {W_N[3]}.4s", f"add v0.4s, v25.4s, {W_N[3]}.4s",
-        f"ldp q5, q6, [x30, #{VCTX['s3_0']}]", ld_vctx("q7", "s3_2"),
-        f"ldp q1, q2, [x30, #{VCTX['s3_4']}]",
+        ld_vctx("q5", "s3_0"), ld_vctx("q6", "s3_1"), ld_vctx("q7", "s3_2"),
+        ld_vctx("q1", "s3_4"), ld_vctx("q2", "s3_5"), "movi v3.4s, #0",
     ]
     ins, st = emit_neon_range_p1(4, 48, ["v4", "v5", "v6", "v7", "v0", "v1", "v2", "v3"],
-                                 prime_first=True, prep_next=True, mixer=mixer)
+                                 prime_first=True, prep_next=True)
     n_seg1 += ins
     assert st == ["v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7"]
-    seg1_ins = interleave(n_seg1, emit_scalar_p1(288, S_STEP_OFF) + sp2_pre)
+    seg1_ins = interleave(n_seg1, emit_scalar_p1(192, 208) + sp2_pre)
 
-    n_seg2, st = emit_neon_range_p1(57, 64, st_after, prime_first=False, prep_next=False, mixer=mixer)
+    n_seg2, st = emit_neon_range_p1(57, 64, st_after, prime_first=False, prep_next=False)
     assert st == ["v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7"]
-    for i in range(0, 8, 2):
-        n_seg2 += [f"ldp q24, q25, [x30, #{VCTX[f'mid{i}']}]",
-                   f"add {W_N[i]}.4s, v24.4s, {st[i]}.4s", f"add {W_N[i+1]}.4s, v25.4s, {st[i+1]}.4s"]
+    for i in range(8):
+        n_seg2 += [ld_vctx("q24", f"mid{i}"), f"add {W_N[i]}.4s, v24.4s, {st[i]}.4s"]
     n_seg2 += [
-        f"ldp q24, q25, [x29, #{EIDX['P2_R0_A'] * 16}]",
+        ld_vk("q24", EIDX["P2_R0_A"]), ld_vk("q25", EIDX["P2_R0_E"]),
         f"add v7.4s, v24.4s, {W_N[0]}.4s", f"add v3.4s, v25.4s, {W_N[0]}.4s",
-        f"ldp q0, q1, [x29, #{EIDX['H0'] * 16}]", ld_vk_e("q2", "H2"),
-        f"ldp q4, q5, [x29, #{EIDX['H4'] * 16}]",
+        ld_vk("q0", EIDX["H0"]), ld_vk("q1", EIDX["H1"]), ld_vk("q2", EIDX["H2"]),
+        ld_vk("q4", EIDX["H4"]), ld_vk("q5", EIDX["H5"]), "movi v6.4s, #0",
     ]
     ins, st = emit_neon_range_p2(1, 32, ["v7", "v0", "v1", "v2", "v3", "v4", "v5", "v6"],
-                                 prime_first=True, prep_next=True, mixer=mixer)
+                                 prime_first=True, prep_next=True)
     n_seg2 += ins
     assert st == ["v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7"]
-    seg2_ins = interleave(n_seg2, sp2_post + emit_scalar_p1(292, S_STEP_OFF) + sp2_pre)
+    seg2_ins = interleave(n_seg2, sp2_post + emit_scalar_p1(196, 208) + sp2_pre)
 
-    n_seg3, st_mid = emit_neon_range_p2(41, 43, st_after, prime_first=False, prep_next=True, mixer=mixer)
+    n_seg3, st_mid = emit_neon_range_p2(41, 43, st_after, prime_first=False, prep_next=True)
     seg3_ins = interleave(n_seg3, sp2_post)
 
-    n_pre3, st48 = emit_neon_range_p2(43, 48, st_mid, prime_first=False, prep_next=True, mixer=mixer)
+    n_pre3, st48 = emit_neon_range_p2(43, 48, st_mid, prime_first=False, prep_next=True)
     assert st48 == ["v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7"]
     pre3_p0 = interleave(n_pre3, s2_p1_pre)
     pre3_p1 = interleave(n_pre3, sp2_pre)
 
-    n_post3, st61 = emit_neon_range_p2(57, 61, st_after, prime_first=False, prep_next=False, mixer=mixer)
+    n_post3, st61 = emit_neon_range_p2(57, 61, st_after, prime_first=False, prep_next=False)
     assert st61[4] == "v7"
     n_post3 += ["rev32 v24.16b, v7.16b", "uminv s24, v24.4s"]
     post3_p0 = interleave(n_post3, s2_p1_post) + NEON_CHECK_GP
@@ -1047,70 +885,57 @@ def emit_h13_func(fn_name, batch_k=16):
         f".hidden {fn_name}",
         f".type {fn_name}, %function",
         f"{fn_name}:",
-        f"    sub sp, sp, #{frame}",
-        f"    add x10, sp, #{SAVE_BASE}",
-        "    stp x19, x20, [x10, #0]",   "    stp x21, x22, [x10, #16]",
-        "    stp x23, x24, [x10, #32]",  "    stp x25, x26, [x10, #48]",
-        "    stp x27, x28, [x10, #64]",  "    stp x29, x30, [x10, #80]",
-        "    stp d8, d9, [x10, #96]",    "    stp d10, d11, [x10, #112]",
-        "    stp d12, d13, [x10, #128]", "    stp d14, d15, [x10, #144]",
+        "    sub sp, sp, #1152",
+        "    stp x19, x20, [sp, #0]",   "    stp x21, x22, [sp, #16]",
+        "    stp x23, x24, [sp, #32]",  "    stp x25, x26, [sp, #48]",
+        "    stp x27, x28, [sp, #64]",  "    stp x29, x30, [sp, #80]",
+        "    stp d8, d9, [sp, #96]",    "    stp d10, d11, [sp, #112]",
+        "    stp d12, d13, [sp, #128]", "    stp d14, d15, [sp, #144]",
         "    mov x28, x0",
         "    adr x29, .Lvk_sha256d",
-        f"    add x30, sp, #{X30_BASE}",
+        "    add x30, sp, #240",
     ]
     for idx, (_, off) in enumerate(VCTX_FIELDS):
         lines += [f"    ldr w10, [x28, #{off}]", "    dup v24.4s, w10", f"    str q24, [x30, #{idx * 16}]"]
-    for idx, (kind, val) in enumerate(SP_WORDS):
-        if kind == "K":
-            lines.append(f"    ldr w10, [x29, #{(KOFF + val) * 16}]")
-        else:
-            lines.append(f"    ldr w10, [x29, #{EIDX[val] * 16}]")
-        lines.append(f"    str w10, [sp, #{idx * 4}]")
-    for idx, (kind, val) in enumerate(X30_WORDS):
-        if kind == "C":
-            lines.append(f"    ldr w10, [x28, #{val}]")
-        elif kind == "K":
-            lines.append(f"    ldr w10, [x29, #{(KOFF + val) * 16}]")
-        else:
-            lines.append(f"    ldr w10, [x29, #{EIDX[val] * 16}]")
-        lines.append(f"    str w10, [x30, #{-256 + idx * 4}]")
+    for i in range(24):
+        lines += [f"    ldr w10, [x29, #{(32 + i) * 16}]", f"    str w10, [sp, #{1056 + i * 4}]"]
 
     lines += [
         "    add w10, w1, w2", "    add w11, w10, w2", "    add w12, w11, w2",
-        "    str w1, [sp, #256]", "    str w10, [sp, #260]", "    str w11, [sp, #264]", "    str w12, [sp, #268]",
+        "    stp w1, w10, [sp, #160]", "    stp w11, w12, [sp, #168]",
         "    add w13, w12, w2", "    add w14, w13, w2", "    add w15, w14, w2", "    add w16, w15, w2",
-        "    str w13, [sp, #352]", "    str w14, [sp, #356]", "    str w15, [sp, #360]", "    str w16, [sp, #364]",
+        "    str w13, [sp, #768]", "    str w14, [sp, #772]", "    str w15, [sp, #776]", "    str w16, [sp, #780]",
         "    add w17, w16, w2", "    add w18, w17, w2", "    add w19, w18, w2", "    add w20, w19, w2", "    add w21, w20, w2",
-        "    str w17, [sp, #288]", "    str w18, [sp, #292]", "    str w19, [sp, #296]",
-        "    str w20, [sp, #384]", "    str w21, [sp, #388]",
-        "    mov w14, #13", "    mul w14, w2, w14", f"    str w14, [sp, #{S_STEP_OFF}]",
-        "    dup v24.4s, w14", "    str q24, [sp, #272]",
-        "    str w3, [sp, #316]", f"    str w4, [sp, #{TTOP_OFF}]", "    str w3, [sp, #324]",
-        "    str x5, [sp, #328]", f"    str wzr, [sp, #{HMASK_OFF}]",
+        "    str w17, [sp, #192]", "    str w18, [sp, #196]", "    str w19, [sp, #200]",
+        "    str w20, [sp, #784]", "    str w21, [sp, #788]",
+        "    mov w14, #13", "    mul w14, w2, w14", "    str w14, [sp, #208]",
+        "    dup v24.4s, w14", "    str q24, [sp, #176]",
+        "    str w3, [sp, #212]", "    str w4, [sp, #204]", "    str w3, [sp, #220]",
+        "    str x5, [sp, #224]", "    str wzr, [sp, #216]",
         f"    cbz w3, .Ldone_{fn_name}",
 
         ".align 6", f".Lmacro_{fn_name}:",
-        "    ldr w10, [sp, #316]", f"    mov w11, #{batch_k}",
+        "    ldr w10, [sp, #212]", f"    mov w11, #{batch_k}",
         "    cmp w10, w11", "    csel w10, w10, w11, lo",
-        "    str w10, [sp, #336]", "    str wzr, [sp, #340]", "    str wzr, [sp, #344]",
+        "    str w10, [sp, #232]", "    str wzr, [sp, #236]", "    str wzr, [sp, #792]",
 
         ".align 6", f".Lpass_{fn_name}:",
     ]
     for ins in seg1_ins:
         lines.append("    " + ins)
-    lines += ["    add x29, x29, #256", f"    bl .Lblk_{fn_name}", "    sub x29, x29, #256", f"    add x30, sp, #{X30_BASE}"]
+    lines += ["    add x29, x29, #256", f"    bl .Lblk_{fn_name}", "    sub x29, x29, #256", "    add x30, sp, #240"]
     for ins in seg2_ins:
         lines.append("    " + ins)
-    lines += [f"    bl .Lblk_{fn_name}", f"    add x30, sp, #{X30_BASE}"]
+    lines += [f"    bl .Lblk_{fn_name}", "    add x30, sp, #240"]
     for ins in seg3_ins:
         lines.append("    " + ins)
-    lines += ["    ldr w25, [sp, #344]", f"    cbnz w25, .Lpre1_{fn_name}"]
+    lines += ["    ldr w25, [sp, #792]", f"    cbnz w25, .Lpre1_{fn_name}"]
     for ins in pre3_p0:
         lines.append("    " + ins)
     lines += [
         f"    b .Lcall3_{fn_name}",
         ".align 6", f".Lpre1_{fn_name}:",
-        "    ldr w25, [sp, #340]", f"    add x26, sp, #{BUF_BASE}", "    add x26, x26, x25, lsl #5",
+        "    ldr w25, [sp, #236]", "    add x26, sp, #800", "    add x26, x26, x25, lsl #5",
         "    ldp w8,  w9,  [x26, #0]",  "    ldp w10, w11, [x26, #8]",
         "    ldp w12, w13, [x26, #16]", "    ldp w14, w15, [x26, #24]",
     ]
@@ -1118,21 +943,21 @@ def emit_h13_func(fn_name, batch_k=16):
         lines.append("    " + ins)
     lines += [
         f".Lcall3_{fn_name}:",
-        "    add x29, x29, #256", f"    bl .Lblk_{fn_name}", "    sub x29, x29, #256", f"    add x30, sp, #{X30_BASE}",
-        "    ldr w25, [sp, #344]", f"    cbnz w25, .Lpost1_{fn_name}",
+        "    add x29, x29, #256", f"    bl .Lblk_{fn_name}", "    sub x29, x29, #256", "    add x30, sp, #240",
+        "    ldr w25, [sp, #792]", f"    cbnz w25, .Lpost1_{fn_name}",
     ]
     for ins in post3_p0:
         lines.append("    " + ins)
     lines += [
-        "    ldr w25, [sp, #340]", f"    add x27, sp, #{BUF_BASE}", "    add x27, x27, x25, lsl #5",
-        "    stp w8,  w9,  [x27, #0]",  "    stp w10, w11, [x27, #8]",
-        "    stp w12, w13, [x27, #16]", "    stp w14, w15, [x27, #24]",
-        "    add w25, w25, #1", "    str w25, [sp, #340]",
-        "    ldr w26, [sp, #336]", "    cmp w25, w26", f"    blo .Lpass_{fn_name}",
-        "    ldr q24, [sp, #256]", "    ldr q25, [sp, #352]", "    str q25, [sp, #256]", "    str q24, [sp, #352]",
-        "    ldr w10, [sp, #288]", "    ldr w11, [sp, #292]", "    ldr w12, [sp, #384]", "    ldr w13, [sp, #388]",
-        "    str w12, [sp, #288]", "    str w13, [sp, #292]", "    str w10, [sp, #384]", "    str w11, [sp, #388]",
-        "    str wzr, [sp, #340]", "    mov w10, #1", "    str w10, [sp, #344]",
+        "    ldr w25, [sp, #236]", "    add x26, sp, #800", "    add x26, x26, x25, lsl #5",
+        "    stp w8,  w9,  [x26, #0]",  "    stp w10, w11, [x26, #8]",
+        "    stp w12, w13, [x26, #16]", "    stp w14, w15, [x26, #24]",
+        "    add w25, w25, #1", "    str w25, [sp, #236]",
+        "    ldr w26, [sp, #232]", "    cmp w25, w26", f"    blo .Lpass_{fn_name}",
+        "    ldr q24, [sp, #160]", "    ldr q25, [sp, #768]", "    str q25, [sp, #160]", "    str q24, [sp, #768]",
+        "    ldp w10, w11, [sp, #192]", "    ldr w12, [sp, #784]", "    ldr w13, [sp, #788]",
+        "    stp w12, w13, [sp, #192]", "    str w10, [sp, #784]", "    str w11, [sp, #788]",
+        "    str wzr, [sp, #236]", "    mov w10, #1", "    str w10, [sp, #792]",
         f"    b .Lpass_{fn_name}",
 
         ".align 6", f".Lpost1_{fn_name}:",
@@ -1140,26 +965,25 @@ def emit_h13_func(fn_name, batch_k=16):
     for ins in post3_p1:
         lines.append("    " + ins)
     lines += [
-        "    ldr w25, [sp, #340]", "    add w25, w25, #1", "    str w25, [sp, #340]",
-        "    ldr w26, [sp, #336]", "    cmp w25, w26", f"    blo .Lpass_{fn_name}",
-        "    ldr q24, [sp, #256]", "    ldr q25, [sp, #352]", "    str q25, [sp, #256]", "    str q24, [sp, #352]",
-        "    ldr w10, [sp, #288]", "    ldr w11, [sp, #292]", "    ldr w12, [sp, #384]", "    ldr w13, [sp, #388]",
-        "    str w12, [sp, #288]", "    str w13, [sp, #292]", "    str w10, [sp, #384]", "    str w11, [sp, #388]",
-        "    ldr w10, [sp, #316]", "    ldr w11, [sp, #336]", "    sub w10, w10, w11", "    str w10, [sp, #316]",
-        f"    ldr w27, [sp, #{HMASK_OFF}]", f"    cbnz w27, .Lhit_{fn_name}", f"    cbnz w10, .Lmacro_{fn_name}",
+        "    ldr w25, [sp, #236]", "    add w25, w25, #1", "    str w25, [sp, #236]",
+        "    ldr w26, [sp, #232]", "    cmp w25, w26", f"    blo .Lpass_{fn_name}",
+        "    ldr q24, [sp, #160]", "    ldr q25, [sp, #768]", "    str q25, [sp, #160]", "    str q24, [sp, #768]",
+        "    ldp w10, w11, [sp, #192]", "    ldr w12, [sp, #784]", "    ldr w13, [sp, #788]",
+        "    stp w12, w13, [sp, #192]", "    str w10, [sp, #784]", "    str w11, [sp, #788]",
+        "    ldr w10, [sp, #212]", "    ldr w11, [sp, #232]", "    sub w10, w10, w11", "    str w10, [sp, #212]",
+        "    ldr w27, [sp, #216]", f"    cbnz w27, .Lhit_{fn_name}", f"    cbnz w10, .Lmacro_{fn_name}",
 
         f".Ldone_{fn_name}:",
-        "    ldr w10, [sp, #324]", "    ldr x5, [sp, #328]", "    str w10, [x5]", "    mov w0, #0", f"    b .Lexit_{fn_name}",
+        "    ldr w10, [sp, #220]", "    ldr x5, [sp, #224]", "    str w10, [x5]", "    mov w0, #0", f"    b .Lexit_{fn_name}",
         f".Lhit_{fn_name}:",
-        "    ldr w11, [sp, #324]", "    sub w11, w11, w10", "    ldr x5, [sp, #328]", "    str w11, [x5]", "    mov w0, w27",
+        "    ldr w11, [sp, #220]", "    sub w11, w11, w10", "    ldr x5, [sp, #224]", "    str w11, [x5]", "    mov w0, w27",
         f".Lexit_{fn_name}:",
-        f"    add x10, sp, #{SAVE_BASE}",
-        "    ldp d8, d9, [x10, #96]",    "    ldp d10, d11, [x10, #112]",
-        "    ldp d12, d13, [x10, #128]", "    ldp d14, d15, [x10, #144]",
-        "    ldp x19, x20, [x10, #0]",   "    ldp x21, x22, [x10, #16]",
-        "    ldp x23, x24, [x10, #32]",  "    ldp x25, x26, [x10, #48]",
-        "    ldp x27, x28, [x10, #64]",  "    ldp x29, x30, [x10, #80]",
-        f"    add sp, sp, #{frame}", "    ret",
+        "    ldp d8, d9, [sp, #96]",    "    ldp d10, d11, [sp, #112]",
+        "    ldp d12, d13, [sp, #128]", "    ldp d14, d15, [sp, #144]",
+        "    ldp x19, x20, [sp, #0]",   "    ldp x21, x22, [sp, #16]",
+        "    ldp x23, x24, [sp, #32]",  "    ldp x25, x26, [sp, #48]",
+        "    ldp x27, x28, [sp, #64]",  "    ldp x29, x30, [sp, #80]",
+        "    add sp, sp, #1152", "    ret",
 
         ".align 6", f".Lblk_{fn_name}:",
     ]
@@ -1180,19 +1004,19 @@ def main():
     ]
     out += emit_n4_func("sha256d_n4_chunk_aarch64")
     out.append("")
-    out += emit_h13_func("sha256d_h13_chunk_aarch64", batch_k=16)
+    out += emit_h13_func("sha256d_h13_chunk_aarch64", batch_k=8)
     out += [
         "",
         ".align 4",
         ".Lvk_sha256d:",
     ]
-    for _, v in EXTRAS:
-        out.append(f"    .word 0x{v:08x}, 0x{v:08x}, 0x{v:08x}, 0x{v:08x}")
     for v in K:
+        out.append(f"    .word 0x{v:08x}, 0x{v:08x}, 0x{v:08x}, 0x{v:08x}")
+    for _, v in EXTRAS:
         out.append(f"    .word 0x{v:08x}, 0x{v:08x}, 0x{v:08x}, 0x{v:08x}")
     out += [
         "",
-        '.section .note.GNU-stack,"",%progbits',
+        ".section .note.GNU-stack,\"\",%progbits",
         "",
     ]
     dst = Path(__file__).resolve().parent / "sha256d_aarch64.S"
