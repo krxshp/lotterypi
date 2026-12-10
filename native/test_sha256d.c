@@ -2,7 +2,7 @@
 #define _DEFAULT_SOURCE
 #endif
 
-#include "sha256d.h"
+#include "sha256d_internal.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -158,13 +158,32 @@ static void check_scans(int impl, const uint8_t header[80], const uint8_t expect
                 memcmp(hash, expected, sizeof(hash)) == 0, impl, "genesis in every 13-way lane");
     }
 
-    /* Place genesis on both sides of the 13-way macro-batch boundary. */
-    for (unsigned gpos = 0; gpos < 20; ++gpos) {
-        uint32_t idx = gpos * 13 + (gpos % 13);
+    /* Exercise full and partial hybrid macro-batches, including their replay bounds. */
+    const uint32_t group = SHA256D_NEON_HYBRID_LANES;
+    const uint32_t macro_batch = group * SHA256D_NEON_HYBRID_BATCH_GROUPS;
+    const uint32_t count = macro_batch + 2 * group;
+    const uint32_t offsets[] = {
+        0, group - 1, macro_batch - group, macro_batch - 1,
+        macro_batch, macro_batch + group - 1, count - 1,
+    };
+    for (size_t i = 0; i < sizeof(offsets) / sizeof(*offsets); ++i) {
+        uint32_t idx = offsets[i];
         uint32_t start = genesis_nonce - idx * 3;
-        done = sha256d_scan(midstate, tail, start, 260, 3, target, impl, &nonce, hash);
-        require(done > idx && done <= 260 && nonce == genesis_nonce &&
+        done = sha256d_scan(midstate, tail, start, count, 3, target, impl, &nonce, hash);
+        require(done > idx && done <= count && nonce == genesis_nonce &&
                 memcmp(hash, expected, sizeof(hash)) == 0, impl, "genesis across 13-way macro-batches");
+        if (impl == SHA256D_IMPL_NEON_HYBRID) {
+            uint32_t batch_end = (idx / macro_batch + 1) * macro_batch;
+            require(done == (batch_end < count ? batch_end : count),
+                    impl, "hybrid hit reports the end of its macro-batch");
+
+            --target[31];
+            memset(hash, 0xa5, sizeof(hash));
+            done = sha256d_scan(midstate, tail, start, count, 3, target, impl, &nonce, hash);
+            require(done == count && nonce == UINT32_MAX && hash[0] == 0xa5,
+                    impl, "hybrid scan resumes after a top-word false positive");
+            ++target[31];
+        }
     }
 
     done = sha256d_scan(midstate, tail, genesis_nonce - 6, 7, 1, target, impl, &nonce, hash);

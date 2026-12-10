@@ -376,3 +376,89 @@ The two initial scalar Sigma reorderings duplicated rotation counts and failed t
 The kept kernel schedules the compression and message expansion instructions over two shared NEON rounds at a time. The generator preserves register dependencies and uses estimated instruction latencies to prioritize the critical path. The wider scheduling window was also a verified improvement and appears in commit 22ab3b8. The kept schedule had the lowest one-thread cycle cost among the confirmed candidates and improved four-thread throughput over the live reference.
 
 Three interleaved 24-million-nonce trials confirmed the choice. The live reference measured 708.14 cycles/hash, 11,166,200 H/s at four threads, and 2.655 / 2.654 IPC. The kept kernel measured 707.47 cycles/hash, 11,173,756 H/s, and 2.657 / 2.657 IPC. It won all three paired one-thread trials and both valid paired four-thread trials. The third four-thread sample fell outside the CPU cycle budget. The phase-return combination with a window of seven measured 708.48 cycles/hash and 11,167,279 H/s in the longer trials.
+
+## 2026-12-10 sixth round
+
+The live 13-way kernel from df59705 served as the reference. Its rebuilt library matched the installed Pi binary. Linux reported 3,938,004 kB of usable RAM. The sweep tested NEON scheduling and alignment, first-hash constant loads, digest-buffer addressing, the top-word filter, scalar constant placement, and macro-batch and scan-chunk sizes.
+
+GCC 14.2.0 built the candidates. The benchmark used the Pi's performance governor at 2.0 GHz, pinned one-thread runs to core 3, and used all cores for four-thread runs. Each timed sweep acquired the shared benchmark lock, checked for competing processes and agy jobs, and paused the miner until the sweep finished. Screening used six or eight million nonces per invocation, with retries at twelve or twenty-four million. The reference and four batch finalists use medians from five interleaved 16-million-nonce runs. IPC divides PMU instructions by cycles. Samples outside 98–102% of the nominal CPU cycle budget, more than 2 MHz from 2.0 GHz, or with any current throttle flags were excluded.
+
+All 66 timed candidates passed the scalar, NEON, and hybrid cases in `test_sha256d`. The Pi 4 skipped the SHA2-extension case. Two initial early-verification variants dropped the scalar check for earlier lanes and failed the genesis test. The corrected versions passed and were slower.
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Live 13-way kernel (df59705) | 707.46 | 11,180,113 | 2.657 / 2.657 | **Kept** |
+| Pair first-hash padding constants in an unused message register | 709.98 | 11,058,782 | 2.648 / 2.646 | Rejected |
+| Pair first-hash padding and context constants in a message register | 710.96 | 11,125,985 | 2.643 / 2.642 | Rejected |
+| Pair first-hash padding constants in a scratch register | 709.98 | 11,074,564 | 2.648 / 2.646 | Rejected |
+| Pair first-hash padding and context constants in a scratch register | 710.96 | 11,123,958 | 2.643 / 2.643 | Rejected |
+| Index the scalar digest buffer in bytes | 708.91 | 11,166,015 | 2.652 / 2.651 | Rejected |
+| Index the digest buffer in bytes and derive the scanned group count | 708.90 | 11,163,246 | 2.652 / 2.651 | Rejected |
+| Pair first-hash constants and index the digest buffer in bytes | 710.97 | 11,131,928 | 2.643 / 2.642 | Rejected |
+| Weight paired NEON loads more heavily in the interleaver | 711.87 | 11,116,543 | 2.641 / 2.640 | Rejected |
+| Weight NEON bit selects more heavily in the interleaver | 717.06 | 11,036,977 | 2.622 / 2.621 | Rejected |
+| Weight paired NEON loads and bit selects more heavily | 714.55 | 11,074,528 | 2.631 / 2.631 | Rejected |
+| Weight NEON bit selects more heavily in the shared block | 712.04 | 11,114,255 | 2.641 / 2.639 | Rejected |
+| Weight NEON shifts more heavily in the shared block | 710.99 | 11,047,716 | 2.645 / 2.644 | Rejected |
+| Weight NEON non-shift instructions more heavily | 717.10 | 10,938,987 | 2.622 / 2.620 | Rejected |
+| Weight paired NEON loads and change the scalar pairing phase | 714.22 | 10,982,350 | 2.633 / 2.631 | Rejected |
+| Use a shared NEON ready window of 8 | 708.10 | 11,174,809 | 2.655 / 2.654 | Rejected |
+| Use a shared NEON ready window of 9 | 708.16 | 11,115,720 | 2.655 / 2.653 | Rejected |
+| Use a shared NEON ready window of 11 | 708.11 | 11,097,151 | 2.655 / 2.654 | Rejected |
+| Use a longer NEON shift latency in the shared scheduler | 708.57 | 11,108,460 | 2.654 / 2.653 | Rejected |
+| Use a longer NEON load latency in the shared scheduler | 708.14 | 11,171,658 | 2.655 / 2.654 | Rejected |
+| Use longer NEON ALU and shift latencies in the shared scheduler | 709.86 | 11,146,085 | 2.649 / 2.648 | Rejected |
+| Give dependency spacing and critical-path depth more weight | 710.21 | 11,138,322 | 2.647 / 2.648 | Rejected |
+| Use longer NEON latencies and a wider ready window | 709.88 | 11,114,586 | 2.649 / 2.648 | Rejected |
+| Place the shared block at offset 0 from a cache-line boundary | 708.10 | 11,174,066 | 2.655 / 2.654 | Rejected |
+| Place the shared block at offset 16 from a cache-line boundary | 708.13 | 11,172,641 | 2.655 / 2.654 | Rejected |
+| Place the shared block at offset 32 from a cache-line boundary | 708.10 | 11,183,396 | 2.655 / 2.654 | Rejected |
+| Place the shared block at offset 64 from a cache-line boundary | 708.13 | 11,169,870 | 2.655 / 2.654 | Rejected |
+| Place the shared block at offset 80 from a cache-line boundary | 708.12 | 11,157,004 | 2.655 / 2.654 | Rejected |
+| Place the shared block at offset 96 from a cache-line boundary | 708.09 | 11,179,044 | 2.655 / 2.654 | Rejected |
+| Place the shared block at offset 112 from a cache-line boundary | 708.12 | 11,173,190 | 2.655 / 2.654 | Rejected |
+| Branch to full verification on a possible top-word match | 712.13 | 11,106,614 | 2.639 / 2.637 | Rejected |
+| Early verification with a combined final top-word check, initial | â€” | â€” | â€” / â€” | Rejected by native test |
+| Early verification with the final scalar top word checked first, initial | â€” | â€” | â€” / â€” | Rejected by native test |
+| Early verification with comparison in the vector registers | 712.55 | 11,102,910 | 2.637 / 2.636 | Rejected |
+| 16 groups per macro-batch | 708.07 | 11,165,512 | 2.656 / 2.654 | Rejected |
+| 48 groups per macro-batch | 707.80 | 11,171,848 | 2.656 / 2.655 | Rejected |
+| 64 groups per macro-batch | 707.78 | 11,165,326 | 2.656 / 2.655 | Rejected |
+| 80 groups per macro-batch | 707.37 | 11,176,423 | 2.658 / 2.657 | Rejected after confirmation |
+| 256 groups per hybrid scan chunk | 707.94 | 11,173,613 | 2.656 / 2.655 | Rejected |
+| 384 groups per hybrid scan chunk | 707.88 | 11,177,245 | 2.656 / 2.655 | Rejected |
+| 448 groups per hybrid scan chunk | 707.91 | 11,174,334 | 2.656 / 2.653 | Rejected |
+| 576 groups per hybrid scan chunk | 708.02 | 11,179,900 | 2.656 / 2.655 | Rejected |
+| Early verification with a combined final top-word check, corrected | 712.05 | 11,110,368 | 2.639 / 2.637 | Rejected |
+| Early verification with the final scalar top word checked first, corrected | 712.16 | 11,111,125 | 2.639 / 2.638 | Rejected |
+| Early verification with the shared block at offset 0 | 712.50 | 11,107,379 | 2.637 / 2.638 | Rejected |
+| Early verification with the shared block at offset 16 | 712.11 | 11,113,769 | 2.639 / 2.638 | Rejected |
+| Early verification with the shared block at offset 32 | 712.14 | 11,078,531 | 2.639 / 2.637 | Rejected |
+| Early verification with the shared block at offset 64 | 712.12 | 11,112,189 | 2.639 / 2.637 | Rejected |
+| Early verification with the shared block at offset 96 | 712.13 | 11,109,815 | 2.639 / 2.638 | Rejected |
+| Accumulate possible top-word matches in condition flags | 709.66 | 11,075,641 | 2.647 / 2.646 | Rejected |
+| Condition flags and shared block at offset 0 | 709.64 | 11,147,681 | 2.647 / 2.646 | Rejected |
+| Condition flags and shared block at offset 16 | 709.62 | 11,147,450 | 2.647 / 2.646 | Rejected |
+| Condition flags and shared block at offset 32 | 709.60 | 11,151,169 | 2.647 / 2.646 | Rejected |
+| Condition flags and shared block at offset 96 | 709.63 | 11,077,161 | 2.647 / 2.646 | Rejected |
+| 80-group macro-batches and 400-group scan chunks | 707.79 | 11,161,497 | 2.656 / 2.655 | Rejected |
+| 80-group macro-batches and 480-group scan chunks | 707.34 | 11,180,064 | 2.658 / 2.657 | Rejected after confirmation |
+| 48-group macro-batches and 480-group scan chunks | 707.77 | 11,128,882 | 2.656 / 2.655 | Rejected |
+| 48-group macro-batches and 384-group scan chunks | 707.81 | 11,128,613 | 2.656 / 2.655 | Rejected |
+| 64-group macro-batches and 384-group scan chunks | 707.71 | 11,151,175 | 2.657 / 2.656 | Rejected |
+| 96 groups per macro-batch | 707.77 | 11,177,726 | 2.656 / 2.655 | Rejected |
+| 128 groups per macro-batch | 707.35 | 11,161,880 | 2.658 / 2.656 | Rejected after confirmation |
+| 256 groups per macro-batch | 707.35 | 11,176,640 | 2.658 / 2.657 | Rejected after confirmation |
+| Fold the first scalar constant of each pair into the first-hash state | 708.79 | 11,178,230 | 2.653 / 2.655 | Rejected |
+| Fold the carried scalar constants into the first-hash state | 707.86 | 11,173,856 | 2.656 / 2.655 | Rejected |
+| Fold both scalar constants into the first-hash state | 707.89 | 11,105,422 | 2.656 / 2.655 | Rejected |
+| Fold constants early in the scalar second-hash tail | 707.86 | 11,175,704 | 2.656 / 2.655 | Rejected |
+| Fold constants early throughout the scalar tails | 708.19 | 11,162,020 | 2.655 / 2.654 | Rejected |
+| Fold first-hash scalar constants before message expansion | 710.38 | 11,139,427 | 2.647 / 2.645 | Rejected |
+| Fold scalar tail constants before message expansion | 712.39 | 11,031,512 | 2.639 / 2.638 | Rejected |
+
+The 80-group macro-batch with 480-group scan chunks had the lowest confirmed one-thread cycle cost. The reference and candidate measured 707.37 and 707.23 cycles/hash in six interleaved 24-million-nonce trials. Their four-thread medians were 11,185,110 and 11,186,153 H/s. Seven additional 48-million-nonce four-thread trials yielded six valid measurements for each kernel, with medians of 11,175,738 and 11,173,852 H/s respectively. Each kernel measured 2.658 four-thread IPC in the longer throughput runs.
+
+The four-thread results varied in direction across run lengths, so the live 13-way kernel was retained. The native test now derives the replay boundary from the configured macro-batch size and checks hits and top-word false positives on both sides of that boundary.
+
+The packaged release passed all 48 Python tests and the scalar, NEON, and hybrid native tests on the Pi. Its rebuilt library matched the benchmark reference and the installed library byte for byte. A staged install passed systemd unit verification, and the live service reported a connected and authorized pool after the benchmarks.
