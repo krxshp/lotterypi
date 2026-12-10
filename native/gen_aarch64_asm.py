@@ -281,15 +281,13 @@ def schedule_shared_neon_rounds(instructions):
         for producer in inputs[index]:
             critical[producer] = max(critical[producer], depth)
 
-    ready_window = 12
+    ready_window = 10
     order = {}
     output = []
-    previous_pipe = "shift"
 
     def priority(index):
         spacing = min((len(output) - order[producer] for producer in inputs[index]), default=5)
-        alternates = pipes[index] != previous_pipe
-        score = 1 * min(spacing, 5) + 3 * alternates + 1 * critical[index] - index
+        score = 1 * min(spacing, 5) + 1 * critical[index] - index
         return score, -index
 
     while len(output) < len(instructions):
@@ -301,7 +299,6 @@ def schedule_shared_neon_rounds(instructions):
         index = max(ready, key=priority)
         order[index] = len(output)
         output.append(instructions[index])
-        previous_pipe = pipes[index]
     return output
 
 
