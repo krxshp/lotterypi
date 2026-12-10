@@ -2,7 +2,9 @@
 
 import socket
 import subprocess
+import time
 from dataclasses import dataclass
+from pathlib import Path
 
 from lottery_miner.config import (
     TEMP_WARN_C,
@@ -11,6 +13,11 @@ from lottery_miner.config import (
     THERMAL_PWM_MIN_DUTY,
     THERMAL_PWM_MIN_ON_SEC,
 )
+
+_THERMAL_ZONE_PATH = Path("/sys/class/thermal/thermal_zone0/temp")
+_THROTTLE_CACHE_TTL_SEC = 10.0
+_last_throttle_check = 0.0
+_last_throttle_flags = 0
 
 
 @dataclass
@@ -32,24 +39,38 @@ def _run_vcgencmd(arg: str) -> str:
         return ""
 
 
+def _read_sysfs_temp_c() -> float | None:
+    try:
+        raw = _THERMAL_ZONE_PATH.read_text(encoding="ascii").strip()
+        return int(raw) / 1000.0
+    except (OSError, ValueError):
+        return None
+
+
 def get_pi_stats() -> PiStats:
-    temp_raw = _run_vcgencmd("measure_temp")
-    throttle_raw = _run_vcgencmd("get_throttled")
+    global _last_throttle_check, _last_throttle_flags
 
-    temp_c = 0.0
-    if "temp=" in temp_raw:
-        try:
-            temp_c = float(temp_raw.split("=")[1].replace("'C", "").strip())
-        except ValueError:
-            pass
+    temp_c = _read_sysfs_temp_c()
+    if temp_c is None:
+        temp_c = 0.0
+        temp_raw = _run_vcgencmd("measure_temp")
+        if "temp=" in temp_raw:
+            try:
+                temp_c = float(temp_raw.split("=")[1].replace("'C", "").strip())
+            except ValueError:
+                pass
 
-    flags = 0
-    if "throttled=" in throttle_raw:
-        try:
-            flags = int(throttle_raw.split("=")[1], 16)
-        except ValueError:
-            pass
+    now = time.monotonic()
+    if _last_throttle_check == 0.0 or (now - _last_throttle_check) >= _THROTTLE_CACHE_TTL_SEC:
+        throttle_raw = _run_vcgencmd("get_throttled")
+        if "throttled=" in throttle_raw:
+            try:
+                _last_throttle_flags = int(throttle_raw.split("=")[1], 16)
+            except ValueError:
+                pass
+        _last_throttle_check = now
 
+    flags = _last_throttle_flags
     return PiStats(
         cpu_temp_c=temp_c,
         throttled_flags=flags,

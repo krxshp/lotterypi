@@ -67,11 +67,11 @@ WORKER_COUNT = 4
 # Hashes per worker loop before checking pause/job updates (8192 is a good Pi default).
 MINING_BATCH_SIZE = 8192
 
-# Native pool scan batching (auto-sized from measured rate to ~0.5-2.0 s).
+# Native pool scan batching (auto-sized from measured rate to ~0.5-4.0 s).
 # Set POOL_NATIVE_BATCH_SIZE > 0 (or LOTTERY_NATIVE_BATCH_SIZE) to override auto-sizing.
-POOL_BATCH_TARGET_SECONDS = 1.0
+POOL_BATCH_TARGET_SECONDS = 2.0
 POOL_BATCH_MIN_SECONDS = 0.5
-POOL_BATCH_MAX_SECONDS = 2.0
+POOL_BATCH_MAX_SECONDS = 4.0
 POOL_NATIVE_BATCH_SIZE = 0
 
 # Hasher backend: "auto" (NEON+scalar hybrid on Pi 4), "scalar", "neon", "crypto", or "neon+scalar".
