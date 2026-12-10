@@ -673,3 +673,91 @@ The reference measured 706.94 cycles/hash and 11,195,852 H/s. The kept kernel me
 In the 48-million-nonce four-thread check, the reference measured 11,196,821 H/s and the kept kernel measured 11,214,138 H/s. The medians use five reference samples and four candidate samples. The candidate won all four comparisons with two valid samples.
 
 The packaged release passed all 48 Python harness tests, the scalar, NEON, and hybrid native tests, and systemd unit verification in a staged install. Its generated assembly and rebuilt library matched the timed candidate byte for byte.
+
+## 2026-12-10 tenth round
+
+The deployed 13-way kernel from `89c29e3` served as the reference. Its library matched the rebuilt binary, and `54b63bb` already carried it on `origin/test-harness`. Linux reported 3,938,004 kB of usable RAM. The earlier LotteryPi results, the cpuminer comparison, and the agy wider-kernel measurements guided the choice to retain the 8 NEON plus 5 scalar layout for this sweep.
+
+GCC 14.2.0 built the candidates. Each sweep checked for competing benchmarks and agy jobs, acquired the shared benchmark lock, and paused the miner during timing. The performance governor held the CPU at 2.0 GHz. One-thread runs used core 3 and four-thread runs used all cores. IPC divides PMU instructions by PMU cycles. Samples outside 98–102% of the nominal cycle budget, more than 2 MHz from 2.0 GHz, or with active throttle flags were discarded.
+
+The native scalar, NEON, and hybrid cases passed on 67 candidate builds. The Pi skipped the SHA2-extension case. Eleven early builds failed the native suite and were excluded from timing. Three builds reproduced the reference library and two other builds reproduced each other. The screen timed 63 distinct candidate libraries alongside the reference.
+
+Screening used eight million nonces per run, with twelve million for retries. Italicized rows show medians from five alternating 16-million-nonce runs per build and thread count. One reference four-thread sample fell outside the cycle budget.
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| *Live 13-way kernel (`89c29e3`)* | 705.81 | 11,207,324 | 2.663 / 2.662 | **Kept** |
+| Fold precomputed first-hash sums into Choose, delay the next constant load | 710.24 | 11,139,482 | 2.646 / 2.645 | Rejected |
+| Fold precomputed first-hash sums into Choose, list-schedule the constant load | 709.33 | 11,130,677 | 2.650 / 2.648 | Rejected |
+| Fold precomputed first-hash sums into Choose, place the next constant load immediately afterward | 710.17 | 11,105,012 | 2.646 / 2.647 | Rejected, same binary as the delayed first-hash load |
+| Fold precomputed second-hash sums into Choose, delay the next constant load | 709.56 | 11,124,009 | 2.649 / 2.649 | Rejected |
+| Fold precomputed second-hash sums into Choose, list-schedule the constant load | 708.11 | 11,178,891 | 2.654 / 2.653 | Rejected |
+| Fold precomputed second-hash sums into Choose, place the next constant load immediately afterward | 709.43 | 11,146,943 | 2.649 / 2.648 | Rejected |
+| Fold precomputed sums in both hashes, delay the next constant loads | 712.54 | 11,107,303 | 2.637 / 2.636 | Rejected |
+| Fold precomputed sums in both hashes, list-schedule the constant loads | 712.13 | 11,126,217 | 2.639 / 2.641 | Rejected |
+| Fold precomputed sums in both hashes, place the next constant loads immediately afterward | 713.48 | 11,091,316 | 2.634 / 2.633 | Rejected |
+| Reuse the dead NEON state word for the round-60 Choose mask | 709.34 | 11,082,317 | 2.650 / 2.649 | Rejected |
+| Reuse the round-60 Choose mask and accumulate the final state word in parallel | 709.83 | 11,118,511 | 2.648 / 2.647 | Rejected |
+| Combine Choose and Sigma1 before updating h in first-hash inline rounds | 717.47 | 10,984,174 | 2.620 / 2.623 | Rejected |
+| Combine Choose and Sigma1 and postpone Majority in first-hash inline rounds | 718.22 | 10,999,621 | 2.617 / 2.616 | Rejected |
+| Combine Choose and Sigma1 before updating h in second-hash inline rounds | 714.46 | 11,007,220 | 2.631 / 2.630 | Rejected |
+| Combine Choose and Sigma1 and postpone Majority in second-hash inline rounds | 714.04 | 11,083,892 | 2.633 / 2.632 | Rejected |
+| Combine Choose and Sigma1 before updating h in shared rounds | 709.90 | 11,145,494 | 2.648 / 2.647 | Rejected |
+| Combine Choose and Sigma1 and postpone Majority in shared rounds | 713.74 | 11,102,538 | 2.634 / 2.638 | Rejected |
+| Combine Choose and Sigma1 before updating h across the hybrid | 720.67 | 10,978,245 | 2.609 / 2.608 | Rejected |
+| Combine Choose and Sigma1 and postpone Majority across the hybrid | 724.69 | 10,921,369 | 2.594 / 2.593 | Rejected |
+| Reduce the un-swapped NEON words for a zero target, branch before reduction | 707.68 | 11,178,292 | 2.656 / 2.655 | Rejected |
+| Reduce the un-swapped NEON words for a zero target, branch after reduction | 708.70 | 11,162,160 | 2.653 / 2.652 | Rejected |
+| Pair precomputed first-hash sums for rounds 4 and 5 | 711.32 | 11,140,964 | 2.642 / 2.646 | Rejected |
+| Pair precomputed second-hash sums for rounds 2 and 3 | 711.75 | 11,118,900 | 2.641 / 2.641 | Rejected |
+| Pair first-hash rounds 4–5 and second-hash rounds 2–3 | 711.52 | 11,069,540 | 2.641 / 2.640 | Rejected |
+| Pair precomputed second-hash sums for rounds 1 and 2 | 712.71 | 11,101,885 | 2.637 / 2.636 | Rejected |
+| Pair first-hash rounds 4–5 and second-hash rounds 1–2 | 711.91 | 11,121,057 | 2.640 / 2.640 | Rejected |
+| Start shared rounds at byte 36 of a cache line | 706.63 | 11,158,416 | 2.660 / 2.658 | Rejected |
+| Start shared rounds at byte 40 of a cache line | 706.23 | 11,200,872 | 2.662 / 2.660 | Rejected |
+| Start shared rounds at byte 44 of a cache line | 706.30 | 11,201,551 | 2.662 / 2.661 | Rejected |
+| Start shared rounds at byte 52 of a cache line | 706.27 | 11,138,541 | 2.662 / 2.660 | Rejected |
+| *Start shared rounds at byte 56 of a cache line* | 705.84 | 11,202,770 | 2.663 / 2.662 | Rejected after confirmation |
+| Start shared rounds at byte 60 of a cache line | 706.36 | 11,198,966 | 2.661 / 2.661 | Rejected |
+| Align the second-phase entry to 16 bytes | 706.31 | 11,194,000 | 2.662 / 2.660 | Rejected |
+| Align the second-phase entry to 32 bytes | 706.23 | 11,130,339 | 2.662 / 2.661 | Rejected |
+| Align the second-phase tail to 16 bytes | 706.25 | 11,200,917 | 2.662 / 2.661 | Rejected |
+| *Start the hybrid pass at byte 4 of a cache line* | 705.85 | 11,203,770 | 2.663 / 2.662 | Rejected after confirmation |
+| Start the hybrid pass at byte 8 of a cache line | 706.34 | 11,191,083 | 2.661 / 2.660 | Rejected |
+| Start the hybrid pass at byte 12 of a cache line | 707.52 | 11,178,090 | 2.657 / 2.661 | Rejected |
+| Start the hybrid pass at byte 20 of a cache line | 706.33 | 11,204,779 | 2.662 / 2.661 | Rejected |
+| Start the hybrid pass at byte 24 of a cache line | 706.85 | 11,203,808 | 2.660 / 2.661 | Rejected |
+| Start the hybrid pass at byte 28 of a cache line | 706.31 | 11,173,584 | 2.662 / 2.662 | Rejected |
+| Pair the first-hash initial state and Majority operand loads | 710.02 | 11,148,319 | 2.647 / 2.648 | Rejected |
+| Pair the first-hash initial state and Majority operand loads, compute Majority early | 709.51 | 11,148,349 | 2.649 / 2.648 | Rejected |
+| Pair the second-hash initial state and Majority operand loads | 707.93 | 11,142,939 | 2.655 / 2.653 | Rejected |
+| Pair the second-hash initial state and Majority operand loads, compute Majority early | 708.88 | 11,083,227 | 2.652 / 2.650 | Rejected |
+| Pair the initial state and Majority operand loads in both hashes | 713.85 | 11,105,858 | 2.633 / 2.637 | Rejected |
+| Pair the initial state and Majority operand loads in both hashes, compute Majority early | 711.24 | 11,123,932 | 2.643 / 2.642 | Rejected |
+| Pair first-hash sums and preload the fixed Majority operand | 708.07 | 11,173,907 | 2.654 / 2.653 | Rejected |
+| Accumulate d and h in parallel in inline second-hash rounds, corrected | 720.41 | 10,983,356 | 2.618 / 2.617 | Rejected |
+| Accumulate d and h in parallel in shared rounds, corrected | 713.50 | 11,093,080 | 2.641 / 2.640 | Rejected |
+| Use two-cycle NEON ADD latency in shared and inline second-hash scheduling | 708.39 | 11,168,650 | 2.654 / 2.653 | Rejected |
+| Use two-cycle NEON ADD latency in shared scheduling | 712.70 | 11,103,334 | 2.638 / 2.637 | Rejected |
+| Use two-cycle NEON ADD latency in inline second-hash scheduling | 708.91 | 11,164,422 | 2.652 / 2.651 | Rejected |
+| Use three-cycle NEON ADD latency in shared and inline second-hash scheduling | 708.59 | 11,175,306 | 2.653 / 2.654 | Rejected |
+| Use two-cycle NEON EOR and BSL latencies in both schedulers | 707.87 | 11,181,453 | 2.656 / 2.655 | Rejected |
+| Use three-cycle USRA latency in both schedulers | 706.99 | 11,194,409 | 2.659 / 2.658 | Rejected |
+| Use three-cycle USRA latency in shared scheduling | 710.42 | 11,135,871 | 2.646 / 2.645 | Rejected |
+| Use three-cycle USRA latency in inline second-hash scheduling | 706.83 | 11,190,842 | 2.660 / 2.659 | Rejected |
+| Weight NEON ADD at two cycles and USRA at three cycles | 710.48 | 11,129,213 | 2.646 / 2.645 | Rejected |
+| Weight NEON ADD and USRA at three cycles and EOR and BSL at two cycles | 708.80 | 11,166,126 | 2.652 / 2.651 | Rejected |
+| *Start shared rounds at byte 56 and the hybrid pass at byte 20* | 705.85 | 11,195,355 | 2.663 / 2.662 | Rejected after confirmation |
+| Start shared rounds at byte 56 and the hybrid pass at byte 4 | 706.21 | 11,197,971 | 2.662 / 2.661 | Rejected |
+| Start shared rounds at byte 56 and align the second-phase tail to 16 bytes | 706.20 | 11,175,809 | 2.662 / 2.661 | Rejected |
+| Start shared rounds at byte 56 and align the second-phase entry to 16 bytes | 707.10 | 11,201,412 | 2.659 / 2.661 | Rejected |
+| Align the second-phase tail to 32 bytes | 705.81 | 11,207,324 | 2.663 / 2.662 | Same binary as the reference |
+| Use three-cycle load latency in both schedulers | 705.81 | 11,207,324 | 2.663 / 2.662 | Same binary as the reference |
+| Use five-cycle load latency in both schedulers | 705.81 | 11,207,324 | 2.663 / 2.662 | Same binary as the reference |
+| Pair the initial state and Majority operand loads in first-hash, second-hash, or both regions, with either Majority placement, initial builds (6) | — | — | — | Rejected by `test_sha256d` |
+| Pair first-hash sums and preload the fixed Majority operand, initial build (1) | — | — | — | Rejected by `test_sha256d` |
+| Accumulate d and h in parallel in shared or inline second-hash rounds, first two builds of each (4) | — | — | — | Rejected by `test_sha256d` |
+
+The incumbent led the confirmation runs at 705.81 cycles/hash and 11,207,324 H/s. The three alignment finalists measured 705.84–705.85 cycles/hash and 11,195,355–11,203,770 H/s. The results kept the incumbent as the default on the Pi and on `test-harness`.
+
+The packaged miner passed all 48 Python harness tests, the native suite, and systemd unit verification in a staged install. The first assembly comparison found Windows archive line endings. Rebuilding from an LF archive matched the generated assembly and the benchmarked and installed libraries byte for byte. After timing, `lottery-miner.service` resumed on four workers. At 106 seconds of uptime, `status.json` reported a connected and authorized pool and 11,014,531 H/s.
