@@ -1180,3 +1180,102 @@ Each sweep checked for competing workloads, held the shared Pi benchmark lock an
 The reference measured 704.66 cycles/hash and 11,222,087 H/s in the five-trial confirmation. Swapping the first two scalar compression rotations led both medians in the 36-million-nonce repeat, at 704.52 cycles/hash and 11,222,084 H/s against 704.61 cycles/hash and 11,216,673 H/s. Across the confirmation and repeat it won four of eight paired trials at each thread count. The shared-block rotation variant lost both medians in the longer repeat. The zero top-word variants retired fewer instructions and all increased cycles per hash. The existing 13-way kernel remains the default on the Pi and on `test-harness`.
 
 The package in `rpi4-4gb` reproduced the generated assembly and the benchmarked library. All 48 Python harness tests and the native suite passed, and systemd verified the staged install. The running service loaded the verified library. Its four workers reported 11,096,039 H/s at 72 seconds of uptime with `pool_connected=true` and `pool_authorized=true`.
+
+## 2026-12-10 sixteenth round
+
+The Pi 4 reported 3,938,004 kB of usable RAM. The Step A kernel was already on `test-harness` through `6ff2f55`. The deployed 13-way reference (`efa5bfe` on `codex-wider`, `aceeeff` on `test-harness`) rebuilt byte for byte against the installed library. Earlier wider-kernel tests showed instruction-cache pressure, so this round kept eight NEON lanes and five scalar lanes.
+
+All 42 candidate libraries passed `test_sha256d` for scalar, NEON, and hybrid. The Pi 4 skipped the SHA2-extension case. GCC 14.2.0 built the candidates. Each sweep checked for benchmark processes and agy jobs, acquired the shared benchmark lock, and paused the miner during timing.
+
+The performance governor held the Pi at 2.0 GHz. One thread ran on core 3 and four threads used all four cores. `perf stat` measured cycles and retired instructions. Samples outside 98–102% of the nominal core-cycle budget, more than 2 MHz from 2.0 GHz, or with active throttle flags were excluded. Screening used 12 million nonces per sample, with a 24-million-nonce retry for the missing candidate measurement. Confirmation used five interleaved 24-million-nonce trials per thread count. The final repeat used three interleaved 36-million-nonce trials per thread count.
+
+### Paired constants
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way reference | 704.86 | 11,218,124 | 2.666 / 2.665 | Reference |
+| Pair first-hash state constants for rounds 4–5 | 708.04 | 11,115,350 | 2.654 / 2.654 | Rejected |
+| Pair first-hash padding constants for rounds 7–14 | 706.35 | 11,204,723 | 2.660 / 2.659 | Rejected |
+| Pair first-hash state and padding constants | 708.23 | 11,160,822 | 2.653 / 2.651 | Rejected |
+| Pair second-hash constants for rounds 25–28 | 707.01 | 11,165,482 | 2.658 / 2.657 | Rejected |
+| Pair first-hash padding and second-hash sparse constants | 708.53 | 11,153,746 | 2.651 / 2.650 | Rejected |
+| Pair expanded constants in shared NEON rounds, reuse the compression scratch register | 709.09 | 11,138,366 | 2.648 / 2.647 | Rejected |
+| Pair expanded constants in inline first-hash NEON rounds, reuse the compression scratch register | 710.30 | 11,143,671 | 2.644 / 2.643 | Rejected |
+| Pair expanded constants in inline second-hash NEON rounds, reuse the compression scratch register | 705.72 | 11,212,272 | 2.663 / 2.662 | Rejected |
+| Pair expanded constants in all three NEON regions, reuse the compression scratch register | 712.05 | 11,106,872 | 2.634 / 2.634 | Rejected |
+| Reuse the compression scratch register in shared rounds without pairing constants | 708.45 | 11,168,254 | 2.653 / 2.652 | Rejected |
+
+### NEON rotation and XOR dependencies
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way reference | 704.90 | 11,204,330 | 2.666 / 2.666 | Reference |
+| Pair expanded NEON constants in shared rounds with a two-register sigma, rotate first | 708.48 | 11,172,690 | 2.650 / 2.650 | Rejected |
+| Pair expanded NEON constants in shared rounds with a two-register sigma, logical shift first | 710.22 | 11,140,967 | 2.644 / 2.643 | Rejected |
+| Pair expanded NEON constants in inline first-hash rounds with a two-register sigma, rotate first | 712.29 | 11,108,553 | 2.636 / 2.636 | Rejected |
+| Pair expanded NEON constants in inline first-hash rounds with a two-register sigma, logical shift first | 715.02 | 11,061,571 | 2.626 / 2.626 | Rejected |
+| Pair expanded NEON constants in inline second-hash rounds with a two-register sigma, rotate first | 705.95 | 11,198,764 | 2.662 / 2.662 | Rejected |
+| Pair expanded NEON constants in inline second-hash rounds with a two-register sigma, logical shift first | 705.79 | 11,159,116 | 2.662 / 2.662 | Rejected |
+| Reassociate NEON compression Σ0 XORs | 724.02 | 10,930,285 | 2.596 / 2.595 | Rejected |
+| Reassociate NEON compression Σ1 XORs | 713.33 | 11,087,944 | 2.635 / 2.634 | Rejected |
+| Reassociate both NEON compression sigma XOR chains | 722.44 | 10,952,196 | 2.602 / 2.601 | Rejected |
+| Reassociate NEON message-expansion sigma XORs | 712.15 | 11,109,684 | 2.639 / 2.637 | Rejected |
+
+### Scalar compression rotations
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way reference | 704.87 | 11,217,869 | 2.666 / 2.666 | Reference |
+| Rebase scalar Σ0 and Σ1 throughout the hybrid, standalone rotate last | 707.42 | 11,179,538 | 2.657 / 2.655 | Rejected |
+| Rebase scalar Σ0 and Σ1 throughout the hybrid, standalone rotate between XORs | 705.07 | 11,218,257 | 2.666 / 2.664 | Rejected |
+| Rebase scalar Σ0 and Σ1 throughout the hybrid, standalone rotate last with the second rotation as the base | 707.40 | 11,177,480 | 2.657 / 2.655 | Rejected |
+| Rebase scalar Σ0 throughout the hybrid, standalone rotate last | 705.75 | 11,215,051 | 2.663 / 2.663 | Rejected |
+| Rebase scalar Σ1 throughout the hybrid, standalone rotate last | 705.98 | 11,213,107 | 2.662 / 2.662 | Rejected |
+| Rebase scalar Σ0 throughout the hybrid, standalone rotate between XORs | 704.87 | 11,228,009 | 2.666 / 2.666 | Advanced to confirmation |
+| Rebase scalar Σ1 throughout the hybrid, standalone rotate between XORs | 705.46 | 11,211,894 | 2.664 / 2.663 | Rejected |
+| Rebase scalar Σ0 and Σ1 in shared rounds, standalone rotate last | 704.84 | 11,174,322 | 2.667 / 2.666 | Rejected |
+| Rebase scalar Σ0 and Σ1 outside shared rounds, standalone rotate last | 707.99 | 11,179,051 | 2.655 / 2.656 | Rejected |
+| Rebase scalar Σ0 and Σ1 in shared rounds, standalone rotate between XORs | 704.88 | 11,223,889 | 2.666 / 2.666 | Advanced to confirmation |
+| Rebase scalar Σ0 and Σ1 outside shared rounds, standalone rotate between XORs | 705.38 | 11,216,693 | 2.664 / 2.665 | Rejected |
+| Rebase scalar Σ0 and Σ1 in shared rounds, standalone rotate last with the second rotation as the base | 704.86 | 11,224,177 | 2.666 / 2.666 | Advanced to confirmation |
+| Rebase scalar Σ0 and Σ1 outside shared rounds, standalone rotate last with the second rotation as the base | 707.47 | 11,175,044 | 2.657 / 2.656 | Rejected |
+
+### Scalar and NEON issue spacing
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way reference | 704.92 | 11,210,806 | 2.666 / 2.665 | Reference |
+| Separate dependent scalar shifts in shared rounds | 711.22 | 11,126,063 | 2.643 / 2.642 | Rejected |
+| Separate dependent scalar shifts outside shared rounds | 715.42 | 11,059,602 | 2.627 / 2.626 | Rejected |
+| Separate dependent scalar shifts throughout the hybrid | 717.34 | 11,024,947 | 2.620 / 2.621 | Rejected |
+| Separate dependent scalar instructions in shared rounds | 719.72 | 10,993,389 | 2.611 / 2.611 | Rejected |
+| Separate dependent scalar instructions outside shared rounds | 739.07 | 10,663,218 | 2.543 / 2.542 | Rejected |
+| Separate dependent scalar adds in shared rounds | 712.88 | 11,093,164 | 2.636 / 2.637 | Rejected |
+| Separate dependent scalar adds outside shared rounds | 721.19 | 10,921,094 | 2.606 / 2.605 | Rejected |
+| Separate adjacent scalar and NEON memory instructions or dependent scalar shifts in shared rounds | 711.52 | 11,126,363 | 2.641 / 2.642 | Rejected |
+| Separate adjacent scalar and NEON memory instructions or dependent scalar shifts outside shared rounds | 715.52 | 11,055,880 | 2.627 / 2.626 | Rejected |
+
+### Confirmation
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way reference | 704.65 | 11,223,265 | 2.667 / 2.667 | Kept |
+| Rebase scalar Σ0 and Σ1 in shared rounds, standalone rotate last with the second rotation as the base | 704.65 | 11,218,046 | 2.667 / 2.667 | Rejected |
+| Rebase scalar Σ0 throughout the hybrid, standalone rotate between XORs | 704.64 | 11,226,419 | 2.667 / 2.667 | Rejected |
+| Rebase scalar Σ0 and Σ1 in shared rounds, standalone rotate between XORs | 704.61 | 11,221,582 | 2.667 / 2.667 | Rejected |
+
+### Repeat
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way reference | 704.49 | 11,230,957 | 2.668 / 2.667 | Kept |
+| Rebase scalar Σ0 and Σ1 in shared rounds, standalone rotate between XORs | 704.51 | 11,230,470 | 2.668 / 2.667 | Rejected |
+| Rebase scalar Σ0 throughout the hybrid, standalone rotate between XORs | 704.51 | 11,230,664 | 2.668 / 2.667 | Rejected |
+
+Five four-thread samples were excluded during screening and retry. The repeat excluded one four-thread sample for the shared-round variant that rebases both scalar sigma functions.
+
+Pairing the expanded NEON constants in all three regions reduced retired instructions from about 1,879 to 1,876 per hash. Cycle cost rose from 704.86 to 712.05 cycles/hash and IPC fell from 2.666 to 2.634. Separating dependent scalar instructions with NEON instructions also increased cycles per hash in each tested region.
+
+In confirmation, rebasing scalar Σ0 throughout the hybrid led both medians by 0.01 cycles/hash and 3,154 H/s. It won two of five paired one-thread trials and one of five paired four-thread trials. The two finalists both lost the medians in the longer repeat. The deployed 13-way kernel led that repeat at 704.49 cycles/hash and 11,230,957 H/s, with IPC of 2.668 on one thread and 2.667 on four. The kernel on `test-harness` and the Pi is `aceeeff`.
+
+The `rpi4-4gb` package regenerated the checked-in assembly and rebuilt the benchmarked library byte for byte. The hybrid function measured 46,968 bytes. All 48 Python harness tests and the native suite passed, and systemd verified both staged units. After the sweep, the live miner loaded the verified library and reported `pool_connected=true`, `pool_authorized=true`, and 11,088,032 H/s on four workers at 74.5 seconds of uptime.
