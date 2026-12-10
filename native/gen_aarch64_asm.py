@@ -215,7 +215,8 @@ def smart_mix(r_ins, w_ins):
     res = []
     i = j = 0
     nr, nw = len(r_ins), len(w_ins)
-    last_shift = False
+    # Give the first independent ALU instruction priority when a shift is also ready.
+    last_shift = True
     while i < nr or j < nw:
         if i >= nr:
             res.append(w_ins[j]); j += 1
@@ -243,8 +244,9 @@ def interleave(n_ins, s_ins):
     res = []
     i = j = 0
     nn, ns = len(n_ins), len(s_ins)
+    # Start with a scalar pair and give it priority when both streams are even.
     while i < nn or j < ns:
-        if i < nn and (j >= ns or i * ns <= j * nn):
+        if i < nn and (j >= ns or i * ns < j * nn):
             res.append(n_ins[i])
             i += 1
         else:

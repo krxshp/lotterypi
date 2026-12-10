@@ -1,0 +1,15 @@
+[Unit]
+Description=Bitcoin Lottery Miner RGB ring
+After=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/home/lotterypi/lottery-miner
+ExecStart=/usr/bin/python3 -m lottery_miner.neopixel_ring
+Restart=always
+RestartSec=5
+Environment=PYTHONPATH=/home/lotterypi/lottery-miner
+
+[Install]
+WantedBy=multi-user.target

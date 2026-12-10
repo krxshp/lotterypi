@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.env
+
+# Local runtime
+status.json
+collector.json
+mining_paused
+
+# Secrets / keys
+auth.json
+*.pem
+id_rsa
+id_rsa.pub
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# Native builds and QEMU-generated files
+*.o
+libsha256d.so
+test_sha256d
+bench_sha256d
+qemu_*.core
+qemu-*.log
+qemu.log
+
+# Leftover web scaffolding
+.vercel/
+
+# Local toolchains or guest images used only for development
+.verify/
