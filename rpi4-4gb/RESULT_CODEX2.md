@@ -193,3 +193,83 @@ Each timed candidate passed `test_sha256d` on the Pi. Scans used six million non
 The selected kernel loads three adjacent pairs of NEON round constants for the zero-padded words in the second hash. It also offsets the shared rounds by 48 bytes within a cache line and batches 32 groups of 13 nonces. It improved the median by 0.49 cycles/hash and 8,443 H/s. It beat the reference on cycles in four of five comparisons and on four-thread throughput in all five. The individual changes produced smaller or less consistent gains.
 
 Four initial variants failed the native tests before timing. The scalar rotate rewrite duplicated one rotate, and the first pass-alignment variants placed zero bytes in an executable fall-through path. The corrected rotate and NOP-padding variants passed and are listed separately. The Pi skipped the native SHA2 extension test because the hardware lacks that extension.
+
+## 2026-12-10 fourth round
+
+The reference was the running 13-way kernel from `5c22c14`. Its native library matched the live binary. This round tested shared-round dependency scheduling, scalar constant setup, nonce and digest-buffer layout, and ways to combine the final top-word checks. The earlier wider-kernel experiments guided the decision to keep the 13-way layout within the Cortex-A72 instruction cache.
+
+The Pi 4 reported 3,938,004 kB of usable RAM. GCC 14.2.0 built the candidates. The shared benchmark lock kept the miner paused and measurements ran with the performance governor at 2.0 GHz. Screening used six or eight million nonces, with one 16-million-nonce rerun. Finalists used five interleaved runs of 16 million nonces at each thread count. One-thread runs were pinned to core 3. Four-thread runs used all cores. Italicized rows report the confirmation medians. The table excludes individual samples outside 98–102% of the nominal core cycle budget, more than 2 MHz from 2.0 GHz, or with current throttle flags.
+
+Every timed candidate passed the scalar, NEON, and hybrid cases in `test_sha256d`. The Pi 4 skipped the SHA2-extension case. Five initial nonce-pair builds exceeded the signed offset available to 32-bit `LDP` and `STP`. The first vector message-add rewrite duplicated an XOR and failed the native NEON test. The corrected rewrite passed and was slower.
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| *Live 13-way kernel (5c22c14)* | 709.19 | 11,155,753 | 2.651 / 2.650 | Reference |
+| Pack scalar nonce and stride in the original stack slots | - | - | - | Rejected at build |
+| Track the scalar digest buffer by pointer | 710.79 | 11,135,147 | 2.645 / 2.645 | Rejected |
+| Copy the packed scalar constants in vector pairs | 709.64 | 11,142,160 | 2.649 / 2.648 | Rejected |
+| Combine scalar and NEON top-word comparisons with CCMP | 709.40 | 11,089,896 | 2.650 / 2.649 | Rejected |
+| Accumulate NEON top-word matches with ADC | 710.70 | 11,081,669 | 2.645 / 2.644 | Rejected |
+| Add paired scalar constants earlier in the shared block | 709.64 | 11,148,155 | 2.649 / 2.648 | Rejected |
+| Original nonce pairs plus digest-buffer pointers | - | - | - | Rejected at build |
+| Original nonce pairs plus packed constant setup | - | - | - | Rejected at build |
+| Original nonce pairs plus CCMP | - | - | - | Rejected at build |
+| Original nonce pairs plus earlier scalar constant add | - | - | - | Rejected at build |
+| Add K to the next NEON state after each shared round | 709.97 | 11,143,139 | 2.648 / 2.647 | Rejected |
+| Add K to the next NEON state immediately after its load | 716.44 | 11,000,359 | 2.624 / 2.623 | Rejected |
+| Balance the vector message additions, initial version | - | - | - | Rejected by test_sha256d |
+| Accumulate both top-word matches with ADC | 711.49 | 11,116,281 | 2.642 / 2.640 | Rejected |
+| Combine top-word matches with CCMP and CINC | 710.43 | 11,133,371 | 2.646 / 2.645 | Rejected |
+| Pack scalar nonce and stride in the context-addressable slots | 717.00 | 11,021,073 | 2.622 / 2.623 | Rejected |
+| Context-addressable nonce pairs plus digest-buffer pointers | 716.71 | 11,051,938 | 2.622 / 2.624 | Rejected |
+| Context-addressable nonce pairs plus packed constant setup | 716.56 | 10,989,371 | 2.623 / 2.623 | Rejected |
+| Context-addressable nonce pairs plus CCMP | 716.42 | 11,040,119 | 2.623 / 2.622 | Rejected |
+| Context-addressable nonce pairs plus earlier scalar constant add | 717.68 | 10,972,032 | 2.619 / 2.622 | Rejected |
+| Load scalar nonce and stride as one 64-bit word | 710.12 | 11,139,879 | 2.648 / 2.646 | Rejected |
+| Precompute part of NEON Choose in first-hash round 4 | 712.20 | 11,103,583 | 2.640 / 2.639 | Rejected |
+| Digest-buffer pointers plus CCMP | 709.86 | 11,109,166 | 2.648 / 2.646 | Rejected |
+| Packed constant setup plus digest-buffer pointers | 711.36 | 11,083,419 | 2.642 / 2.646 | Rejected |
+| *Packed constant setup plus CCMP* | 708.99 | 11,158,472 | 2.651 / 2.651 | Rejected after confirmation |
+| Shared NEON dependency scheduling with a range of two ready instructions | 710.27 | 11,097,355 | 2.647 / 2.645 | Rejected |
+| *Shared NEON dependency scheduling with a range of four ready instructions* | 708.39 | 11,160,718 | 2.654 / 2.653 | Rejected after confirmation |
+| Shared NEON dependency scheduling with a range of six ready instructions | 711.26 | 11,135,294 | 2.643 / 2.646 | Rejected |
+| Shared NEON scheduling by critical-path depth, range four | 713.28 | 11,091,386 | 2.636 / 2.635 | Rejected |
+| Shared NEON scheduling by critical-path depth, range eight | 713.92 | 11,075,548 | 2.634 / 2.632 | Rejected |
+| Hybrid NEON dependency scheduling with a range of two ready instructions | 712.09 | 11,004,785 | 2.640 / 2.639 | Rejected |
+| Hybrid NEON dependency scheduling with a range of four ready instructions | 719.25 | 10,995,563 | 2.614 / 2.613 | Rejected |
+| Hybrid NEON scheduling by critical-path depth, range four | 712.85 | 11,107,584 | 2.638 / 2.640 | Rejected |
+| Balance the vector message additions, corrected | 722.62 | 10,922,025 | 2.602 / 2.600 | Rejected |
+| Combine top-word comparisons while preserving the two match bits | 710.41 | 11,089,989 | 2.646 / 2.644 | Rejected |
+| Advance the scalar digest buffer with post-indexed loads and stores | 710.28 | 11,084,956 | 2.646 / 2.644 | Rejected |
+| Post-indexed digest buffer plus context-addressable nonce pairs | 716.26 | 11,019,085 | 2.624 / 2.621 | Rejected |
+| Start both scalar message rotations before either shifted XOR | 709.56 | 11,145,933 | 2.650 / 2.649 | Rejected |
+| Parallel scalar rotates plus context-addressable nonce pairs | 716.72 | 11,031,930 | 2.623 / 2.621 | Rejected |
+| Packed constant setup plus two-bit top-word filter | 710.37 | 11,111,954 | 2.646 / 2.645 | Rejected |
+| Earlier scalar constant add plus packed constant setup | 710.76 | 11,147,199 | 2.645 / 2.648 | Rejected |
+| Earlier scalar constant add plus digest-buffer pointers | 710.23 | 11,103,125 | 2.647 / 2.646 | Rejected |
+| Earlier scalar constant add, digest-buffer pointers and packed constant setup | 710.30 | 11,106,908 | 2.646 / 2.645 | Rejected |
+| Late NEON constant fold plus earlier scalar constant add | 710.07 | 11,106,021 | 2.648 / 2.647 | Rejected |
+| Move scalar constant adds in the first half of the shared block | 709.71 | 11,139,157 | 2.649 / 2.648 | Rejected |
+| Move scalar constant adds in the second half of the shared block | 709.55 | 11,158,559 | 2.650 / 2.650 | Rejected |
+| Move one scalar constant add per four shared rounds | 709.67 | 11,139,247 | 2.649 / 2.648 | Rejected |
+| Earlier scalar constant add plus shared-block offset of 16 bytes | 709.73 | 11,141,259 | 2.649 / 2.648 | Rejected |
+| Earlier scalar constant add plus shared-block offset of 32 bytes | 709.69 | 11,053,601 | 2.649 / 2.648 | Rejected |
+| Carry NEON K into the next state in first-hash tails | 711.17 | 11,121,374 | 2.644 / 2.643 | Rejected |
+| Carry NEON K into the next state in second-hash tails | 709.66 | 11,114,860 | 2.649 / 2.648 | Rejected |
+| Carry NEON K into the next state in both tails | 711.40 | 11,128,605 | 2.643 / 2.642 | Rejected |
+| Carry NEON K into the next state in tails and shared rounds | 713.58 | 11,076,159 | 2.635 / 2.634 | Rejected |
+| Carry NEON K in tails and shared rounds plus earlier scalar constant add | 713.60 | 11,083,586 | 2.635 / 2.634 | Rejected |
+| Carry NEON K immediately after its load in the first-hash tail | 711.29 | 11,100,357 | 2.643 / 2.643 | Rejected |
+| Shared NEON dependency scheduling with a range of three ready instructions | 708.80 | 11,134,330 | 2.652 / 2.651 | Rejected |
+| *Shared NEON dependency scheduling with a range of five ready instructions* | 708.42 | 11,167,992 | 2.654 / 2.653 | Rejected after confirmation |
+| Shared NEON scheduling with lighter dependency-spacing weight | 710.09 | 11,140,918 | 2.648 / 2.647 | Rejected |
+| *Shared NEON scheduling with higher dependency-spacing weight* | 708.19 | 11,172,274 | 2.655 / 2.654 | **Kept** |
+| Shared NEON scheduling with the highest dependency-spacing weight | 714.26 | 11,058,308 | 2.632 / 2.634 | Rejected |
+| Shared NEON scheduling with depth weighting and range four | 711.60 | 11,049,488 | 2.642 / 2.642 | Rejected |
+| Shared NEON scheduling with depth weighting and range three | 714.88 | 11,009,029 | 2.630 / 2.629 | Rejected |
+| *Shared NEON scheduling plus earlier scalar constant add* | 708.59 | 11,155,348 | 2.653 / 2.653 | Rejected after confirmation |
+| Shared NEON scheduling plus packed scalar constant setup | 708.70 | 11,130,497 | 2.653 / 2.651 | Rejected |
+
+The selected kernel schedules NEON instructions within each of the nine shared rounds. It spaces dependent operations, alternates shifts with other instructions when possible, and selects among instructions within four positions of the earliest ready instruction in the original order. The generator retains the original register dependencies. Its emitted assembly matches the benchmarked candidate byte for byte.
+
+The median fell from 709.19 to 708.19 cycles/hash, and four-thread throughput rose from 11,155,753 to 11,172,274 H/s. The selected schedule won all five paired one-thread runs and all four valid paired four-thread runs. One four-thread sample fell outside the cycle budget.
