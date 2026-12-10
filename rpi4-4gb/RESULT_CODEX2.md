@@ -673,3 +673,187 @@ The reference measured 706.94 cycles/hash and 11,195,852 H/s. The kept kernel me
 In the 48-million-nonce four-thread check, the reference measured 11,196,821 H/s and the kept kernel measured 11,214,138 H/s. The medians use five reference samples and four candidate samples. The candidate won all four comparisons with two valid samples.
 
 The packaged release passed all 48 Python harness tests, the scalar, NEON, and hybrid native tests, and systemd unit verification in a staged install. Its generated assembly and rebuilt library matched the timed candidate byte for byte.
+
+## 2026-12-10 tenth round
+
+The deployed 13-way kernel from `89c29e3` served as the reference. Its library matched the rebuilt binary, and `54b63bb` already carried it on `origin/test-harness`. Linux reported 3,938,004 kB of usable RAM. The earlier LotteryPi results, the cpuminer comparison, and the agy wider-kernel measurements guided the choice to retain the 8 NEON plus 5 scalar layout for this sweep.
+
+GCC 14.2.0 built the candidates. Each sweep checked for competing benchmarks and agy jobs, acquired the shared benchmark lock, and paused the miner during timing. The performance governor held the CPU at 2.0 GHz. One-thread runs used core 3 and four-thread runs used all cores. IPC divides PMU instructions by PMU cycles. Samples outside 98–102% of the nominal cycle budget, more than 2 MHz from 2.0 GHz, or with active throttle flags were discarded.
+
+The native scalar, NEON, and hybrid cases passed on 67 candidate builds. The Pi skipped the SHA2-extension case. Eleven early builds failed the native suite and were excluded from timing. Three builds reproduced the reference library and two other builds reproduced each other. The screen timed 63 distinct candidate libraries alongside the reference.
+
+Screening used eight million nonces per run, with twelve million for retries. Italicized rows show medians from five alternating 16-million-nonce runs per build and thread count. One reference four-thread sample fell outside the cycle budget.
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| *Live 13-way kernel (`89c29e3`)* | 705.81 | 11,207,324 | 2.663 / 2.662 | **Kept** |
+| Fold precomputed first-hash sums into Choose, delay the next constant load | 710.24 | 11,139,482 | 2.646 / 2.645 | Rejected |
+| Fold precomputed first-hash sums into Choose, list-schedule the constant load | 709.33 | 11,130,677 | 2.650 / 2.648 | Rejected |
+| Fold precomputed first-hash sums into Choose, place the next constant load immediately afterward | 710.17 | 11,105,012 | 2.646 / 2.647 | Rejected, same binary as the delayed first-hash load |
+| Fold precomputed second-hash sums into Choose, delay the next constant load | 709.56 | 11,124,009 | 2.649 / 2.649 | Rejected |
+| Fold precomputed second-hash sums into Choose, list-schedule the constant load | 708.11 | 11,178,891 | 2.654 / 2.653 | Rejected |
+| Fold precomputed second-hash sums into Choose, place the next constant load immediately afterward | 709.43 | 11,146,943 | 2.649 / 2.648 | Rejected |
+| Fold precomputed sums in both hashes, delay the next constant loads | 712.54 | 11,107,303 | 2.637 / 2.636 | Rejected |
+| Fold precomputed sums in both hashes, list-schedule the constant loads | 712.13 | 11,126,217 | 2.639 / 2.641 | Rejected |
+| Fold precomputed sums in both hashes, place the next constant loads immediately afterward | 713.48 | 11,091,316 | 2.634 / 2.633 | Rejected |
+| Reuse the dead NEON state word for the round-60 Choose mask | 709.34 | 11,082,317 | 2.650 / 2.649 | Rejected |
+| Reuse the round-60 Choose mask and accumulate the final state word in parallel | 709.83 | 11,118,511 | 2.648 / 2.647 | Rejected |
+| Combine Choose and Sigma1 before updating h in first-hash inline rounds | 717.47 | 10,984,174 | 2.620 / 2.623 | Rejected |
+| Combine Choose and Sigma1 and postpone Majority in first-hash inline rounds | 718.22 | 10,999,621 | 2.617 / 2.616 | Rejected |
+| Combine Choose and Sigma1 before updating h in second-hash inline rounds | 714.46 | 11,007,220 | 2.631 / 2.630 | Rejected |
+| Combine Choose and Sigma1 and postpone Majority in second-hash inline rounds | 714.04 | 11,083,892 | 2.633 / 2.632 | Rejected |
+| Combine Choose and Sigma1 before updating h in shared rounds | 709.90 | 11,145,494 | 2.648 / 2.647 | Rejected |
+| Combine Choose and Sigma1 and postpone Majority in shared rounds | 713.74 | 11,102,538 | 2.634 / 2.638 | Rejected |
+| Combine Choose and Sigma1 before updating h across the hybrid | 720.67 | 10,978,245 | 2.609 / 2.608 | Rejected |
+| Combine Choose and Sigma1 and postpone Majority across the hybrid | 724.69 | 10,921,369 | 2.594 / 2.593 | Rejected |
+| Reduce the un-swapped NEON words for a zero target, branch before reduction | 707.68 | 11,178,292 | 2.656 / 2.655 | Rejected |
+| Reduce the un-swapped NEON words for a zero target, branch after reduction | 708.70 | 11,162,160 | 2.653 / 2.652 | Rejected |
+| Pair precomputed first-hash sums for rounds 4 and 5 | 711.32 | 11,140,964 | 2.642 / 2.646 | Rejected |
+| Pair precomputed second-hash sums for rounds 2 and 3 | 711.75 | 11,118,900 | 2.641 / 2.641 | Rejected |
+| Pair first-hash rounds 4–5 and second-hash rounds 2–3 | 711.52 | 11,069,540 | 2.641 / 2.640 | Rejected |
+| Pair precomputed second-hash sums for rounds 1 and 2 | 712.71 | 11,101,885 | 2.637 / 2.636 | Rejected |
+| Pair first-hash rounds 4–5 and second-hash rounds 1–2 | 711.91 | 11,121,057 | 2.640 / 2.640 | Rejected |
+| Start shared rounds at byte 36 of a cache line | 706.63 | 11,158,416 | 2.660 / 2.658 | Rejected |
+| Start shared rounds at byte 40 of a cache line | 706.23 | 11,200,872 | 2.662 / 2.660 | Rejected |
+| Start shared rounds at byte 44 of a cache line | 706.30 | 11,201,551 | 2.662 / 2.661 | Rejected |
+| Start shared rounds at byte 52 of a cache line | 706.27 | 11,138,541 | 2.662 / 2.660 | Rejected |
+| *Start shared rounds at byte 56 of a cache line* | 705.84 | 11,202,770 | 2.663 / 2.662 | Rejected after confirmation |
+| Start shared rounds at byte 60 of a cache line | 706.36 | 11,198,966 | 2.661 / 2.661 | Rejected |
+| Align the second-phase entry to 16 bytes | 706.31 | 11,194,000 | 2.662 / 2.660 | Rejected |
+| Align the second-phase entry to 32 bytes | 706.23 | 11,130,339 | 2.662 / 2.661 | Rejected |
+| Align the second-phase tail to 16 bytes | 706.25 | 11,200,917 | 2.662 / 2.661 | Rejected |
+| *Start the hybrid pass at byte 4 of a cache line* | 705.85 | 11,203,770 | 2.663 / 2.662 | Rejected after confirmation |
+| Start the hybrid pass at byte 8 of a cache line | 706.34 | 11,191,083 | 2.661 / 2.660 | Rejected |
+| Start the hybrid pass at byte 12 of a cache line | 707.52 | 11,178,090 | 2.657 / 2.661 | Rejected |
+| Start the hybrid pass at byte 20 of a cache line | 706.33 | 11,204,779 | 2.662 / 2.661 | Rejected |
+| Start the hybrid pass at byte 24 of a cache line | 706.85 | 11,203,808 | 2.660 / 2.661 | Rejected |
+| Start the hybrid pass at byte 28 of a cache line | 706.31 | 11,173,584 | 2.662 / 2.662 | Rejected |
+| Pair the first-hash initial state and Majority operand loads | 710.02 | 11,148,319 | 2.647 / 2.648 | Rejected |
+| Pair the first-hash initial state and Majority operand loads, compute Majority early | 709.51 | 11,148,349 | 2.649 / 2.648 | Rejected |
+| Pair the second-hash initial state and Majority operand loads | 707.93 | 11,142,939 | 2.655 / 2.653 | Rejected |
+| Pair the second-hash initial state and Majority operand loads, compute Majority early | 708.88 | 11,083,227 | 2.652 / 2.650 | Rejected |
+| Pair the initial state and Majority operand loads in both hashes | 713.85 | 11,105,858 | 2.633 / 2.637 | Rejected |
+| Pair the initial state and Majority operand loads in both hashes, compute Majority early | 711.24 | 11,123,932 | 2.643 / 2.642 | Rejected |
+| Pair first-hash sums and preload the fixed Majority operand | 708.07 | 11,173,907 | 2.654 / 2.653 | Rejected |
+| Accumulate d and h in parallel in inline second-hash rounds, corrected | 720.41 | 10,983,356 | 2.618 / 2.617 | Rejected |
+| Accumulate d and h in parallel in shared rounds, corrected | 713.50 | 11,093,080 | 2.641 / 2.640 | Rejected |
+| Use two-cycle NEON ADD latency in shared and inline second-hash scheduling | 708.39 | 11,168,650 | 2.654 / 2.653 | Rejected |
+| Use two-cycle NEON ADD latency in shared scheduling | 712.70 | 11,103,334 | 2.638 / 2.637 | Rejected |
+| Use two-cycle NEON ADD latency in inline second-hash scheduling | 708.91 | 11,164,422 | 2.652 / 2.651 | Rejected |
+| Use three-cycle NEON ADD latency in shared and inline second-hash scheduling | 708.59 | 11,175,306 | 2.653 / 2.654 | Rejected |
+| Use two-cycle NEON EOR and BSL latencies in both schedulers | 707.87 | 11,181,453 | 2.656 / 2.655 | Rejected |
+| Use three-cycle USRA latency in both schedulers | 706.99 | 11,194,409 | 2.659 / 2.658 | Rejected |
+| Use three-cycle USRA latency in shared scheduling | 710.42 | 11,135,871 | 2.646 / 2.645 | Rejected |
+| Use three-cycle USRA latency in inline second-hash scheduling | 706.83 | 11,190,842 | 2.660 / 2.659 | Rejected |
+| Weight NEON ADD at two cycles and USRA at three cycles | 710.48 | 11,129,213 | 2.646 / 2.645 | Rejected |
+| Weight NEON ADD and USRA at three cycles and EOR and BSL at two cycles | 708.80 | 11,166,126 | 2.652 / 2.651 | Rejected |
+| *Start shared rounds at byte 56 and the hybrid pass at byte 20* | 705.85 | 11,195,355 | 2.663 / 2.662 | Rejected after confirmation |
+| Start shared rounds at byte 56 and the hybrid pass at byte 4 | 706.21 | 11,197,971 | 2.662 / 2.661 | Rejected |
+| Start shared rounds at byte 56 and align the second-phase tail to 16 bytes | 706.20 | 11,175,809 | 2.662 / 2.661 | Rejected |
+| Start shared rounds at byte 56 and align the second-phase entry to 16 bytes | 707.10 | 11,201,412 | 2.659 / 2.661 | Rejected |
+| Align the second-phase tail to 32 bytes | 705.81 | 11,207,324 | 2.663 / 2.662 | Same binary as the reference |
+| Use three-cycle load latency in both schedulers | 705.81 | 11,207,324 | 2.663 / 2.662 | Same binary as the reference |
+| Use five-cycle load latency in both schedulers | 705.81 | 11,207,324 | 2.663 / 2.662 | Same binary as the reference |
+| Pair the initial state and Majority operand loads in first-hash, second-hash, or both regions, with either Majority placement, initial builds (6) | — | — | — | Rejected by `test_sha256d` |
+| Pair first-hash sums and preload the fixed Majority operand, initial build (1) | — | — | — | Rejected by `test_sha256d` |
+| Accumulate d and h in parallel in shared or inline second-hash rounds, first two builds of each (4) | — | — | — | Rejected by `test_sha256d` |
+
+The incumbent led the confirmation runs at 705.81 cycles/hash and 11,207,324 H/s. The three alignment finalists measured 705.84–705.85 cycles/hash and 11,195,355–11,203,770 H/s. The results kept the incumbent as the default on the Pi and on `test-harness`.
+
+The packaged miner passed all 48 Python harness tests, the native suite, and systemd unit verification in a staged install. The first assembly comparison found Windows archive line endings. Rebuilding from an LF archive matched the generated assembly and the benchmarked and installed libraries byte for byte. After timing, `lottery-miner.service` resumed on four workers. At 106 seconds of uptime, `status.json` reported a connected and authorized pool and 11,014,531 H/s.
+
+## 2026-12-10 eleventh round
+
+The live 13-way kernel from `89c29e3` served as the reference. Its library matched the rebuilt binary and the kernel on `origin/test-harness`. The Pi reported 3,938,004 kB of usable RAM. The earlier LotteryPi results, the cpuminer comparison, and the agy wider-kernel results guided this round's focus on instruction scheduling within the existing lane split.
+
+GCC 14.2.0 built the candidates. The sweeps acquired the Pi's benchmark lock, checked for competing benchmark processes and agy jobs, and paused the miner during timing. The performance governor held the CPU at 2.0 GHz. One-thread runs used core 3 and four-thread runs used all four cores. IPC is retired instructions divided by PMU cycles. Samples outside 98–102% of the expected cycle budget, more than 2 MHz from 2.0 GHz, or with active throttle flags were discarded.
+
+All 78 candidate builds passed `test_sha256d` on the scalar, NEON, and hybrid backends. The Pi skipped the SHA2-extension case. The builds produced 77 distinct candidate libraries. Screening used eight million nonces per run and sixteen million for four-thread retries. Italicized rows use the medians from five alternating sets of 20 million nonces per build and thread count.
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| *Live 13-way kernel (`89c29e3`)* | 706.10 | 11,208,063 | 2.662 / 2.663 | Replaced |
+| Pre-add all four NEON d+h pairs before round 57 | 707.23 | 11,193,211 | 2.658 / 2.661 | Rejected |
+| Pre-add each NEON d+h pair in its own round | 708.22 | 11,118,835 | 2.654 / 2.654 | Rejected |
+| *Pre-add NEON d+h and accumulate Choose plus W+K in rounds 57–60 (`f2fe5f8`)* | 705.09 | 11,212,267 | 2.666 / 2.665 | **Kept** |
+| Pre-add all four scalar d+h pairs before round 57 | 706.11 | 11,204,252 | 2.662 / 2.661 | Rejected |
+| Pre-add each scalar d+h pair in its own round | 706.28 | 11,208,878 | 2.662 / 2.661 | Rejected |
+| Pre-add d+h before round 57 in scalar and NEON | 706.25 | 11,138,125 | 2.662 / 2.661 | Rejected |
+| Pre-add d+h within each round in scalar and NEON | 708.64 | 11,178,819 | 2.653 / 2.654 | Rejected |
+| Combine balanced NEON terminal sums with scalar d+h pre-adds | 709.00 | 11,160,205 | 2.651 / 2.651 | Rejected |
+| Carry the next NEON round's W+K into h in first-hash inline, add K after message expansion | 709.60 | 11,126,826 | 2.649 / 2.648 | Rejected |
+| Carry the next NEON round's W+K into h in first-hash inline, add K early | 708.15 | 11,151,642 | 2.655 / 2.654 | Rejected |
+| Carry the next NEON round's W+K into h in second-hash inline, add K after message expansion | 707.31 | 11,186,736 | 2.658 / 2.657 | Rejected |
+| Carry the next NEON round's W+K into h in second-hash inline, add K early | 708.94 | 11,145,813 | 2.652 / 2.654 | Rejected |
+| Carry the next NEON round's W+K into h in shared rounds, add K after message expansion | 708.77 | 11,155,800 | 2.652 / 2.651 | Rejected |
+| Carry the next NEON round's W+K into h in shared rounds, add K early | 708.90 | 11,139,205 | 2.652 / 2.650 | Rejected |
+| Carry the next NEON round's W+K into h in both inline regions, add K after message expansion | 710.25 | 11,142,263 | 2.647 / 2.646 | Rejected |
+| Carry the next NEON round's W+K into h in shared and inline rounds, add K after message expansion | 707.51 | 11,117,015 | 2.657 / 2.657 | Rejected |
+| Carry the next NEON round's W+K into h in shared and inline rounds, add K early | 709.76 | 11,149,795 | 2.649 / 2.647 | Rejected |
+| Space loads in shared rounds, favor NEON on load ties, inspect 1 prior instructions, skew 1 | 706.21 | 11,204,263 | 2.662 / 2.660 | Rejected |
+| Space loads in shared rounds, favor scalar on load ties, inspect 1 prior instructions, skew 1 | 706.24 | 11,160,339 | 2.662 / 2.661 | Rejected |
+| Space loads in shared rounds, favor NEON on load ties, inspect 2 prior instructions, skew 2 | 710.44 | 11,126,955 | 2.646 / 2.646 | Rejected |
+| Space loads in shared rounds, favor scalar on load ties, inspect 2 prior instructions, skew 2 | 706.29 | 11,168,256 | 2.662 / 2.658 | Rejected |
+| Space loads in both inline regions, favor NEON on load ties, inspect 1 prior instructions, skew 1 | 708.90 | 11,162,596 | 2.652 / 2.651 | Rejected |
+| Space loads in both inline regions, favor scalar on load ties, inspect 1 prior instructions, skew 1 | 708.88 | 11,146,504 | 2.652 / 2.651 | Rejected |
+| Space loads in both inline regions, favor NEON on load ties, inspect 2 prior instructions, skew 2 | 712.92 | 11,099,592 | 2.637 / 2.636 | Rejected |
+| Space loads in both inline regions, favor scalar on load ties, inspect 2 prior instructions, skew 2 | 711.32 | 11,121,073 | 2.643 / 2.642 | Rejected |
+| Space loads in shared and inline rounds, favor NEON on load ties, inspect 1 prior instructions, skew 1 | 711.96 | 11,112,307 | 2.640 / 2.639 | Rejected |
+| Space loads in shared and inline rounds, favor scalar on load ties, inspect 1 prior instructions, skew 1 | 712.83 | 11,101,757 | 2.637 / 2.636 | Rejected |
+| Space loads in shared and inline rounds, favor NEON on load ties, inspect 2 prior instructions, skew 2 | 712.02 | 11,111,928 | 2.640 / 2.639 | Rejected |
+| Space loads in shared and inline rounds, favor scalar on load ties, inspect 2 prior instructions, skew 2 | 711.38 | 11,123,285 | 2.643 / 2.641 | Rejected |
+| Interleave the shared rounds in five groups, scalar offsets 0/0 | 710.92 | 11,118,341 | 2.644 / 2.642 | Rejected |
+| Interleave the shared rounds in five groups, scalar offsets 0/1 | 712.20 | 11,104,308 | 2.640 / 2.639 | Rejected |
+| Interleave the shared rounds in five groups, scalar offsets 1/0 | 710.97 | 11,126,503 | 2.644 / 2.643 | Rejected |
+| Interleave the shared rounds in five groups, scalar offsets 1/1 | 710.12 | 11,069,953 | 2.647 / 2.646 | Rejected |
+| Interleave the shared rounds in two groups, scalar offsets 0/0 | 709.51 | 11,153,093 | 2.650 / 2.649 | Rejected |
+| Interleave the shared rounds in two groups, scalar offsets 0/1 | 708.66 | 11,166,080 | 2.653 / 2.652 | Rejected |
+| Interleave the shared rounds in two groups, scalar offsets 0/2 | 713.38 | 11,091,435 | 2.635 / 2.634 | Rejected |
+| Start the next NEON message sum early in shared rounds, insertion offset 1 | 708.96 | 11,105,723 | 2.652 / 2.650 | Rejected |
+| Start the next NEON message sum early in shared rounds, insertion offset 5 | 709.42 | 11,080,195 | 2.650 / 2.649 | Rejected |
+| Start the next NEON message sum early in shared rounds, insertion offset 9 | 712.49 | 11,107,104 | 2.638 / 2.638 | Rejected |
+| Start the next NEON message sum early in first-hash inline, insertion offset 1 | 706.97 | 11,112,841 | 2.659 / 2.658 | Rejected |
+| Start the next NEON message sum early in second-hash inline, insertion offset 1 | 708.78 | 11,164,997 | 2.652 / 2.655 | Rejected |
+| Start the next NEON message sum early in both inline regions, insertion offset 1 | 708.26 | 11,174,855 | 2.654 / 2.653 | Rejected |
+| Start the next NEON message sum early in shared and inline rounds, insertion offset 1 | 709.66 | 11,150,954 | 2.649 / 2.649 | Rejected |
+| Start the next NEON message sum early in shared and inline rounds, insertion offset 5 | 710.94 | 11,127,760 | 2.644 / 2.643 | Rejected |
+| Carry two rotations of scalar message σ0 from the preceding odd round, front placement | 706.21 | 11,204,885 | 2.662 / 2.661 | Rejected |
+| Carry two rotations of scalar message σ0 from the preceding odd round, middle placement | 706.63 | 11,198,625 | 2.660 / 2.661 | Rejected |
+| Carry two rotations of scalar message σ0 from the preceding odd round, late placement | 706.22 | 11,144,949 | 2.662 / 2.661 | Rejected |
+| Carry the first rotation of scalar message σ0 from the preceding odd round, front placement | 706.19 | 11,131,829 | 2.662 / 2.661 | Rejected |
+| Carry two rotations of scalar message σ1 from the preceding odd round, front placement | 706.25 | 11,196,756 | 2.662 / 2.661 | Rejected |
+| Carry two rotations of scalar message σ1 from the preceding odd round, middle placement | 706.18 | 11,205,120 | 2.662 / 2.661 | Rejected |
+| Carry two rotations of scalar message σ1 from the preceding odd round, late placement | 706.23 | 11,200,729 | 2.662 / 2.661 | Rejected |
+| Carry the first rotation of scalar message σ1 from the preceding odd round, front placement | 706.21 | 11,199,221 | 2.662 / 2.661 | Rejected |
+| Carry the next even scalar message's W[r−16]+W[r−7] sum | 706.22 | 11,202,104 | 2.662 / 2.661 | Rejected |
+| Compute scalar Choose before terminal message expansion | 707.09 | 11,198,850 | 2.659 / 2.661 | Rejected |
+| Interleave scalar Choose with terminal message expansion | 706.26 | 11,191,697 | 2.662 / 2.660 | Rejected |
+| Compute scalar Sigma1 before terminal message expansion | 706.29 | 11,200,752 | 2.662 / 2.661 | Rejected |
+| Interleave scalar Sigma1 with terminal message expansion | 706.17 | 11,205,481 | 2.662 / 2.661 | Rejected |
+| Compute scalar Choose and Sigma1 before terminal message expansion | 708.64 | 11,170,569 | 2.653 / 2.652 | Rejected |
+| Interleave scalar Choose and Sigma1 with terminal message expansion | 707.27 | 11,208,054 | 2.658 / 2.660 | Rejected |
+| Compute scalar Choose before terminal message expansion and pre-add d+h | 708.57 | 11,148,065 | 2.653 / 2.652 | Rejected |
+| Interleave scalar Choose with terminal message expansion and pre-add d+h | 708.52 | 11,164,278 | 2.653 / 2.652 | Rejected |
+| Compute scalar Sigma1 before terminal message expansion and pre-add d+h | 708.62 | 11,166,931 | 2.653 / 2.652 | Rejected |
+| Interleave scalar Sigma1 with terminal message expansion and pre-add d+h | 708.63 | 11,170,138 | 2.653 / 2.652 | Rejected |
+| Compute scalar Choose and Sigma1 before terminal message expansion and pre-add d+h | 708.68 | 11,150,076 | 2.653 / 2.653 | Rejected |
+| Interleave scalar Choose and Sigma1 with terminal message expansion and pre-add d+h | 709.52 | 11,171,209 | 2.650 / 2.652 | Rejected |
+| Accumulate Choose, W+K and Sigma1 before adding to NEON d | 706.05 | 11,205,038 | 2.663 / 2.662 | Rejected |
+| Combine W+K with Sigma1 in the balanced NEON tail | 707.62 | 11,181,707 | 2.657 / 2.656 | Rejected |
+| Group Choose and Sigma1 in the balanced NEON tail | 706.36 | 11,196,974 | 2.661 / 2.660 | Rejected |
+| Pre-add NEON d+h two rounds at a time with balanced sums | 707.80 | 11,163,747 | 2.656 / 2.655 | Rejected |
+| Pre-add each NEON d+h locally with balanced sums | 709.13 | 11,179,137 | 2.651 / 2.655 | Rejected |
+| Reassociate NEON W+K in rounds 59–60 with balanced tail sums, late additions | 706.87 | 11,194,732 | 2.659 / 2.658 | Rejected |
+| Reassociate NEON W+K in rounds 59–60 with balanced tail sums, split additions | 707.47 | 11,186,062 | 2.657 / 2.657 | Rejected |
+| Reassociate NEON W+K in rounds 59–60 with balanced tail sums, early additions | 705.84 | 11,191,160 | 2.663 / 2.662 | Rejected |
+| Reassociate NEON W+K in round 59 with balanced tail sums, early additions | 708.37 | 11,178,406 | 2.654 / 2.655 | Rejected |
+| Reassociate NEON W+K in round 60 with balanced tail sums, early additions | 706.80 | 11,193,816 | 2.660 / 2.659 | Rejected |
+| Combine balanced NEON tail with scalar d+h pre-adds before round 57 | 709.07 | 11,055,659 | 2.651 / 2.649 | Rejected, same library as the balanced NEON and scalar pre-add build |
+| Combine balanced NEON tail with scalar d+h pre-adds in each round | 705.64 | 11,113,080 | 2.664 / 2.662 | Rejected |
+| Combine balanced NEON tail with shared-round load spacing | 705.95 | 11,213,572 | 2.663 / 2.664 | Rejected |
+
+The kept kernel pre-adds the four independent NEON d+h pairs before round 57. The final rounds only need the new e values for the top-word filter. Each round adds Choose and W+K together and combines them with the pre-added state and Sigma1. The 13-way function remains 46,968 bytes.
+
+The candidate won all five paired one-thread comparisons and four of five paired four-thread comparisons. At 48 million nonces, the four-thread medians were 11,214,980 H/s for the reference and 11,223,172 H/s for the kept kernel. Each build had three valid samples. The kept kernel won both comparisons with valid samples from both builds.
+
+The packaged generator reproduced the timed assembly byte for byte. The packaged miner built the same native library, passed all 48 Python harness tests and the native suite, and passed systemd unit verification in a staged install.
