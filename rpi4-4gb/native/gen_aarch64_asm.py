@@ -17,6 +17,7 @@ Outputs native/sha256d_aarch64.S containing:
                                   and batch_k=32 macro-batching
 """
 
+import re
 from pathlib import Path
 
 K = [
@@ -236,6 +237,52 @@ def smart_mix(r_ins, w_ins):
             else:
                 res.append(w_ins[j]); last_shift = ws; j += 1
     return res
+
+
+def schedule_shared_neon_round(round_ins, message_ins):
+    """Spread dependent NEON instructions across the shared round."""
+    instructions = smart_mix(round_ins, message_ins)
+    last_write = {}
+    readers = {}
+    dependencies = []
+    for index, instruction in enumerate(instructions):
+        op, operands = instruction.split(" ", 1)
+        registers = re.findall(r"\b[vqsd](\d+)\b", operands)
+        destination_count = 2 if op == "ldp" else 1
+        writes = set(registers[:destination_count])
+        reads = set(registers[destination_count:])
+        if op in ("usra", "bsl", "bit", "bif"):
+            reads.update(writes)
+
+        required = {last_write[reg] for reg in reads | writes if reg in last_write}
+        for reg in writes:
+            # Preserve reads of the previous value before overwriting a register.
+            required.update(readers.pop(reg, ()))
+            last_write[reg] = index
+        for reg in reads - writes:
+            readers.setdefault(reg, set()).add(index)
+        dependencies.append(required)
+
+    order = {}
+    output = []
+    previous_shift = True
+
+    def priority(index):
+        spacing = min((len(output) - order[dep] for dep in dependencies[index]), default=5)
+        alternate = is_shift(instructions[index]) != previous_shift
+        # Favor separation from inputs and alternation between shift and ALU instructions.
+        return 3 * min(spacing, 5) + 3 * alternate - index
+
+    while len(output) < len(instructions):
+        ready = [index for index, required in enumerate(dependencies)
+                 if index not in order and required <= order.keys()]
+        # Preserve proximity to the original shift/ALU mix.
+        eligible = [index for index in ready if index <= ready[0] + 4]
+        index = max(eligible, key=priority)
+        order[index] = len(output)
+        output.append(instructions[index])
+        previous_shift = is_shift(instructions[index])
+    return output
 
 
 def interleave(n_ins, s_ins):
@@ -970,7 +1017,7 @@ def emit_h13_func(fn_name, batch_k=32):
     frame = ((BUF_BASE + batch_k * 32 + 63) // 64) * 64
     mixer = smart_mix
 
-    n_blk_ins, st_after = emit_neon_rel9(mixer=mixer)
+    n_blk_ins, st_after = emit_neon_rel9(mixer=schedule_shared_neon_round)
     s_mid24 = emit_scalar_mid24_stack()
     blk_ins = interleave(n_blk_ins, s_mid24)
 
