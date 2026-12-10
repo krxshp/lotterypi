@@ -50,16 +50,21 @@ class StratumClient:
         username: str,
         password: str,
         on_update: Optional[Callable[[dict], None]] = None,
+        suggest_difficulty: Optional[float] = None,
     ) -> None:
         self.host = host
         self.port = port
         self.username = username
         self.password = password
         self.on_update = on_update
+        self.suggest_difficulty = suggest_difficulty
         self._socket: Optional[socket.socket] = None
         self._reader: Optional[threading.Thread] = None
         self._running = False
         self._msg_id = 1
+        self._subscribe_id: Optional[int] = None
+        self._authorize_id: Optional[int] = None
+        self._submit_ids: set[int] = set()
         self._job = StratumJob()
         self._job_lock = threading.Lock()
         self._share_queue: Queue = Queue()
@@ -178,21 +183,26 @@ class StratumClient:
         result = message.get("result")
         msg_id = message.get("id")
         error = message.get("error")
+        sub_id = 1 if self._subscribe_id is None else self._subscribe_id
+        auth_id = 2 if self._authorize_id is None else self._authorize_id
+        is_submit = msg_id in self._submit_ids
+        if is_submit:
+            self._submit_ids.discard(msg_id)
 
         if error:
-            if msg_id and msg_id > 2:
+            if is_submit:
                 self.shares_rejected += 1
                 self.last_error = str(error)
                 self._emit(pool_shares_rejected=self.shares_rejected, pool_error=self.last_error)
-            elif msg_id == 2:
+            elif msg_id == auth_id:
                 self.last_error = f"Pool rejected login: {error}"
                 self._emit(pool_authorized=False, pool_error=self.last_error)
-            else:
+            elif msg_id == sub_id or msg_id is None:
                 self.last_error = str(error)
                 self._emit(pool_error=self.last_error)
             return
 
-        if msg_id == 1 and isinstance(result, list) and len(result) >= 3:
+        if msg_id == sub_id and isinstance(result, list) and len(result) >= 3:
             allow_ntime = False
             max_ntime = 0
             if isinstance(result[0], list):
@@ -213,16 +223,16 @@ class StratumClient:
             self._emit(pool_subscribed=True)
             return
 
-        if msg_id == 2 and result is True:
+        if msg_id == auth_id and result is True:
             self._authorized = True
             self._emit(pool_authorized=True)
             return
-        if msg_id == 2 and result is False:
+        if msg_id == auth_id and result is False:
             self.last_error = f"Pool rejected login for {self.username}"
             self._emit(pool_authorized=False, pool_error=self.last_error)
             return
 
-        if msg_id and msg_id > 2:
+        if is_submit:
             if result is True:
                 self.shares_accepted += 1
                 self._emit(pool_shares_accepted=self.shares_accepted)
@@ -241,6 +251,9 @@ class StratumClient:
     def connect(self) -> None:
         self._authorized = False
         self._subscribe_ready = False
+        self._subscribe_id = None
+        self._authorize_id = None
+        self._submit_ids.clear()
         self._socket = socket.create_connection((self.host, self.port), timeout=20)
         self._socket.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
         self._socket.settimeout(None)
@@ -251,7 +264,7 @@ class StratumClient:
         self._reader = threading.Thread(target=self._reader_loop, daemon=True)
         self._reader.start()
 
-        self._send("mining.subscribe", ["lottery-miner/1.0"])
+        self._subscribe_id = self._send("mining.subscribe", ["lottery-miner/1.0"])
 
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
@@ -264,7 +277,7 @@ class StratumClient:
         else:
             raise OSError("Pool did not respond to mining.subscribe")
 
-        self._send("mining.authorize", [self.username, self.password])
+        self._authorize_id = self._send("mining.authorize", [self.username, self.password])
 
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
@@ -277,6 +290,9 @@ class StratumClient:
             time.sleep(0.1)
         if not self._authorized:
             raise OSError(self.last_error or "Pool did not authorize miner login")
+
+        if self.suggest_difficulty is not None and self.suggest_difficulty > 0:
+            self._send("mining.suggest_difficulty", [self.suggest_difficulty])
 
     def disconnect(self) -> None:
         self._running = False
@@ -349,10 +365,11 @@ class StratumClient:
         if is_stale:
             self._emit(pool_shares_stale=stale)
             return False
-        self._send(
+        msg_id = self._send(
             "mining.submit",
             [self.username, job_id, extranonce2, ntime, nonce],
         )
+        self._submit_ids.add(msg_id)
         return True
 
     def drain_share_queue(self, share_queue: Optional[Queue] = None) -> None:

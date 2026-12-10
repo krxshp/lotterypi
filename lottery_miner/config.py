@@ -24,19 +24,20 @@ GOAL_YEARS = 10        # years to reach that goal
 BTC_USD = 100_000.0    # rough BTC price for jar estimates
 
 # -----------------------------------------------------------------------------
-# Pool mining — team up with other miners for tiny payouts
+# Solo / lottery pool mining — mine directly to your wallet address
 # -----------------------------------------------------------------------------
-# True  = mine through a pool (recommended on a Pi)
-# False = solo lottery mode (no pool, no micro-payouts)
+# True  = mine through a Stratum solo/lottery pool (public-pool.io by default)
+# False = local solo header loop (no Stratum pool connection)
 
 POOL_ENABLED = True
-POOL_HOST = "stratum.braiins.com"
-POOL_PORT = 3333
+POOL_HOST = "public-pool.io"
+POOL_PORT = 21496
 POOL_WORKER_NAME = "lotterypi"   # your miner nickname on the pool
-POOL_PASSWORD = "<POOL_PASSWORD>"              # pools usually don't need a real password
+POOL_PASSWORD = "x"              # public solo pools ignore password; use "x"
+POOL_SUGGEST_DIFFICULTY = 1.0    # hint low share difficulty for CPU/Pi miners
 
-# Login name sent to the pool (Braiins account format: account.worker)
-POOL_USER = f"lotterypi.{POOL_WORKER_NAME}"
+# Login name sent to the pool (solo pool format: <wallet>.<worker>)
+POOL_USER = f"{WALLET_ADDRESS}.{POOL_WORKER_NAME}"
 
 # -----------------------------------------------------------------------------
 # OLED screen — Adafruit 128x64 SH1107 FeatherWing

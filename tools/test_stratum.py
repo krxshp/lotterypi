@@ -622,6 +622,52 @@ class StratumClientTests(unittest.TestCase):
             written = json.loads(status_path.read_text(encoding="utf-8"))
             self.assertEqual(written["pool_shares_stale"], 1)
 
+    def test_suggest_difficulty_sent_and_not_counted_as_share(self):
+        def handler(conn: socket.socket, messages: list[dict], stop: threading.Event) -> None:
+            for msg in _iter_messages(conn, messages, stop):
+                method = msg.get("method")
+                msg_id = msg.get("id")
+                if method == "mining.subscribe":
+                    _send_json(conn, {
+                        "id": msg_id,
+                        "result": [[["mining.notify", "sub1"]], "deadbeef", 8],
+                        "error": None,
+                    })
+                elif method == "mining.authorize":
+                    _send_json(conn, {"id": msg_id, "result": True, "error": None})
+                    _send_json(conn, {"id": None, "method": "mining.set_difficulty", "params": [100000]})
+                    params = list(SAMPLE_NOTIFY_PARAMS)
+                    params[0] = "job-solo"
+                    _send_json(conn, {"id": None, "method": "mining.notify", "params": params})
+                elif method == "mining.suggest_difficulty":
+                    _send_json(conn, {"id": msg_id, "result": True, "error": None})
+                    _send_json(conn, {"id": None, "method": "mining.set_difficulty", "params": [1.0]})
+                elif method == "mining.submit":
+                    _send_json(conn, {"id": msg_id, "result": True, "error": None})
+
+        server = self._start_server([handler])
+        client = StratumClient(
+            "127.0.0.1", server.port, "bc1qtest.lotterypi", "x", suggest_difficulty=1.0
+        )
+        self._clients.append(client)
+        client.connect()
+        self.assertTrue(client.wait_for_job(timeout=3))
+        self.assertTrue(
+            _wait_until(lambda: client.get_job_snapshot()["share_target"] == difficulty_to_target(1.0))
+        )
+        # Response to mining.suggest_difficulty must never increment accepted/rejected shares.
+        self.assertEqual(client.shares_accepted, 0)
+        self.assertEqual(client.shares_rejected, 0)
+
+        self.assertTrue(client.submit_share("job-solo", "0000000000000001", "65f0a1b2", "0000000a"))
+        self.assertTrue(_wait_until(lambda: client.shares_accepted == 1))
+        self.assertEqual(client.shares_rejected, 0)
+        methods = [m["method"] for m in server.received[0]]
+        self.assertEqual(
+            methods,
+            ["mining.subscribe", "mining.authorize", "mining.suggest_difficulty", "mining.submit"],
+        )
+
 
 class _FakeNativeHasher:
     """In-memory NativeHasher stand-in backed by double_sha256 for mock-pool tests."""

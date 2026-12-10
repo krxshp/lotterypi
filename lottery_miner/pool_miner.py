@@ -23,6 +23,7 @@ from lottery_miner.config import (
     POOL_NATIVE_BATCH_SIZE,
     POOL_PASSWORD,
     POOL_PORT,
+    POOL_SUGGEST_DIFFICULTY,
     POOL_USER,
     TEMP_WARN_C,
     WALLET_ADDRESS,
@@ -74,6 +75,12 @@ POOL_BATCH_TARGET_SEC = float(os.environ.get("LOTTERY_BATCH_SECONDS", POOL_BATCH
 POOL_NATIVE_BATCH_OVERRIDE = int(os.environ.get("LOTTERY_NATIVE_BATCH_SIZE", POOL_NATIVE_BATCH_SIZE))
 POOL_BACKEND = os.environ.get("LOTTERY_HASH_BACKEND", POOL_HASH_BACKEND)
 HASHRATE_WINDOW_SEC = float(os.environ.get("LOTTERY_HASHRATE_WINDOW", HASHRATE_WINDOW_SECONDS))
+ACTIVE_POOL_HOST = os.environ.get("LOTTERY_POOL_HOST", POOL_HOST)
+ACTIVE_POOL_PORT = int(os.environ.get("LOTTERY_POOL_PORT", str(POOL_PORT)))
+ACTIVE_POOL_USER = os.environ.get("LOTTERY_POOL_USER", POOL_USER)
+ACTIVE_POOL_SUGGEST_DIFF = float(
+    os.environ.get("LOTTERY_POOL_SUGGEST_DIFF", str(POOL_SUGGEST_DIFFICULTY))
+)
 
 
 class PoolMiner:
@@ -104,11 +111,12 @@ class PoolMiner:
         self._share_queue = None
         self._collector = CollectorJar(BASE_DIR / "collector.json")
         self._stratum = StratumClient(
-            POOL_HOST,
-            POOL_PORT,
-            POOL_USER,
+            ACTIVE_POOL_HOST,
+            ACTIVE_POOL_PORT,
+            ACTIVE_POOL_USER,
             POOL_PASSWORD,
             on_update=self._on_pool_update,
+            suggest_difficulty=ACTIVE_POOL_SUGGEST_DIFF if ACTIVE_POOL_SUGGEST_DIFF > 0 else None,
         )
         self._pool_stats = {
             "pool_connected": False,
@@ -195,7 +203,7 @@ class PoolMiner:
         if self._mining_active:
             return True
 
-        print(LOG_POOL_CONNECTING.format(host=POOL_HOST, user=POOL_USER))
+        print(LOG_POOL_CONNECTING.format(host=ACTIVE_POOL_HOST, user=ACTIVE_POOL_USER))
         try:
             self._stratum.connect()
         except OSError as exc:
@@ -360,8 +368,8 @@ class PoolMiner:
             "temp_warn_c": TEMP_WARN_C,
             "oled_status": read_oled_status(),
             "mining_mode": "pool",
-            "pool_host": POOL_HOST,
-            "pool_user": POOL_USER,
+            "pool_host": ACTIVE_POOL_HOST,
+            "pool_user": ACTIVE_POOL_USER,
             "pool_connected": self._stratum.connected,
             "pool_authorized": self._stratum.is_authorized,
             "pool_difficulty": self._pool_stats.get("pool_difficulty", 1.0),
