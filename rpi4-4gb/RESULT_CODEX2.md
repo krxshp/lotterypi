@@ -462,3 +462,65 @@ The 80-group macro-batch with 480-group scan chunks had the lowest confirmed one
 The four-thread results varied in direction across run lengths, so the live 13-way kernel was retained. The native test now derives the replay boundary from the configured macro-batch size and checks hits and top-word false positives on both sides of that boundary.
 
 The packaged release passed all 48 Python tests and the scalar, NEON, and hybrid native tests on the Pi. Its rebuilt library matched the benchmark reference and the installed library byte for byte. A staged install passed systemd unit verification, and the live service reported a connected and authorized pool after the benchmarks.
+
+## 2026-12-10 seventh round
+
+The Pi 4 reported 3,938,004 kB of usable RAM. The rebuilt reference matched the installed 13-way library from `df59705` byte for byte. Step A was already complete on `origin/test-harness` through merge `6ff2f55`. Prior LotteryPi results, the cpuminer comparison, and the agy wider-kernel results informed this sweep.
+
+GCC 14.2.0 built the candidates. The benchmarks checked for competing processes and agy jobs, held the shared Pi benchmark lock, and paused the live miner during timing. The performance governor held the nominal clock at 2.0 GHz. The one-thread test used core 3 and the four-thread test used all four cores. The screening scans used six or twelve million nonces. Italicized candidates use medians from five interleaved 16-million-nonce runs per thread count. IPC divides PMU instructions by cycles. Samples outside 98–102% of the nominal cycle budget, more than 2 MHz from 2.0 GHz, or with current throttle flags were excluded. The Pi reported historical throttle flags and cleared current flags during valid samples.
+
+All 42 timed candidates passed the scalar, NEON, and hybrid cases in `test_sha256d`. The Pi skipped the SHA2-extension case. The 64-bit NEON variants used nine nonces per hybrid group and adjusted the expected scan boundary in the native tests. Four initial Choose rewrites failed the native test after overwriting an unrelated shift, and four initial nonce-step pair-load builds exceeded the AArch64 immediate range. The corrected variants passed before timing.
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| *Live 13-way kernel (df59705)* | 707.48 | 11,181,551 | 2.657 / 2.657 | **Kept** |
+| Start scalar Sigma1 before message expansion in shared rounds | 708.93 | 11,150,989 | 2.652 / 2.651 | Rejected |
+| Overlap scalar Sigma1 with shared-round Choose | 710.74 | 11,120,330 | 2.646 / 2.644 | Rejected |
+| Balance scalar message and Choose sums across shared rounds | 710.05 | 11,116,644 | 2.648 / 2.647 | Rejected |
+| Carry scalar Choose during message expansion in shared rounds | 708.93 | 11,059,789 | 2.652 / 2.651 | Rejected |
+| Start scalar Sigma1 early in even shared rounds | 708.95 | 11,164,615 | 2.652 / 2.651 | Rejected |
+| Start scalar Sigma1 early in odd shared rounds | 709.36 | 11,179,940 | 2.651 / 2.654 | Rejected |
+| Balance scalar message and Choose sums in even shared rounds | 710.02 | 11,145,425 | 2.648 / 2.647 | Rejected |
+| *Balance scalar message and Choose sums in odd shared rounds* | 707.48 | 11,180,334 | 2.657 / 2.657 | Rejected after confirmation |
+| Carry scalar Choose during message expansion in even shared rounds | 708.96 | 11,075,567 | 2.652 / 2.651 | Rejected |
+| Carry scalar Choose during message expansion in odd shared rounds | 708.21 | 11,170,102 | 2.655 / 2.654 | Rejected |
+| Use NEON SRI for the 6-bit Sigma1 rotation | 718.49 | 10,923,659 | 2.617 / 2.616 | Rejected |
+| Use NEON SRI for the 11-bit Sigma1 rotation | 718.48 | 11,005,275 | 2.617 / 2.616 | Rejected |
+| Use NEON SRI for the 25-bit Sigma1 rotation | 717.11 | 11,034,028 | 2.622 / 2.621 | Rejected |
+| Use NEON SRI for the 2-bit Sigma0 rotation | 719.05 | 10,999,737 | 2.615 / 2.613 | Rejected |
+| Use NEON SRI for the 13-bit Sigma0 rotation | 716.91 | 11,031,728 | 2.623 / 2.621 | Rejected |
+| Use NEON SRI for the 22-bit Sigma0 rotation | 709.98 | 11,115,155 | 2.648 / 2.647 | Rejected |
+| Overwrite the dead NEON state word in the first two eligible Choose operations of both hashes | 712.03 | 11,071,363 | 2.640 / 2.638 | Rejected |
+| Overwrite the dead NEON state word for Choose in first-hash rounds 4 and 5 | 709.26 | 11,157,256 | 2.651 / 2.649 | Rejected |
+| Overwrite the dead NEON state word for Choose in second-hash rounds 1 and 2 | 712.21 | 11,072,232 | 2.640 / 2.638 | Rejected |
+| Overwrite the dead NEON state word for Choose in the first eligible round of each hash | 711.77 | 11,074,902 | 2.641 / 2.640 | Rejected |
+| Joint scalar and NEON scheduling with a ready window of 6 | 720.76 | 10,975,613 | 2.609 / 2.608 | Rejected |
+| Joint scalar and NEON scheduling with a ready window of 8 | 720.82 | 10,981,508 | 2.609 / 2.608 | Rejected |
+| Joint scalar and NEON scheduling with a ready window of 12 | 720.75 | 10,975,266 | 2.609 / 2.609 | Rejected |
+| Joint scheduling with critical-path priority and window 8 | 718.62 | 11,005,498 | 2.617 / 2.615 | Rejected |
+| Joint scheduling with critical-path priority and window 12 | 720.97 | 10,977,027 | 2.608 / 2.609 | Rejected |
+| Joint scheduling with critical-path priority and window 16 | 716.28 | 11,044,305 | 2.625 / 2.624 | Rejected |
+| Joint scheduling with stronger port weighting and window 12 | 722.53 | 10,945,250 | 2.602 / 2.601 | Rejected |
+| Joint scheduling with window 12 and zero weight on dependency spacing | 721.12 | 10,972,991 | 2.608 / 2.606 | Rejected |
+| Joint scheduling with window 12 and zero weight on port usage and critical path | 721.46 | 10,960,934 | 2.606 / 2.605 | Rejected |
+| Nine-way hybrid (four NEON lanes in two 64-bit passes and five scalar lanes) | 933.50 | 8,462,293 | 2.909 / 2.908 | Rejected |
+| Nine-way 64-bit NEON hybrid with SRI rotations | 933.32 | 8,476,240 | 2.910 / 2.909 | Rejected |
+| Carry next-round NEON h and reuse g for Choose, start message expansion early | 709.09 | 11,160,348 | 2.650 / 2.649 | Rejected |
+| Carry next-round NEON h and reuse g for Choose, load the constant first | 710.73 | 11,131,010 | 2.644 / 2.643 | Rejected |
+| Carry next-round NEON h and reuse g for Choose, overlap the constant load with shifts | 711.19 | 11,125,285 | 2.642 / 2.642 | Rejected |
+| *Pair stores of scalar constants during kernel setup* | 707.47 | 11,183,528 | 2.657 / 2.657 | Rejected after confirmation |
+| Count down through macro-batch digest slots | 709.65 | 11,132,762 | 2.649 / 2.648 | Rejected |
+| Digest-slot countdown and paired scalar setup stores | 709.93 | 11,142,868 | 2.648 / 2.648 | Rejected |
+| Load scalar nonce and step together and update with a shifted add | 714.28 | 11,074,169 | 2.632 / 2.631 | Rejected |
+| Packed scalar nonce and step with paired record swaps | 714.81 | 11,080,408 | 2.630 / 2.631 | Rejected |
+| Digest-slot countdown and packed scalar nonce records | 714.28 | 11,070,019 | 2.631 / 2.630 | Rejected |
+| Digest-slot countdown, packed nonce records, and paired setup stores | 714.27 | 11,042,103 | 2.631 / 2.630 | Rejected |
+| *Paired setup stores and balanced sums in odd shared scalar rounds* | 707.62 | 11,177,516 | 2.657 / 2.657 | Rejected after confirmation |
+
+The reference measured 707.48 cycles/hash and 11,181,551 H/s. Pairing the setup stores measured 707.47 cycles/hash and 11,183,528 H/s. Balancing the odd scalar shared rounds measured 707.48 cycles/hash and 11,180,334 H/s. Combining both changes measured 707.62 cycles/hash and 11,177,516 H/s.
+
+Five longer interleaved comparisons used 24 million nonces per run. The reference measured 707.39 cycles/hash and 11,183,492 H/s. Paired setup stores measured 707.47 cycles/hash and 11,188,274 H/s. The candidate reduced one-thread cycles in two of five pairs. Two candidate four-thread samples fell outside the cycle budget.
+
+The incumbent 13-way kernel remained live. The nine-way kernel reached 2.91 IPC. Its two-lane SIMD passes increased cycle cost per hash by about 32% relative to the reference.
+
+The packaged release passed all 48 Python harness tests, the scalar, NEON, and hybrid native tests, and systemd unit verification in a staged install. The rebuilt library matched the benchmark reference and the installed library byte for byte. After the benchmarks, status.json reported an authorized pool connection and 10,993,103 H/s on four workers.
