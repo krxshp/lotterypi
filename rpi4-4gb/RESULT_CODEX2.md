@@ -1013,3 +1013,99 @@ Screening used 9 or 12 million nonces per run. Two candidate four-thread samples
 The reference measured 704.61 cycles/hash and 11,225,961 H/s. Deferring digest words 0 and 1 gave the closest one-thread result at 704.62 cycles/hash, with 11,198,118 H/s on four cores. The post-indexed digest cursor retired about 0.5 fewer instructions per hash and increased cycle cost to 707.66 cycles/hash. No candidate improved both confirmed measurements. The deployed kernel remains 46,968 bytes.
 
 The `rpi4-4gb` package reproduced the tested assembly and library, passed all 48 Python harness tests and the native suite, and passed systemd unit verification in a staged installation. After timing, `lottery-miner.service` was active with a connected and authorized pool and 10,937,353 H/s on four workers at 62.4 seconds of uptime.
+
+## 2026-12-10 fourteenth round
+
+The Pi 4 reported 3,938,004 kB of usable RAM. Step A was already on `test-harness` through `6ff2f55`. The 4 GB package rebuilt to the same library as the 13-way reference on the Pi. Earlier wider-kernel measurements showed instruction-cache pressure, so the sweep retained eight NEON lanes and five scalar lanes.
+
+GCC 14.2.0 built 62 timed candidates. Each passed `test_sha256d` for scalar, NEON and hybrid. The Pi 4 skipped the SHA2-extension test. Eight initial first-hash prototypes failed the hybrid test because their pre-added values overlapped the saved digest constants. The corrected builds passed before timing.
+
+The sweeps checked for running benchmarks and agy jobs, held the shared benchmark lock and stopped the miner during timing. The performance governor held 2.0 GHz, with one thread pinned to core 3 and four threads using all cores. `perf stat` measured cycles and retired instructions. Screening scanned 12 million nonces per run, with invalid samples retried at 24 or 48 million. Both confirmation sweeps used five interleaved 24-million-nonce trials per thread count. Samples outside 98–102% of the expected cycle budget, more than 2 MHz from nominal, or with active throttle flags were excluded. This excluded five four-thread screening or retry samples and one four-thread confirmation sample.
+
+### Screening
+
+| Candidate | Cycles/hash (1T) | H/s (4T) | IPC (1T / 4T) | Result |
+| --- | ---: | ---: | ---: | --- |
+| *Deployed 13-way reference (aceeeff / efa5bfe)* | 704.91 | 11,221,796 | 2.666 / 2.666 | Reference |
+| Pre-add the fixed NEON state for first-hash round 4 | 710.03 | 11,144,068 | 2.647 / 2.646 | Rejected |
+| Pre-add fixed NEON state for first-hash rounds 4–5 | 708.72 | 11,162,256 | 2.651 / 2.650 | Rejected |
+| Pre-add first-hash round 4 and overwrite g with Choose | 707.43 | 11,163,797 | 2.656 / 2.656 | Rejected |
+| Pre-add first-hash rounds 4–5 and overwrite g with Choose | 706.26 | 11,166,535 | 2.660 / 2.660 | Rejected |
+| Pre-add first-hash rounds 4–5, overwrite g, update d first | 707.20 | 11,178,257 | 2.657 / 2.656 | Rejected |
+| Pre-add fixed NEON state for second-hash round 1 | 706.96 | 11,195,710 | 2.658 / 2.658 | Rejected |
+| Pre-add fixed NEON state for second-hash rounds 1–2 | 709.67 | 11,150,052 | 2.648 / 2.647 | Rejected |
+| Pre-add second-hash round 1 and overwrite g with Choose | 710.77 | 11,131,378 | 2.644 / 2.643 | Rejected |
+| Pre-add second-hash rounds 1–2 and overwrite g with Choose | 710.27 | 11,140,666 | 2.645 / 2.644 | Rejected |
+| Pre-add second-hash rounds 1–2, overwrite g, update d first | 709.24 | 11,156,984 | 2.649 / 2.650 | Rejected |
+| Pre-add two early NEON rounds in each hash | 713.64 | 11,085,847 | 2.633 / 2.634 | Rejected |
+| Pre-add two early rounds per hash and overwrite g with Choose | 711.00 | 11,080,448 | 2.642 / 2.641 | Rejected |
+| Pre-add two early rounds per hash, overwrite g, update d first | 710.49 | 11,135,060 | 2.644 / 2.643 | Rejected |
+| Pre-add first-hash rounds 4–5 and pair constant loads | 708.37 | 11,125,221 | 2.653 / 2.652 | Rejected |
+| Pre-add first-hash rounds 4–5, overwrite g, pair constant loads | 707.59 | 11,174,023 | 2.655 / 2.654 | Rejected |
+| Pre-add second-hash rounds 1–2 and pair constant loads | 707.70 | 11,129,309 | 2.655 / 2.654 | Rejected |
+| Pre-add second-hash rounds 1–2, overwrite g, pair constant loads | 707.27 | 11,151,541 | 2.656 / 2.656 | Rejected |
+| Pre-add two early rounds per hash and pair constant loads | 710.77 | 11,132,458 | 2.643 / 2.642 | Rejected |
+| Pre-add two early rounds per hash, overwrite g, pair constant loads | 710.57 | 11,136,443 | 2.643 / 2.642 | Rejected |
+| Pre-add two early rounds per hash, overwrite g, pair loads, update d first | 709.98 | 11,146,603 | 2.645 / 2.647 | Rejected |
+| Set a sticky match flag in the scalar filter with CSINC | 706.27 | 11,195,096 | 2.661 / 2.660 | Rejected |
+| Set a sticky match flag in the NEON filter with CSINC | 706.24 | 11,158,636 | 2.661 / 2.661 | Rejected |
+| Set a sticky match flag in both filters with CSINC | 708.26 | 11,150,074 | 2.653 / 2.652 | Rejected |
+| Set a sticky match flag in both filters with CSINV | 708.26 | 11,148,139 | 2.653 / 2.652 | Rejected |
+| Combine one scalar and one NEON top-word check with CCMP | 706.99 | 11,204,662 | 2.658 / 2.659 | Rejected |
+| Combine one scalar and one NEON check, using CSINC for match updates | 707.25 | 11,188,885 | 2.656 / 2.656 | Rejected |
+| Combine one scalar and one NEON check, using CSINV for match updates | 707.87 | 11,188,872 | 2.654 / 2.656 | Rejected |
+| Pair first-hash scalar constants from even expanded rounds | 709.17 | 11,156,674 | 2.650 / 2.650 | Rejected |
+| Move the digest buffer to stack offset 1376 | 705.46 | 11,226,166 | 2.664 / 2.666 | Rejected |
+| Move the digest buffer to stack offset 1408 | 704.85 | 11,223,356 | 2.666 / 2.666 | Advanced to confirmation |
+| Align the hybrid stack frame to 32 bytes | 704.85 | 11,183,753 | 2.666 / 2.666 | Rejected |
+| Align the hybrid stack frame to 64 bytes | 705.10 | 11,228,329 | 2.666 / 2.666 | Advanced to confirmation |
+| Place the stack frame 16 bytes into a 64-byte boundary | 704.84 | 11,197,635 | 2.667 / 2.666 | Rejected |
+| Place the stack frame 32 bytes into a 64-byte boundary | 704.85 | 11,211,254 | 2.666 / 2.666 | Rejected |
+| Place the stack frame 48 bytes into a 64-byte boundary | 704.84 | 11,201,466 | 2.667 / 2.665 | Rejected |
+| Align the stack to 64 bytes and the digest buffer to 32 bytes | 705.38 | 11,226,800 | 2.664 / 2.666 | Rejected |
+| Align the stack and digest buffer to 64 bytes | 704.83 | 11,225,892 | 2.667 / 2.666 | Advanced to confirmation |
+| Align the stack to 64 bytes and pair constants from even rounds | 709.14 | 11,158,398 | 2.650 / 2.649 | Rejected |
+| Align the stack and digest buffer, pair constants from even rounds | 709.16 | 11,154,238 | 2.650 / 2.649 | Rejected |
+| Pre-add fixed NEON state for second-hash round 1, preserve surrounding scalar and NEON instruction positions | 708.28 | 11,167,187 | 2.653 / 2.652 | Rejected |
+| Pre-add fixed NEON state for second-hash round 1, preserve positions and place new instructions in the following slot | 708.03 | 11,121,474 | 2.654 / 2.653 | Rejected |
+| Pre-add first-hash round 4 and overwrite g with Choose, preserve surrounding scalar and NEON instruction positions | 707.38 | 11,174,753 | 2.657 / 2.655 | Rejected |
+| Pre-add first-hash rounds 4–5, overwrite g, update d first, preserve surrounding scalar and NEON instruction positions | 707.73 | 11,081,351 | 2.655 / 2.654 | Rejected |
+| Pre-add first-hash rounds 4–5, overwrite g, pair constant loads, preserve surrounding scalar and NEON instruction positions | 707.25 | 11,166,935 | 2.656 / 2.656 | Rejected |
+| Pre-add second-hash rounds 1–2 and pair constant loads, preserve surrounding scalar and NEON instruction positions | 708.74 | 11,139,609 | 2.651 / 2.650 | Rejected |
+| Pre-add two early rounds per hash, overwrite g, pair constant loads, preserve surrounding scalar and NEON instruction positions | 711.10 | 11,129,500 | 2.641 / 2.640 | Rejected |
+| Pre-add two early rounds per hash, overwrite g, pair constant loads, preserve positions and place new instructions in the following slot | 708.18 | 11,172,234 | 2.652 / 2.651 | Rejected |
+| Set a sticky match flag in both filters with CSINC, preserve surrounding scalar and NEON instruction positions | 705.90 | 11,191,298 | 2.662 / 2.661 | Rejected |
+| Combine one scalar and one NEON check, using CSINC for match updates, preserve surrounding scalar and NEON instruction positions | 707.03 | 11,191,100 | 2.657 / 2.656 | Rejected |
+| Combine one scalar and one NEON check, using CSINC for match updates, preserve positions and place new instructions in the following slot | 707.06 | 11,187,607 | 2.657 / 2.656 | Rejected |
+| Pair first-hash scalar constants from even expanded rounds, preserve surrounding scalar and NEON instruction positions | 708.14 | 11,175,052 | 2.654 / 2.654 | Rejected |
+| Keep first-hash W17 in its NEON message slot | 708.05 | 11,161,392 | 2.654 / 2.655 | Rejected |
+| Keep first-hash W16 and W17 in the scalar message slots | 711.66 | 11,109,618 | 2.640 / 2.641 | Rejected |
+| Keep first-hash W17 in the scalar message slot | 710.51 | 11,135,404 | 2.645 / 2.644 | Rejected |
+| Keep scalar W16 and W17 only for the split first hash | 704.97 | 11,223,377 | 2.666 / 2.665 | Advanced to confirmation |
+| Keep NEON W17 and scalar W16 and W17 | 709.95 | 11,130,038 | 2.646 / 2.645 | Rejected |
+| Keep NEON W17 and keep scalar W16 and W17 only for the split hash | 707.91 | 11,118,934 | 2.655 / 2.654 | Rejected |
+| Keep first-hash W17 in its NEON message slot, preserve surrounding scalar and NEON instruction positions | 705.65 | 11,117,205 | 2.663 / 2.662 | Rejected |
+| Keep first-hash W16 and W17 in the scalar message slots, preserve surrounding scalar and NEON instruction positions | 705.40 | 11,153,346 | 2.664 / 2.665 | Rejected |
+| Keep scalar W16 and W17 only for the split first hash, preserve surrounding scalar and NEON instruction positions | 704.85 | 11,210,379 | 2.666 / 2.666 | Rejected |
+| Keep NEON W17 and scalar W16 and W17, preserve surrounding scalar and NEON instruction positions | 705.62 | 11,215,058 | 2.663 / 2.662 | Rejected |
+| Keep NEON W17 and keep scalar W16 and W17 only for the split hash, preserve surrounding scalar and NEON instruction positions | 705.61 | 11,166,895 | 2.663 / 2.663 | Rejected |
+
+### Stack and digest buffer confirmation
+
+| Candidate | Cycles/hash (1T) | H/s (4T) | IPC (1T / 4T) | Result |
+| --- | ---: | ---: | ---: | --- |
+| *Deployed 13-way reference (aceeeff / efa5bfe)* | 704.64 | 11,227,213 | 2.667 / 2.667 | Kept |
+| Align the stack and digest buffer to 64 bytes | 704.65 | 11,219,791 | 2.667 / 2.666 | Rejected after confirmation |
+| Align the hybrid stack frame to 64 bytes | 704.64 | 11,226,060 | 2.667 / 2.666 | Rejected after confirmation |
+| Move the digest buffer to stack offset 1408 | 704.63 | 11,222,179 | 2.667 / 2.667 | Rejected after confirmation |
+
+### Scalar message word confirmation
+
+| Candidate | Cycles/hash (1T) | H/s (4T) | IPC (1T / 4T) | Result |
+| --- | ---: | ---: | ---: | --- |
+| *Deployed 13-way reference (aceeeff / efa5bfe)* | 704.61 | 11,213,677 | 2.667 / 2.667 | Reference |
+| Keep scalar W16 and W17 only for the split first hash | 704.64 | 11,225,738 | 2.667 / 2.666 | Rejected after confirmation |
+
+The deployed reference measured 704.64 cycles/hash and 11,227,213 H/s in the stack and digest buffer confirmation. Moving the digest buffer to offset 1408 saved 0.01 cycles/hash and cost 5,034 H/s. Retaining W16 and W17 for the split scalar hash gained 12,061 H/s and cost 0.03 cycles/hash in its separate confirmation, with four valid four-thread samples. No candidate improved both measurements.
+
+The packaged generator reproduced the checked-in assembly byte for byte, and the rebuilt and staged libraries matched the library on the Pi. All 48 Python harness tests and the native tests passed. The staged systemd units passed `systemd-analyze verify`. After timing, `lottery-miner.service` was active with four workers, `pool_connected=true`, `pool_authorized=true` and a live hashrate.

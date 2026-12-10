@@ -2,6 +2,8 @@
 
 A Minecraft-torch Bitcoin lottery miner on a Raspberry Pi 4. It hashes in software, talks to a pool over Stratum, and sits in a removable 3D-printed torch enclosure so the Pi can be pulled out and used for other projects.
 
+The [4 GB Raspberry Pi 4 package](rpi4-4gb/README.md) includes the tuned 13-way kernel, build and test instructions, systemd units, and Cortex-A72 benchmark results.
+
 The Python miner runs one worker process per configured core. It loads the optional C SHA-256d scanner when available and falls back to Python's hashlib otherwise. Each worker logs its backend at startup and includes the selected implementation name when using C.
 
 Print files: [Thingiverse](https://www.thingiverse.com/thing:7381592)
