@@ -107,7 +107,7 @@ def ld_vctx(qreg, name):
 
 
 def is_shift(ins):
-    return ins.split()[0] in ("shl", "ushr", "sri")
+    return ins.split()[0] in ("shl", "ushr", "usra")
 
 
 def smart_mix(r_ins, w_ins):
@@ -161,13 +161,16 @@ def interleave(n_ins, s_ins):
     return res
 
 
+# Each rotate adds the disjoint halves (x << (32 - n)) and (x >> n).
+# On Cortex-A72, USRA.4S issues once per cycle on F1. SRI.4S issues
+# once every two cycles on that pipe.
 def v_sig0_3(dst, t1, t2, x):
     return [
         f"shl {dst}.4s, {x}.4s, #25",
         f"shl {t1}.4s, {x}.4s, #14",
         f"ushr {t2}.4s, {x}.4s, #3",
-        f"sri {dst}.4s, {x}.4s, #7",
-        f"sri {t1}.4s, {x}.4s, #18",
+        f"usra {dst}.4s, {x}.4s, #7",
+        f"usra {t1}.4s, {x}.4s, #18",
         f"eor {dst}.16b, {dst}.16b, {t2}.16b",
         f"eor {dst}.16b, {dst}.16b, {t1}.16b",
     ]
@@ -178,8 +181,8 @@ def v_sig1_3(dst, t1, t2, x):
         f"shl {dst}.4s, {x}.4s, #15",
         f"shl {t1}.4s, {x}.4s, #13",
         f"ushr {t2}.4s, {x}.4s, #10",
-        f"sri {dst}.4s, {x}.4s, #17",
-        f"sri {t1}.4s, {x}.4s, #19",
+        f"usra {dst}.4s, {x}.4s, #17",
+        f"usra {t1}.4s, {x}.4s, #19",
         f"eor {dst}.16b, {dst}.16b, {t2}.16b",
         f"eor {dst}.16b, {dst}.16b, {t1}.16b",
     ]
@@ -252,11 +255,11 @@ def gen_wk_p1(r):
     ins += [
         f"add {ws}.4s, {ws}.4s, {w9}.4s",
         f"shl v29.4s, {w1}.4s, #25", f"shl v30.4s, {w1}.4s, #14", f"ushr v24.4s, {w1}.4s, #3",
-        f"sri v29.4s, {w1}.4s, #7",  f"sri v30.4s, {w1}.4s, #18",
+        f"usra v29.4s, {w1}.4s, #7",  f"usra v30.4s, {w1}.4s, #18",
         "eor v29.16b, v29.16b, v24.16b", f"shl v24.4s, {w14}.4s, #15",
         "eor v29.16b, v29.16b, v30.16b", f"shl v30.4s, {w14}.4s, #13",
         f"add {ws}.4s, {ws}.4s, v29.4s", f"ushr v29.4s, {w14}.4s, #10",
-        f"sri v24.4s, {w14}.4s, #17", f"sri v30.4s, {w14}.4s, #19",
+        f"usra v24.4s, {w14}.4s, #17", f"usra v30.4s, {w14}.4s, #19",
         "eor v24.16b, v24.16b, v29.16b", ld_vk("q29", r),
         "eor v24.16b, v24.16b, v30.16b", f"add {ws}.4s, {ws}.4s, v24.4s",
         f"add v24.4s, v29.4s, {ws}.4s",
@@ -330,11 +333,11 @@ def gen_wk_p2(r):
     return [
         f"add {ws}.4s, {ws}.4s, {w9}.4s",
         f"shl v29.4s, {w1}.4s, #25", f"shl v30.4s, {w1}.4s, #14", f"ushr v24.4s, {w1}.4s, #3",
-        f"sri v29.4s, {w1}.4s, #7",  f"sri v30.4s, {w1}.4s, #18",
+        f"usra v29.4s, {w1}.4s, #7",  f"usra v30.4s, {w1}.4s, #18",
         "eor v29.16b, v29.16b, v24.16b", f"shl v24.4s, {w14}.4s, #15",
         "eor v29.16b, v29.16b, v30.16b", f"shl v30.4s, {w14}.4s, #13",
         f"add {ws}.4s, {ws}.4s, v29.4s", f"ushr v29.4s, {w14}.4s, #10",
-        f"sri v24.4s, {w14}.4s, #17", f"sri v30.4s, {w14}.4s, #19",
+        f"usra v24.4s, {w14}.4s, #17", f"usra v30.4s, {w14}.4s, #19",
         "eor v24.16b, v24.16b, v29.16b", ld_vk("q29", kidx),
         "eor v24.16b, v24.16b, v30.16b", f"add {ws}.4s, {ws}.4s, v24.4s",
         f"add v24.4s, v29.4s, {ws}.4s",
@@ -349,8 +352,8 @@ def gen_v_round(st, fast_lat=False, hk_ready=False, bcx_ldr=None, e_only=False):
             f"shl v25.4s, {e}.4s, #26", f"mov v31.16b, {e}.16b",
             f"shl v26.4s, {e}.4s, #21", f"bsl v31.16b, {f}.16b, {g_}.16b",
             f"shl v27.4s, {e}.4s, #7",  f"add {h}.4s, {h}.4s, v31.4s",
-            f"sri v25.4s, {e}.4s, #6",  f"sri v26.4s, {e}.4s, #11",
-            f"sri v27.4s, {e}.4s, #25", "eor v25.16b, v25.16b, v26.16b",
+            f"usra v25.4s, {e}.4s, #6",  f"usra v26.4s, {e}.4s, #11",
+            f"usra v27.4s, {e}.4s, #25", "eor v25.16b, v25.16b, v26.16b",
             "eor v25.16b, v25.16b, v27.16b", f"add {h}.4s, {h}.4s, v25.4s",
             f"add {d}.4s, {d}.4s, {h}.4s",
         ]
@@ -361,15 +364,15 @@ def gen_v_round(st, fast_lat=False, hk_ready=False, bcx_ldr=None, e_only=False):
             f"shl v25.4s, {e}.4s, #26", f"mov v31.16b, {e}.16b",
             f"shl v26.4s, {e}.4s, #21", f"bsl v31.16b, {f}.16b, {g_}.16b",
             f"shl v27.4s, {e}.4s, #7",  f"add {h}.4s, {h}.4s, v31.4s",
-            f"sri v25.4s, {e}.4s, #6",  bcx_op,
-            f"sri v26.4s, {e}.4s, #11", f"add {d}.4s, {d}.4s, {h}.4s",
-            f"sri v27.4s, {e}.4s, #25", f"bsl v31.16b, {a}.16b, {b}.16b",
+            f"usra v25.4s, {e}.4s, #6",  bcx_op,
+            f"usra v26.4s, {e}.4s, #11", f"add {d}.4s, {d}.4s, {h}.4s",
+            f"usra v27.4s, {e}.4s, #25", f"bsl v31.16b, {a}.16b, {b}.16b",
             f"shl v28.4s, {a}.4s, #30", "eor v25.16b, v25.16b, v26.16b",
             f"add {h}.4s, {h}.4s, v31.4s", f"shl v26.4s, {a}.4s, #19",
             "eor v25.16b, v25.16b, v27.16b", f"shl v27.4s, {a}.4s, #10",
-            f"add {d}.4s, {d}.4s, v25.4s", f"sri v28.4s, {a}.4s, #2",
-            f"add {h}.4s, {h}.4s, v25.4s", f"sri v26.4s, {a}.4s, #13",
-            f"sri v27.4s, {a}.4s, #22", "eor v28.16b, v28.16b, v26.16b",
+            f"add {d}.4s, {d}.4s, v25.4s", f"usra v28.4s, {a}.4s, #2",
+            f"add {h}.4s, {h}.4s, v25.4s", f"usra v26.4s, {a}.4s, #13",
+            f"usra v27.4s, {a}.4s, #22", "eor v28.16b, v28.16b, v26.16b",
             "eor v28.16b, v28.16b, v27.16b", f"add {h}.4s, {h}.4s, v28.4s",
         ]
     else:
@@ -377,14 +380,14 @@ def gen_v_round(st, fast_lat=False, hk_ready=False, bcx_ldr=None, e_only=False):
             f"shl v25.4s, {e}.4s, #26", f"mov v31.16b, {e}.16b",
             f"shl v26.4s, {e}.4s, #21", f"bsl v31.16b, {f}.16b, {g_}.16b",
             f"shl v27.4s, {e}.4s, #7",  f"add {h}.4s, {h}.4s, v31.4s",
-            f"sri v25.4s, {e}.4s, #6",  bcx_op,
-            f"sri v26.4s, {e}.4s, #11", f"shl v28.4s, {a}.4s, #30",
-            f"sri v27.4s, {e}.4s, #25", f"bsl v31.16b, {a}.16b, {b}.16b",
+            f"usra v25.4s, {e}.4s, #6",  bcx_op,
+            f"usra v26.4s, {e}.4s, #11", f"shl v28.4s, {a}.4s, #30",
+            f"usra v27.4s, {e}.4s, #25", f"bsl v31.16b, {a}.16b, {b}.16b",
             "eor v25.16b, v25.16b, v26.16b", f"shl v26.4s, {a}.4s, #19",
             "eor v25.16b, v25.16b, v27.16b", f"shl v27.4s, {a}.4s, #10",
-            f"add {h}.4s, {h}.4s, v25.4s", f"sri v28.4s, {a}.4s, #2",
-            f"add {d}.4s, {d}.4s, {h}.4s", f"sri v26.4s, {a}.4s, #13",
-            f"sri v27.4s, {a}.4s, #22", "eor v28.16b, v28.16b, v26.16b",
+            f"add {h}.4s, {h}.4s, v25.4s", f"usra v28.4s, {a}.4s, #2",
+            f"add {d}.4s, {d}.4s, {h}.4s", f"usra v26.4s, {a}.4s, #13",
+            f"usra v27.4s, {a}.4s, #22", "eor v28.16b, v28.16b, v26.16b",
             "eor v28.16b, v28.16b, v27.16b", "add v31.4s, v31.4s, v28.4s",
             f"add {h}.4s, {h}.4s, v31.4s",
         ]
@@ -434,11 +437,11 @@ def emit_neon_rel9():
         w_next = [
             f"add {ws}.4s, {ws}.4s, {w9}.4s",
             f"shl v29.4s, {w1}.4s, #25", f"shl v30.4s, {w1}.4s, #14", f"ushr v24.4s, {w1}.4s, #3",
-            f"sri v29.4s, {w1}.4s, #7",  f"sri v30.4s, {w1}.4s, #18",
+            f"usra v29.4s, {w1}.4s, #7",  f"usra v30.4s, {w1}.4s, #18",
             "eor v29.16b, v29.16b, v24.16b", f"shl v24.4s, {w14}.4s, #15",
             "eor v29.16b, v29.16b, v30.16b", f"shl v30.4s, {w14}.4s, #13",
             f"add {ws}.4s, {ws}.4s, v29.4s", f"ushr v29.4s, {w14}.4s, #10",
-            f"sri v24.4s, {w14}.4s, #17", f"sri v30.4s, {w14}.4s, #19",
+            f"usra v24.4s, {w14}.4s, #17", f"usra v30.4s, {w14}.4s, #19",
             "eor v24.16b, v24.16b, v29.16b", ld_vk("q29", r_rel + 1),
             "eor v24.16b, v24.16b, v30.16b", f"add {ws}.4s, {ws}.4s, v24.4s",
             f"add v24.4s, v29.4s, {ws}.4s",
