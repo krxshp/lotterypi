@@ -15,9 +15,10 @@ The installer uses the invoking account's home directory. Pass the service accou
 ```sh
 systemctl status lottery-miner-pi5.service
 python3 ~/lottery-miner-pi5/tools/wait_mining.py
+python3 ~/lottery-miner-pi5/tools/wait_mining.py --observe-seconds 600
 ```
 
-This setup uses the SD card's existing OS and home directory. The benchmark records detected drives and the root filesystem. The optional OLED and RGB controls start disabled.
+The 600-second check reports mean hashrate, share counts and peak CPU temperature. The installer uses the running OS and the service account's home directory. The benchmark records detected drives and the root filesystem. The optional OLED and RGB controls start disabled.
 
 ## Test and benchmark
 
