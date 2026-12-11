@@ -927,3 +927,463 @@ Screening used 8, 9, and 10 million nonces per invocation. The table reports med
 The selected kernel uses NEON `BIT` to compute Choose directly in the old g state register in rounds 59 and 60. The filter already includes that word in the next round's pre-added state where needed. The change removes one instruction from each of the two rounds in each NEON pass. The 13-way function remains 46,968 bytes.
 
 The selected kernel beat the reference in all five paired one-thread trials and two of the three paired four-thread trials with valid samples. Two reference four-thread samples fell outside the cycle budget. In the 48-million-nonce four-thread trials, the reference measured 11,222,446 H/s, the selected kernel measured 11,232,015 H/s, and the build that also changed scalar Choose measured 11,229,232 H/s. The selected kernel won all four pairs with valid samples. One of its four-thread samples fell outside the cycle budget.
+
+## 2026-12-10 thirteenth round
+
+The Pi 4 reported 3,938,004 kB of usable RAM. Step A was already on `test-harness` through `6ff2f55`. The packaged 13-way reference (`efa5bfe` on `codex-wider`, `aceeeff` on `test-harness`) rebuilt byte for byte against the live library. The earlier wider-kernel sweeps showed instruction-cache pressure, so this round kept eight NEON lanes and five scalar lanes.
+
+GCC 14.2.0 built 68 timed candidates with 56 distinct candidate libraries. Each timed build passed `test_sha256d` for the scalar, NEON, and hybrid backends. The Pi skipped the SHA2-extension case. Initial digest cursor and paired-constant prototypes failed during generation, assembly, or the native test. The corrected builds passed before timing.
+
+The sweeps checked for competing benchmarks and agy jobs, held the shared Pi benchmark lock, and paused the live service during measurements. The performance governor held 2.0 GHz. One-thread scans used core 3, and four-thread scans used all cores. `perf stat` measured cycles and retired instructions. Samples were discarded if the cycle budget fell outside 98–102% of nominal, the clock deviated by more than 2 MHz, or the Pi reported active throttle flags.
+
+Screening used 9 or 12 million nonces per run. Two candidate four-thread samples outside the cycle budget were retried at 24 million nonces. Italicized rows show medians from five interleaved 24-million-nonce trials per thread count. The combination that starts using spare registers at round 59 had four valid four-thread samples.
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| *Deployed 13-way reference (`efa5bfe` / `aceeeff`)* | 704.61 | 11,225,961 | 2.667 / 2.667 | Kept |
+| Swap scalar nonce pairs with 64-bit loads and stores | 705.51 | 11,222,860 | 2.664 / 2.665 | Rejected |
+| Schedule the NEON filter in two-round windows with 2 state sums at entry | 706.34 | 11,202,483 | 2.661 / 2.660 | Rejected |
+| Schedule the NEON filter in two-round windows with 3 state sums at entry | 707.89 | 11,175,162 | 2.655 / 2.652 | Rejected |
+| Schedule the NEON filter in two-round windows with 4 state sums at entry | 707.50 | 11,129,719 | 2.657 / 2.656 | Rejected |
+| Schedule the NEON filter in single-round windows with 4 state sums at entry | 707.46 | 11,172,582 | 2.657 / 2.656 | Rejected |
+| Schedule the NEON filter in one window for all filter rounds with 2 state sums at entry | 707.47 | 11,183,865 | 2.657 / 2.656 | Rejected |
+| Schedule the NEON filter in one window for all filter rounds with 4 state sums at entry | 707.22 | 11,197,128 | 2.658 / 2.658 | Rejected |
+| Advance the digest pointer with the last paired store | 707.66 | 11,177,850 | 2.655 / 2.654 | Rejected |
+| Advance the digest pointer with the last paired store + Swap scalar nonce pairs with 64-bit loads and stores | 707.67 | 11,178,342 | 2.655 / 2.654 | Rejected |
+| Use a pointer and end pointer for the digest buffer | 707.64 | 11,174,996 | 2.655 / 2.654 | Rejected |
+| Use byte offsets for the digest-buffer cursor and end | 706.82 | 11,198,379 | 2.659 / 2.658 | Rejected |
+| Use byte offsets for the digest-buffer cursor and end + Swap scalar nonce pairs with 64-bit loads and stores | 706.80 | 11,128,962 | 2.659 / 2.658 | Rejected |
+| Use a pointer and end pointer for the digest buffer + Swap scalar nonce pairs with 64-bit loads and stores | 707.63 | 11,168,815 | 2.655 / 2.655 | Rejected |
+| Advance scalar pairs by half a pair in the shared block | 710.76 | 11,133,780 | 2.644 / 2.643 | Rejected |
+| Advance scalar pairs by a quarter of a pair in the shared block | 708.84 | 11,155,868 | 2.652 / 2.650 | Rejected |
+| Delay scalar pairs by a quarter of a pair in the shared block | 708.93 | 11,155,600 | 2.651 / 2.650 | Rejected |
+| Delay scalar pairs by half a pair in the shared block | 710.05 | 11,163,051 | 2.647 / 2.651 | Rejected |
+| Advance scalar pairs by half a pair in the first-hash inline block | 707.83 | 11,181,311 | 2.655 / 2.654 | Rejected |
+| Delay scalar pairs by half a pair in the first-hash inline block | 708.71 | 11,162,850 | 2.652 / 2.651 | Rejected |
+| Advance scalar pairs by half a pair in the first-to-second hash transition | 709.48 | 11,147,026 | 2.649 / 2.648 | Rejected |
+| Delay scalar pairs by half a pair in the first-to-second hash transition | 708.88 | 11,163,053 | 2.651 / 2.650 | Rejected |
+| Advance scalar pairs by half a pair in the second-hash inline block | 708.61 | 11,111,151 | 2.652 / 2.652 | Rejected |
+| Delay scalar pairs by half a pair in the second-hash inline block | 708.21 | 11,168,245 | 2.654 / 2.653 | Rejected |
+| Advance scalar pairs by half a pair in the final filter | 707.08 | 11,188,122 | 2.658 / 2.657 | Rejected |
+| Delay scalar pairs by half a pair in the final filter | 707.87 | 11,180,967 | 2.655 / 2.654 | Rejected |
+| List-schedule first-hash NEON code from round 32 in 2-round windows | 707.85 | 11,180,611 | 2.655 / 2.655 | Rejected |
+| List-schedule first-hash NEON code from round 33 in 2-round windows | 706.42 | 11,193,019 | 2.661 / 2.659 | Rejected |
+| List-schedule first-hash NEON code from round 40 in 2-round windows | 709.81 | 11,161,049 | 2.648 / 2.651 | Rejected |
+| List-schedule first-hash NEON code from round 41 in 2-round windows | 709.44 | 11,155,563 | 2.649 / 2.648 | Rejected |
+| List-schedule first-hash NEON code from round 32 in 3-round windows | 707.82 | 11,174,780 | 2.655 / 2.655 | Rejected |
+| List-schedule first-hash NEON code from round 32 in single-round windows | 706.23 | 11,203,199 | 2.661 / 2.660 | Rejected |
+| Allocate the split scalar hash’s Majority carry directly | 706.83 | 11,188,857 | 2.659 / 2.658 | Rejected |
+| Load four NEON feedforward constants before adding them | 708.59 | 11,110,817 | 2.653 / 2.652 | Rejected |
+| *Defer digest words 0 and 1 until after words 2–7* | 704.62 | 11,198,118 | 2.667 / 2.667 | Rejected after confirmation |
+| Alternate independent σ0 and σ1 instructions using spare message registers from round 58 (existing schedule) | 705.59 | 11,209,941 | 2.664 / 2.663 | Rejected |
+| Start both rotations before their XORs using spare message registers from round 58 (existing schedule) | 708.39 | 11,170,585 | 2.653 / 2.652 | Rejected |
+| Group σ0 and σ1 instructions separately using spare message registers from round 58 (existing schedule) | 707.50 | 11,185,042 | 2.656 / 2.656 | Rejected |
+| Alternate independent σ0 and σ1 instructions using spare message registers from round 59 (existing schedule) | 705.08 | 11,221,722 | 2.666 / 2.665 | Rejected |
+| Alternate independent σ0 and σ1 instructions using spare message registers from round 60 (existing schedule) | 705.10 | 11,218,672 | 2.666 / 2.665 | Rejected |
+| Alternate independent σ0 and σ1 instructions using spare message registers from round 58 (pairs starting at round 57) | 705.61 | 11,217,379 | 2.664 / 2.663 | Rejected, same binary as an earlier row |
+| Alternate independent σ0 and σ1 instructions using spare message registers from round 59 (pairs starting at round 57) | 705.02 | 11,226,708 | 2.666 / 2.665 | Rejected, same binary as an earlier row |
+| Alternate independent σ0 and σ1 instructions using spare message registers from round 58 (one window for all filter rounds) | 706.10 | 11,193,735 | 2.662 / 2.661 | Rejected |
+| Alternate independent σ0 and σ1 instructions using spare message registers from round 58 (original per-round order) | 707.92 | 11,166,837 | 2.655 / 2.654 | Rejected |
+| Carry paired constants for rounds 59 and 60 using spare message registers from round 58 (existing schedule) | 706.24 | 11,202,434 | 2.661 / 2.660 | Rejected |
+| Carry paired constants for rounds 59 and 60 using spare message registers from round 59 (pairs starting at round 57) | 705.71 | 11,222,908 | 2.663 / 2.665 | Rejected |
+| Carry paired constants for rounds 59 and 60 using spare message registers from round 59 (one window for all filter rounds) | 706.27 | 11,190,211 | 2.661 / 2.660 | Rejected |
+| Defer digest words 0 and 1 until after words 2–7 + Alternate independent σ0 and σ1 instructions using spare message registers from round 59 (pairs starting at round 57) | 705.63 | 11,219,744 | 2.664 / 2.665 | Rejected |
+| *Defer digest words 0 and 1 until after words 2–7 + Alternate independent σ0 and σ1 instructions using spare message registers from round 59 (existing schedule)* | 704.81 | 11,205,466 | 2.666 / 2.666 | Rejected after confirmation |
+| *Defer digest words 0 and 1 until after words 2–7 + Alternate independent σ0 and σ1 instructions using spare message registers from round 60 (existing schedule)* | 704.84 | 11,214,133 | 2.666 / 2.666 | Rejected after confirmation |
+| Schedule digest feedforward and second-hash setup with 0 compression instructions and a 5-instruction ready window | 705.40 | 11,226,532 | 2.664 / 2.666 | Rejected |
+| Schedule digest feedforward and second-hash setup with 8 compression instructions and a 5-instruction ready window | 706.99 | 11,200,107 | 2.658 / 2.660 | Rejected |
+| Schedule digest feedforward and second-hash setup with 18 compression instructions and a 5-instruction ready window | 708.53 | 11,164,757 | 2.653 / 2.652 | Rejected |
+| Schedule digest feedforward and second-hash setup with 32 compression instructions and a 5-instruction ready window | 705.62 | 11,212,388 | 2.664 / 2.663 | Rejected |
+| Schedule digest feedforward and second-hash setup with 0 compression instructions and a 10-instruction ready window | 705.12 | 11,224,412 | 2.665 / 2.665 | Rejected, same binary as an earlier row |
+| Schedule digest feedforward and second-hash setup with 8 compression instructions and a 10-instruction ready window | 706.40 | 11,195,848 | 2.661 / 2.660 | Rejected, same binary as an earlier row |
+| Schedule digest feedforward and second-hash setup with 18 compression instructions and a 10-instruction ready window | 709.26 | 11,163,416 | 2.650 / 2.652 | Rejected, same binary as an earlier row |
+| Schedule digest feedforward and second-hash setup with 32 compression instructions and a 10-instruction ready window | 705.64 | 11,216,813 | 2.663 / 2.663 | Rejected, same binary as an earlier row |
+| Schedule digest feedforward and second-hash setup with 64 compression instructions and a 10-instruction ready window | 706.40 | 11,200,442 | 2.661 / 2.660 | Rejected |
+| Schedule digest feedforward and second-hash setup with 18 compression instructions and a 16-instruction ready window | 708.53 | 11,142,363 | 2.653 / 2.652 | Rejected, same binary as an earlier row |
+| Schedule digest feedforward and second-hash setup with 32 compression instructions and a 16-instruction ready window | 705.90 | 11,214,789 | 2.663 / 2.663 | Rejected, same binary as an earlier row |
+| Schedule first-hash setup with 0 compression instructions and a 5-instruction ready window | 705.11 | 11,177,001 | 2.666 / 2.665 | Rejected |
+| Schedule first-hash setup with 8 compression instructions and a 5-instruction ready window | 707.00 | 11,193,792 | 2.658 / 2.658 | Rejected |
+| Schedule first-hash setup with 20 compression instructions and a 5-instruction ready window | 707.16 | 11,187,681 | 2.658 / 2.657 | Rejected |
+| Schedule first-hash setup with 0 compression instructions and a 10-instruction ready window | 706.03 | 11,224,400 | 2.662 / 2.665 | Rejected, same binary as an earlier row |
+| Schedule first-hash setup with 8 compression instructions and a 10-instruction ready window | 706.84 | 11,154,240 | 2.659 / 2.658 | Rejected, same binary as an earlier row |
+| Schedule first-hash setup with 20 compression instructions and a 10-instruction ready window | 707.16 | 11,145,054 | 2.658 / 2.657 | Rejected, same binary as an earlier row |
+| Defer digest words 0 and 1 until after words 2–7 + Schedule digest feedforward and second-hash setup with 8 compression instructions and a 5-instruction ready window | 706.94 | 11,162,777 | 2.659 / 2.658 | Rejected |
+| Defer digest words 0 and 1 until after words 2–7 + Schedule digest feedforward and second-hash setup with 18 compression instructions and a 10-instruction ready window | 708.57 | 11,130,705 | 2.653 / 2.651 | Rejected |
+
+The reference measured 704.61 cycles/hash and 11,225,961 H/s. Deferring digest words 0 and 1 gave the closest one-thread result at 704.62 cycles/hash, with 11,198,118 H/s on four cores. The post-indexed digest cursor retired about 0.5 fewer instructions per hash and increased cycle cost to 707.66 cycles/hash. No candidate improved both confirmed measurements. The deployed kernel remains 46,968 bytes.
+
+The `rpi4-4gb` package reproduced the tested assembly and library, passed all 48 Python harness tests and the native suite, and passed systemd unit verification in a staged installation. After timing, `lottery-miner.service` was active with a connected and authorized pool and 10,937,353 H/s on four workers at 62.4 seconds of uptime.
+
+## 2026-12-10 fourteenth round
+
+The Pi 4 reported 3,938,004 kB of usable RAM. Step A was already on `test-harness` through `6ff2f55`. The 4 GB package rebuilt to the same library as the 13-way reference on the Pi. Earlier wider-kernel measurements showed instruction-cache pressure, so the sweep retained eight NEON lanes and five scalar lanes.
+
+GCC 14.2.0 built 62 timed candidates. Each passed `test_sha256d` for scalar, NEON and hybrid. The Pi 4 skipped the SHA2-extension test. Eight initial first-hash prototypes failed the hybrid test because their pre-added values overlapped the saved digest constants. The corrected builds passed before timing.
+
+The sweeps checked for running benchmarks and agy jobs, held the shared benchmark lock and stopped the miner during timing. The performance governor held 2.0 GHz, with one thread pinned to core 3 and four threads using all cores. `perf stat` measured cycles and retired instructions. Screening scanned 12 million nonces per run, with invalid samples retried at 24 or 48 million. Both confirmation sweeps used five interleaved 24-million-nonce trials per thread count. Samples outside 98–102% of the expected cycle budget, more than 2 MHz from nominal, or with active throttle flags were excluded. This excluded five four-thread screening or retry samples and one four-thread confirmation sample.
+
+### Screening
+
+| Candidate | Cycles/hash (1T) | H/s (4T) | IPC (1T / 4T) | Result |
+| --- | ---: | ---: | ---: | --- |
+| *Deployed 13-way reference (aceeeff / efa5bfe)* | 704.91 | 11,221,796 | 2.666 / 2.666 | Reference |
+| Pre-add the fixed NEON state for first-hash round 4 | 710.03 | 11,144,068 | 2.647 / 2.646 | Rejected |
+| Pre-add fixed NEON state for first-hash rounds 4–5 | 708.72 | 11,162,256 | 2.651 / 2.650 | Rejected |
+| Pre-add first-hash round 4 and overwrite g with Choose | 707.43 | 11,163,797 | 2.656 / 2.656 | Rejected |
+| Pre-add first-hash rounds 4–5 and overwrite g with Choose | 706.26 | 11,166,535 | 2.660 / 2.660 | Rejected |
+| Pre-add first-hash rounds 4–5, overwrite g, update d first | 707.20 | 11,178,257 | 2.657 / 2.656 | Rejected |
+| Pre-add fixed NEON state for second-hash round 1 | 706.96 | 11,195,710 | 2.658 / 2.658 | Rejected |
+| Pre-add fixed NEON state for second-hash rounds 1–2 | 709.67 | 11,150,052 | 2.648 / 2.647 | Rejected |
+| Pre-add second-hash round 1 and overwrite g with Choose | 710.77 | 11,131,378 | 2.644 / 2.643 | Rejected |
+| Pre-add second-hash rounds 1–2 and overwrite g with Choose | 710.27 | 11,140,666 | 2.645 / 2.644 | Rejected |
+| Pre-add second-hash rounds 1–2, overwrite g, update d first | 709.24 | 11,156,984 | 2.649 / 2.650 | Rejected |
+| Pre-add two early NEON rounds in each hash | 713.64 | 11,085,847 | 2.633 / 2.634 | Rejected |
+| Pre-add two early rounds per hash and overwrite g with Choose | 711.00 | 11,080,448 | 2.642 / 2.641 | Rejected |
+| Pre-add two early rounds per hash, overwrite g, update d first | 710.49 | 11,135,060 | 2.644 / 2.643 | Rejected |
+| Pre-add first-hash rounds 4–5 and pair constant loads | 708.37 | 11,125,221 | 2.653 / 2.652 | Rejected |
+| Pre-add first-hash rounds 4–5, overwrite g, pair constant loads | 707.59 | 11,174,023 | 2.655 / 2.654 | Rejected |
+| Pre-add second-hash rounds 1–2 and pair constant loads | 707.70 | 11,129,309 | 2.655 / 2.654 | Rejected |
+| Pre-add second-hash rounds 1–2, overwrite g, pair constant loads | 707.27 | 11,151,541 | 2.656 / 2.656 | Rejected |
+| Pre-add two early rounds per hash and pair constant loads | 710.77 | 11,132,458 | 2.643 / 2.642 | Rejected |
+| Pre-add two early rounds per hash, overwrite g, pair constant loads | 710.57 | 11,136,443 | 2.643 / 2.642 | Rejected |
+| Pre-add two early rounds per hash, overwrite g, pair loads, update d first | 709.98 | 11,146,603 | 2.645 / 2.647 | Rejected |
+| Set a sticky match flag in the scalar filter with CSINC | 706.27 | 11,195,096 | 2.661 / 2.660 | Rejected |
+| Set a sticky match flag in the NEON filter with CSINC | 706.24 | 11,158,636 | 2.661 / 2.661 | Rejected |
+| Set a sticky match flag in both filters with CSINC | 708.26 | 11,150,074 | 2.653 / 2.652 | Rejected |
+| Set a sticky match flag in both filters with CSINV | 708.26 | 11,148,139 | 2.653 / 2.652 | Rejected |
+| Combine one scalar and one NEON top-word check with CCMP | 706.99 | 11,204,662 | 2.658 / 2.659 | Rejected |
+| Combine one scalar and one NEON check, using CSINC for match updates | 707.25 | 11,188,885 | 2.656 / 2.656 | Rejected |
+| Combine one scalar and one NEON check, using CSINV for match updates | 707.87 | 11,188,872 | 2.654 / 2.656 | Rejected |
+| Pair first-hash scalar constants from even expanded rounds | 709.17 | 11,156,674 | 2.650 / 2.650 | Rejected |
+| Move the digest buffer to stack offset 1376 | 705.46 | 11,226,166 | 2.664 / 2.666 | Rejected |
+| Move the digest buffer to stack offset 1408 | 704.85 | 11,223,356 | 2.666 / 2.666 | Advanced to confirmation |
+| Align the hybrid stack frame to 32 bytes | 704.85 | 11,183,753 | 2.666 / 2.666 | Rejected |
+| Align the hybrid stack frame to 64 bytes | 705.10 | 11,228,329 | 2.666 / 2.666 | Advanced to confirmation |
+| Place the stack frame 16 bytes into a 64-byte boundary | 704.84 | 11,197,635 | 2.667 / 2.666 | Rejected |
+| Place the stack frame 32 bytes into a 64-byte boundary | 704.85 | 11,211,254 | 2.666 / 2.666 | Rejected |
+| Place the stack frame 48 bytes into a 64-byte boundary | 704.84 | 11,201,466 | 2.667 / 2.665 | Rejected |
+| Align the stack to 64 bytes and the digest buffer to 32 bytes | 705.38 | 11,226,800 | 2.664 / 2.666 | Rejected |
+| Align the stack and digest buffer to 64 bytes | 704.83 | 11,225,892 | 2.667 / 2.666 | Advanced to confirmation |
+| Align the stack to 64 bytes and pair constants from even rounds | 709.14 | 11,158,398 | 2.650 / 2.649 | Rejected |
+| Align the stack and digest buffer, pair constants from even rounds | 709.16 | 11,154,238 | 2.650 / 2.649 | Rejected |
+| Pre-add fixed NEON state for second-hash round 1, preserve surrounding scalar and NEON instruction positions | 708.28 | 11,167,187 | 2.653 / 2.652 | Rejected |
+| Pre-add fixed NEON state for second-hash round 1, preserve positions and place new instructions in the following slot | 708.03 | 11,121,474 | 2.654 / 2.653 | Rejected |
+| Pre-add first-hash round 4 and overwrite g with Choose, preserve surrounding scalar and NEON instruction positions | 707.38 | 11,174,753 | 2.657 / 2.655 | Rejected |
+| Pre-add first-hash rounds 4–5, overwrite g, update d first, preserve surrounding scalar and NEON instruction positions | 707.73 | 11,081,351 | 2.655 / 2.654 | Rejected |
+| Pre-add first-hash rounds 4–5, overwrite g, pair constant loads, preserve surrounding scalar and NEON instruction positions | 707.25 | 11,166,935 | 2.656 / 2.656 | Rejected |
+| Pre-add second-hash rounds 1–2 and pair constant loads, preserve surrounding scalar and NEON instruction positions | 708.74 | 11,139,609 | 2.651 / 2.650 | Rejected |
+| Pre-add two early rounds per hash, overwrite g, pair constant loads, preserve surrounding scalar and NEON instruction positions | 711.10 | 11,129,500 | 2.641 / 2.640 | Rejected |
+| Pre-add two early rounds per hash, overwrite g, pair constant loads, preserve positions and place new instructions in the following slot | 708.18 | 11,172,234 | 2.652 / 2.651 | Rejected |
+| Set a sticky match flag in both filters with CSINC, preserve surrounding scalar and NEON instruction positions | 705.90 | 11,191,298 | 2.662 / 2.661 | Rejected |
+| Combine one scalar and one NEON check, using CSINC for match updates, preserve surrounding scalar and NEON instruction positions | 707.03 | 11,191,100 | 2.657 / 2.656 | Rejected |
+| Combine one scalar and one NEON check, using CSINC for match updates, preserve positions and place new instructions in the following slot | 707.06 | 11,187,607 | 2.657 / 2.656 | Rejected |
+| Pair first-hash scalar constants from even expanded rounds, preserve surrounding scalar and NEON instruction positions | 708.14 | 11,175,052 | 2.654 / 2.654 | Rejected |
+| Keep first-hash W17 in its NEON message slot | 708.05 | 11,161,392 | 2.654 / 2.655 | Rejected |
+| Keep first-hash W16 and W17 in the scalar message slots | 711.66 | 11,109,618 | 2.640 / 2.641 | Rejected |
+| Keep first-hash W17 in the scalar message slot | 710.51 | 11,135,404 | 2.645 / 2.644 | Rejected |
+| Keep scalar W16 and W17 only for the split first hash | 704.97 | 11,223,377 | 2.666 / 2.665 | Advanced to confirmation |
+| Keep NEON W17 and scalar W16 and W17 | 709.95 | 11,130,038 | 2.646 / 2.645 | Rejected |
+| Keep NEON W17 and keep scalar W16 and W17 only for the split hash | 707.91 | 11,118,934 | 2.655 / 2.654 | Rejected |
+| Keep first-hash W17 in its NEON message slot, preserve surrounding scalar and NEON instruction positions | 705.65 | 11,117,205 | 2.663 / 2.662 | Rejected |
+| Keep first-hash W16 and W17 in the scalar message slots, preserve surrounding scalar and NEON instruction positions | 705.40 | 11,153,346 | 2.664 / 2.665 | Rejected |
+| Keep scalar W16 and W17 only for the split first hash, preserve surrounding scalar and NEON instruction positions | 704.85 | 11,210,379 | 2.666 / 2.666 | Rejected |
+| Keep NEON W17 and scalar W16 and W17, preserve surrounding scalar and NEON instruction positions | 705.62 | 11,215,058 | 2.663 / 2.662 | Rejected |
+| Keep NEON W17 and keep scalar W16 and W17 only for the split hash, preserve surrounding scalar and NEON instruction positions | 705.61 | 11,166,895 | 2.663 / 2.663 | Rejected |
+
+### Stack and digest buffer confirmation
+
+| Candidate | Cycles/hash (1T) | H/s (4T) | IPC (1T / 4T) | Result |
+| --- | ---: | ---: | ---: | --- |
+| *Deployed 13-way reference (aceeeff / efa5bfe)* | 704.64 | 11,227,213 | 2.667 / 2.667 | Kept |
+| Align the stack and digest buffer to 64 bytes | 704.65 | 11,219,791 | 2.667 / 2.666 | Rejected after confirmation |
+| Align the hybrid stack frame to 64 bytes | 704.64 | 11,226,060 | 2.667 / 2.666 | Rejected after confirmation |
+| Move the digest buffer to stack offset 1408 | 704.63 | 11,222,179 | 2.667 / 2.667 | Rejected after confirmation |
+
+### Scalar message word confirmation
+
+| Candidate | Cycles/hash (1T) | H/s (4T) | IPC (1T / 4T) | Result |
+| --- | ---: | ---: | ---: | --- |
+| *Deployed 13-way reference (aceeeff / efa5bfe)* | 704.61 | 11,213,677 | 2.667 / 2.667 | Reference |
+| Keep scalar W16 and W17 only for the split first hash | 704.64 | 11,225,738 | 2.667 / 2.666 | Rejected after confirmation |
+
+The deployed reference measured 704.64 cycles/hash and 11,227,213 H/s in the stack and digest buffer confirmation. Moving the digest buffer to offset 1408 saved 0.01 cycles/hash and cost 5,034 H/s. Retaining W16 and W17 for the split scalar hash gained 12,061 H/s and cost 0.03 cycles/hash in its separate confirmation, with four valid four-thread samples. No candidate improved both measurements.
+
+The packaged generator reproduced the checked-in assembly byte for byte, and the rebuilt and staged libraries matched the library on the Pi. All 48 Python harness tests and the native tests passed. The staged systemd units passed `systemd-analyze verify`. After timing, `lottery-miner.service` was active with four workers, `pool_connected=true`, `pool_authorized=true` and a live hashrate.
+
+## 2026-12-10 fifteenth round
+
+The Pi 4 reported 3,938,004 kB of usable RAM. The Step A merge was already on `test-harness` through `6ff2f55`. The deployed 13-way reference (`efa5bfe` on `codex-wider`, `aceeeff` on `test-harness`) rebuilt byte for byte against the installed library. The sweep retained eight NEON lanes and five scalar lanes based on the earlier instruction-cache measurements.
+
+GCC 14.2.0 built the 29 timed candidates. Each timed build passed `test_sha256d` for scalar, NEON and hybrid. The Pi skipped the SHA2-extension case. The initial paired index and vector-counter prototypes failed assembly because their stack offsets exceeded the signed immediate range. The measured builds used encodable offsets.
+
+Each sweep checked for competing workloads, held the shared Pi benchmark lock and stopped the miner during timing. The performance governor held the nominal clock at 2.0 GHz. One-thread scans ran on core 3 and four-thread scans used all four cores. `perf stat` measured cycles and retired instructions. Samples outside 98–102% of the nominal cycle budget, more than 2 MHz from 2.0 GHz or with current throttle flags were discarded. Screening used 12 million nonces and retried missing measurements at 24 or 48 million. Confirmation rows use medians from five interleaved 24-million-nonce trials per thread count. The scalar rotation repeat used three interleaved 36-million-nonce trials. Two four-thread samples for the shared-block scalar rotation variant were excluded from the first confirmation.
+
+### Screening
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way reference | 704.88 | 11,223,506 | 2.666 / 2.666 | Reference |
+| Pair NEON second-hash constants for rounds 4–5 | 708.90 | 11,159,725 | 2.651 / 2.650 | Rejected |
+| Pair NEON second-hash constants for rounds 6–7 | 709.81 | 11,127,795 | 2.648 / 2.647 | Rejected |
+| Pair NEON second-hash constants for rounds 4–7 | 707.31 | 11,188,227 | 2.657 / 2.657 | Rejected |
+| Reverse the scalar nonce before updating its counter | 708.20 | 11,136,686 | 2.654 / 2.653 | Rejected |
+| Accumulate the macro-batch minimum top word | 707.16 | 11,179,699 | 2.657 / 2.656 | Rejected |
+| Reverse the order of the first two scalar message rotations | 704.84 | 11,224,096 | 2.667 / 2.666 | Rejected |
+| Reverse the order of the first two scalar compression rotations | 704.84 | 11,225,641 | 2.666 / 2.666 | Advanced to confirmation |
+| Reverse the first two scalar rotations in message expansion and compression | 704.84 | 11,226,295 | 2.667 / 2.666 | Advanced to confirmation |
+| Reverse the first two scalar rotations only in the shared block | 704.83 | 11,216,275 | 2.667 / 2.665 | Advanced to confirmation |
+| Pair vector nonce swaps and load the vector step separately | 708.97 | 11,162,548 | 2.651 / 2.650 | Rejected |
+| Load the macro-batch limit and index together | 708.06 | 11,178,964 | 2.654 / 2.653 | Rejected |
+| Place both scalar nonce pairs in one paired load and store | 704.91 | 11,224,148 | 2.666 / 2.666 | Rejected |
+| Place both vector counters next to each other and retain the paired step load | 704.86 | 11,228,616 | 2.666 / 2.666 | Advanced to confirmation |
+| Load the phase and digest index together at phase dispatch | 705.37 | 11,225,094 | 2.665 / 2.666 | Rejected |
+| Reduce the NEON top word with two pairwise minima | 708.84 | 11,157,193 | 2.652 / 2.650 | Rejected |
+| Reduce the NEON top word by comparing halves first | 707.71 | 11,181,009 | 2.656 / 2.655 | Rejected |
+| Accumulate the macro-batch minimum top word + Branch around the minimum store for the NEON result | 709.47 | 11,153,382 | 2.648 / 2.647 | Rejected |
+| Accumulate the macro-batch minimum top word + Reduce the NEON top word with two pairwise minima | 710.03 | 11,121,331 | 2.647 / 2.646 | Rejected |
+| Pair NEON second-hash constants for rounds 4–7 + Load the macro-batch limit and index together | 709.56 | 11,155,282 | 2.648 / 2.649 | Rejected |
+| Place both vector counters next to each other and retain the paired step load + Load the macro-batch limit and index together | 708.36 | 11,179,759 | 2.653 / 2.653 | Rejected |
+| Accumulate the macro-batch minimum top word + Load the macro-batch limit and index together | 707.75 | 11,173,862 | 2.655 / 2.654 | Rejected |
+
+### Confirmation
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way reference | 704.66 | 11,222,087 | 2.667 / 2.666 | Kept |
+| Reverse the first two scalar rotations only in the shared block | 704.63 | 11,222,967 | 2.667 / 2.667 | Rejected after confirmation |
+| Place both vector counters next to each other and retain the paired step load | 704.66 | 11,212,838 | 2.667 / 2.666 | Rejected after confirmation |
+| Reverse the first two scalar rotations in message expansion and compression | 704.77 | 11,190,662 | 2.667 / 2.666 | Rejected after confirmation |
+| Reverse the order of the first two scalar compression rotations | 704.65 | 11,224,825 | 2.667 / 2.667 | Rejected after confirmation |
+
+### Zero top-word screening
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way reference | 705.04 | 11,216,204 | 2.666 / 2.666 | Reference |
+| Specialize a zero top word with separate scalar and NEON branches | 707.73 | 11,181,846 | 2.654 / 2.653 | Rejected |
+| Specialize a zero top word with a combined scalar and NEON check | 706.94 | 11,185,362 | 2.657 / 2.656 | Rejected |
+| Specialize a zero top word and retain filter instruction placement | 707.24 | 11,197,306 | 2.656 / 2.657 | Rejected |
+| Specialize all zero top-word checks | 707.10 | 11,157,759 | 2.654 / 2.653 | Rejected |
+| Specialize all zero top-word checks and retain filter instruction placement | 707.85 | 11,171,649 | 2.651 / 2.651 | Rejected |
+| Specialize all zero top-word checks + Load the macro-batch limit and index together | 707.02 | 11,194,125 | 2.654 / 2.654 | Rejected |
+| Specialize all zero top-word checks + Reverse the first two scalar rotations in message expansion and compression | 707.08 | 11,182,687 | 2.654 / 2.654 | Rejected |
+| Specialize all zero top-word checks + Place both vector counters next to each other and retain the paired step load | 707.03 | 11,185,472 | 2.654 / 2.655 | Rejected |
+
+### Scalar rotation repeat
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way reference | 704.61 | 11,216,673 | 2.667 / 2.667 | Kept |
+| Reverse the first two scalar rotations only in the shared block | 704.62 | 11,216,518 | 2.667 / 2.667 | Rejected after confirmation |
+| Reverse the order of the first two scalar compression rotations | 704.52 | 11,222,084 | 2.668 / 2.667 | Rejected after confirmation |
+
+The reference measured 704.66 cycles/hash and 11,222,087 H/s in the five-trial confirmation. Swapping the first two scalar compression rotations led both medians in the 36-million-nonce repeat, at 704.52 cycles/hash and 11,222,084 H/s against 704.61 cycles/hash and 11,216,673 H/s. Across the confirmation and repeat it won four of eight paired trials at each thread count. The shared-block rotation variant lost both medians in the longer repeat. The zero top-word variants retired fewer instructions and all increased cycles per hash. The existing 13-way kernel remains the default on the Pi and on `test-harness`.
+
+The package in `rpi4-4gb` reproduced the generated assembly and the benchmarked library. All 48 Python harness tests and the native suite passed, and systemd verified the staged install. The running service loaded the verified library. Its four workers reported 11,096,039 H/s at 72 seconds of uptime with `pool_connected=true` and `pool_authorized=true`.
+
+## 2026-12-10 sixteenth round
+
+The Pi 4 reported 3,938,004 kB of usable RAM. The Step A kernel was already on `test-harness` through `6ff2f55`. The deployed 13-way reference (`efa5bfe` on `codex-wider`, `aceeeff` on `test-harness`) rebuilt byte for byte against the installed library. Earlier wider-kernel tests showed instruction-cache pressure, so this round kept eight NEON lanes and five scalar lanes.
+
+All 42 candidate libraries passed `test_sha256d` for scalar, NEON, and hybrid. The Pi 4 skipped the SHA2-extension case. GCC 14.2.0 built the candidates. Each sweep checked for benchmark processes and agy jobs, acquired the shared benchmark lock, and paused the miner during timing.
+
+The performance governor held the Pi at 2.0 GHz. One thread ran on core 3 and four threads used all four cores. `perf stat` measured cycles and retired instructions. Samples outside 98–102% of the nominal core-cycle budget, more than 2 MHz from 2.0 GHz, or with active throttle flags were excluded. Screening used 12 million nonces per sample, with a 24-million-nonce retry for the missing candidate measurement. Confirmation used five interleaved 24-million-nonce trials per thread count. The final repeat used three interleaved 36-million-nonce trials per thread count.
+
+### Paired constants
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way reference | 704.86 | 11,218,124 | 2.666 / 2.665 | Reference |
+| Pair first-hash state constants for rounds 4–5 | 708.04 | 11,115,350 | 2.654 / 2.654 | Rejected |
+| Pair first-hash padding constants for rounds 7–14 | 706.35 | 11,204,723 | 2.660 / 2.659 | Rejected |
+| Pair first-hash state and padding constants | 708.23 | 11,160,822 | 2.653 / 2.651 | Rejected |
+| Pair second-hash constants for rounds 25–28 | 707.01 | 11,165,482 | 2.658 / 2.657 | Rejected |
+| Pair first-hash padding and second-hash sparse constants | 708.53 | 11,153,746 | 2.651 / 2.650 | Rejected |
+| Pair expanded constants in shared NEON rounds, reuse the compression scratch register | 709.09 | 11,138,366 | 2.648 / 2.647 | Rejected |
+| Pair expanded constants in inline first-hash NEON rounds, reuse the compression scratch register | 710.30 | 11,143,671 | 2.644 / 2.643 | Rejected |
+| Pair expanded constants in inline second-hash NEON rounds, reuse the compression scratch register | 705.72 | 11,212,272 | 2.663 / 2.662 | Rejected |
+| Pair expanded constants in all three NEON regions, reuse the compression scratch register | 712.05 | 11,106,872 | 2.634 / 2.634 | Rejected |
+| Reuse the compression scratch register in shared rounds without pairing constants | 708.45 | 11,168,254 | 2.653 / 2.652 | Rejected |
+
+### NEON rotation and XOR dependencies
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way reference | 704.90 | 11,204,330 | 2.666 / 2.666 | Reference |
+| Pair expanded NEON constants in shared rounds with a two-register sigma, rotate first | 708.48 | 11,172,690 | 2.650 / 2.650 | Rejected |
+| Pair expanded NEON constants in shared rounds with a two-register sigma, logical shift first | 710.22 | 11,140,967 | 2.644 / 2.643 | Rejected |
+| Pair expanded NEON constants in inline first-hash rounds with a two-register sigma, rotate first | 712.29 | 11,108,553 | 2.636 / 2.636 | Rejected |
+| Pair expanded NEON constants in inline first-hash rounds with a two-register sigma, logical shift first | 715.02 | 11,061,571 | 2.626 / 2.626 | Rejected |
+| Pair expanded NEON constants in inline second-hash rounds with a two-register sigma, rotate first | 705.95 | 11,198,764 | 2.662 / 2.662 | Rejected |
+| Pair expanded NEON constants in inline second-hash rounds with a two-register sigma, logical shift first | 705.79 | 11,159,116 | 2.662 / 2.662 | Rejected |
+| Reassociate NEON compression Σ0 XORs | 724.02 | 10,930,285 | 2.596 / 2.595 | Rejected |
+| Reassociate NEON compression Σ1 XORs | 713.33 | 11,087,944 | 2.635 / 2.634 | Rejected |
+| Reassociate both NEON compression sigma XOR chains | 722.44 | 10,952,196 | 2.602 / 2.601 | Rejected |
+| Reassociate NEON message-expansion sigma XORs | 712.15 | 11,109,684 | 2.639 / 2.637 | Rejected |
+
+### Scalar compression rotations
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way reference | 704.87 | 11,217,869 | 2.666 / 2.666 | Reference |
+| Rebase scalar Σ0 and Σ1 throughout the hybrid, standalone rotate last | 707.42 | 11,179,538 | 2.657 / 2.655 | Rejected |
+| Rebase scalar Σ0 and Σ1 throughout the hybrid, standalone rotate between XORs | 705.07 | 11,218,257 | 2.666 / 2.664 | Rejected |
+| Rebase scalar Σ0 and Σ1 throughout the hybrid, standalone rotate last with the second rotation as the base | 707.40 | 11,177,480 | 2.657 / 2.655 | Rejected |
+| Rebase scalar Σ0 throughout the hybrid, standalone rotate last | 705.75 | 11,215,051 | 2.663 / 2.663 | Rejected |
+| Rebase scalar Σ1 throughout the hybrid, standalone rotate last | 705.98 | 11,213,107 | 2.662 / 2.662 | Rejected |
+| Rebase scalar Σ0 throughout the hybrid, standalone rotate between XORs | 704.87 | 11,228,009 | 2.666 / 2.666 | Advanced to confirmation |
+| Rebase scalar Σ1 throughout the hybrid, standalone rotate between XORs | 705.46 | 11,211,894 | 2.664 / 2.663 | Rejected |
+| Rebase scalar Σ0 and Σ1 in shared rounds, standalone rotate last | 704.84 | 11,174,322 | 2.667 / 2.666 | Rejected |
+| Rebase scalar Σ0 and Σ1 outside shared rounds, standalone rotate last | 707.99 | 11,179,051 | 2.655 / 2.656 | Rejected |
+| Rebase scalar Σ0 and Σ1 in shared rounds, standalone rotate between XORs | 704.88 | 11,223,889 | 2.666 / 2.666 | Advanced to confirmation |
+| Rebase scalar Σ0 and Σ1 outside shared rounds, standalone rotate between XORs | 705.38 | 11,216,693 | 2.664 / 2.665 | Rejected |
+| Rebase scalar Σ0 and Σ1 in shared rounds, standalone rotate last with the second rotation as the base | 704.86 | 11,224,177 | 2.666 / 2.666 | Advanced to confirmation |
+| Rebase scalar Σ0 and Σ1 outside shared rounds, standalone rotate last with the second rotation as the base | 707.47 | 11,175,044 | 2.657 / 2.656 | Rejected |
+
+### Scalar and NEON issue spacing
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way reference | 704.92 | 11,210,806 | 2.666 / 2.665 | Reference |
+| Separate dependent scalar shifts in shared rounds | 711.22 | 11,126,063 | 2.643 / 2.642 | Rejected |
+| Separate dependent scalar shifts outside shared rounds | 715.42 | 11,059,602 | 2.627 / 2.626 | Rejected |
+| Separate dependent scalar shifts throughout the hybrid | 717.34 | 11,024,947 | 2.620 / 2.621 | Rejected |
+| Separate dependent scalar instructions in shared rounds | 719.72 | 10,993,389 | 2.611 / 2.611 | Rejected |
+| Separate dependent scalar instructions outside shared rounds | 739.07 | 10,663,218 | 2.543 / 2.542 | Rejected |
+| Separate dependent scalar adds in shared rounds | 712.88 | 11,093,164 | 2.636 / 2.637 | Rejected |
+| Separate dependent scalar adds outside shared rounds | 721.19 | 10,921,094 | 2.606 / 2.605 | Rejected |
+| Separate adjacent scalar and NEON memory instructions or dependent scalar shifts in shared rounds | 711.52 | 11,126,363 | 2.641 / 2.642 | Rejected |
+| Separate adjacent scalar and NEON memory instructions or dependent scalar shifts outside shared rounds | 715.52 | 11,055,880 | 2.627 / 2.626 | Rejected |
+
+### Confirmation
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way reference | 704.65 | 11,223,265 | 2.667 / 2.667 | Kept |
+| Rebase scalar Σ0 and Σ1 in shared rounds, standalone rotate last with the second rotation as the base | 704.65 | 11,218,046 | 2.667 / 2.667 | Rejected |
+| Rebase scalar Σ0 throughout the hybrid, standalone rotate between XORs | 704.64 | 11,226,419 | 2.667 / 2.667 | Rejected |
+| Rebase scalar Σ0 and Σ1 in shared rounds, standalone rotate between XORs | 704.61 | 11,221,582 | 2.667 / 2.667 | Rejected |
+
+### Repeat
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way reference | 704.49 | 11,230,957 | 2.668 / 2.667 | Kept |
+| Rebase scalar Σ0 and Σ1 in shared rounds, standalone rotate between XORs | 704.51 | 11,230,470 | 2.668 / 2.667 | Rejected |
+| Rebase scalar Σ0 throughout the hybrid, standalone rotate between XORs | 704.51 | 11,230,664 | 2.668 / 2.667 | Rejected |
+
+Five four-thread samples were excluded during screening and retry. The repeat excluded one four-thread sample for the shared-round variant that rebases both scalar sigma functions.
+
+Pairing the expanded NEON constants in all three regions reduced retired instructions from about 1,879 to 1,876 per hash. Cycle cost rose from 704.86 to 712.05 cycles/hash and IPC fell from 2.666 to 2.634. Separating dependent scalar instructions with NEON instructions also increased cycles per hash in each tested region.
+
+In confirmation, rebasing scalar Σ0 throughout the hybrid led both medians by 0.01 cycles/hash and 3,154 H/s. It won two of five paired one-thread trials and one of five paired four-thread trials. The two finalists both lost the medians in the longer repeat. The deployed 13-way kernel led that repeat at 704.49 cycles/hash and 11,230,957 H/s, with IPC of 2.668 on one thread and 2.667 on four. The kernel on `test-harness` and the Pi is `aceeeff`.
+
+The `rpi4-4gb` package regenerated the checked-in assembly and rebuilt the benchmarked library byte for byte. The hybrid function measured 46,968 bytes. All 48 Python harness tests and the native suite passed, and systemd verified both staged units. After the sweep, the live miner loaded the verified library and reported `pool_connected=true`, `pool_authorized=true`, and 11,088,032 H/s on four workers at 74.5 seconds of uptime.
+
+## 2026-12-10 seventeenth round
+
+The 13-way kernel from `aceeeff` served as the reference. The rebuilt library matched the Pi's installed binary byte for byte. Step A had already been deployed through `6ff2f55` on `test-harness`. Linux reported 3,938,004 kB of usable RAM.
+
+GCC 14.2.0 built the candidates. Each sweep checked for competing benchmark processes and agy jobs, held the shared benchmark lock, and paused the live miner during timing. The performance governor held 2.0 GHz. One-thread runs used core 3 and four-thread runs used all cores. `perf stat` measured PMU cycles and instructions. IPC divides retired instructions by cycles. Samples outside 98–102% of the expected core-cycle budget, more than 2 MHz from nominal, or with current throttle flags were excluded. Historical throttle flags were set before the sweep.
+
+Each timed build passed `test_sha256d` for scalar, NEON, and hybrid. The Pi 4 skipped the SHA2-extension case. The initial conditional branch crossed interleaved NEON code and failed the hybrid test. Five initial prepared-table prototypes reserved four fewer vector slots than the generator used and failed the hybrid test. Two corrected builds with a misnamed packed-constant option failed generation and were rebuilt with the correct option.
+
+Screening scanned 12 million nonces per invocation, with 24 million for the packed prepared-table combinations. Each screen includes its own reference. The first confirmation used five interleaved 24-million-nonce runs at each thread count. The repeat used five interleaved 36-million-nonce runs per thread count. The first confirmation used the same prepared-scalar binary shown in the prepared job table screen. Tables report medians for repeated runs.
+
+### Top-word filters and fixed constant copies
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel (aceeeff) | 704.86 | 11,221,780 | 2.666 / 2.665 | Reference |
+| Saturating match flag in the scalar filter | 706.26 | 11,206,629 | 2.661 / 2.660 | Rejected |
+| Saturating match flag in the NEON filter | 706.21 | 11,204,716 | 2.661 / 2.660 | Rejected |
+| Saturating match flags in both filters | 708.69 | 11,151,097 | 2.651 / 2.652 | Rejected |
+| Load the threshold first in both flag updates | 710.81 | 11,128,014 | 2.643 / 2.643 | Rejected |
+| Combine scalar and NEON checks, scalar first | 707.30 | 11,186,459 | 2.656 / 2.655 | Rejected |
+| Combine scalar and NEON checks, NEON first | 707.32 | 11,181,801 | 2.656 / 2.655 | Rejected |
+| Compare the threshold in NEON and reduce the lane masks | 710.75 | 11,145,252 | 2.644 / 2.646 | Rejected |
+| Copy fixed scalar round constants with paired NEON loads and stores | 704.88 | 11,181,631 | 2.666 / 2.666 | Rejected |
+| Copy fixed scalar round constants with paired general-register loads and stores | 704.87 | 11,218,846 | 2.666 / 2.665 | Rejected |
+| Saturating match flags in both filters + Copy fixed scalar round constants with paired NEON loads and stores | 708.49 | 11,167,832 | 2.652 / 2.652 | Rejected |
+| Combine scalar and NEON checks, scalar first + Copy fixed scalar round constants with paired NEON loads and stores | 707.21 | 11,187,217 | 2.656 / 2.656 | Rejected |
+| Compare the threshold in NEON and reduce the lane masks + Copy fixed scalar round constants with paired NEON loads and stores | 710.24 | 11,142,038 | 2.646 / 2.646 | Rejected |
+| Pair the stores that initialize the vector nonce counters | 705.45 | 11,221,246 | 2.664 / 2.665 | Rejected |
+| Pair the stores that initialize the vector nonce counters + Copy fixed scalar round constants with paired NEON loads and stores | 704.89 | 11,221,559 | 2.666 / 2.666 | Rejected |
+| Branch around the scalar match store | — | — | — / — | Rejected by test_sha256d |
+| Branch around the scalar match store + Copy fixed scalar round constants with paired NEON loads and stores | — | — | — / — | Rejected by test_sha256d |
+
+### Phase dispatch and scalar Choose
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel (aceeeff) | 704.88 | 11,198,260 | 2.666 / 2.666 | Reference |
+| Carry the phase condition across the shared block | 706.83 | 11,149,509 | 2.659 / 2.658 | Rejected |
+| Carry the phase condition across the shared block + Saturating match flags in both filters | 708.77 | 11,162,569 | 2.651 / 2.650 | Rejected |
+| Carry the phase condition across the shared block + Copy fixed scalar round constants with paired NEON loads and stores | 706.84 | 11,180,448 | 2.659 / 2.658 | Rejected |
+| Carry the phase condition across the shared block + Combine scalar and NEON checks, scalar first + Copy fixed scalar round constants with paired NEON loads and stores | 709.93 | 11,135,757 | 2.646 / 2.645 | Rejected |
+| Combine disjoint scalar Choose terms with XOR in shared rounds | 704.88 | 11,222,335 | 2.666 / 2.665 | Advanced to confirmation |
+| Combine disjoint scalar Choose terms with XOR in inline compression | 705.20 | 11,228,004 | 2.665 / 2.665 | Rejected |
+| Combine disjoint scalar Choose terms with XOR in the filter tail | 704.90 | 11,222,786 | 2.666 / 2.665 | Rejected |
+| Combine disjoint scalar Choose terms with XOR throughout the hybrid | 705.16 | 11,228,450 | 2.665 / 2.666 | Rejected |
+| Combine disjoint scalar Choose terms with ADD in shared rounds | 704.87 | 11,193,220 | 2.666 / 2.665 | Advanced to confirmation |
+| Combine disjoint scalar Choose terms with ADD in inline compression | 704.87 | 11,220,040 | 2.666 / 2.665 | Advanced to confirmation |
+| Combine disjoint scalar Choose terms with ADD in the filter tail | 705.50 | 11,223,579 | 2.664 / 2.665 | Rejected |
+| Combine disjoint scalar Choose terms with ADD throughout the hybrid | 704.94 | 11,222,696 | 2.666 / 2.666 | Rejected |
+
+### Prepared job tables
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel (aceeeff) | 705.00 | 11,211,721 | 2.666 / 2.665 | Reference |
+| Copy prepared scalar and vector job tables | 705.21 | 11,178,820 | 2.665 / 2.665 | Rejected |
+| Address the prepared job tables directly | 705.15 | 11,218,730 | 2.665 / 2.666 | Rejected |
+| Copy the prepared vector job table | 705.13 | 11,219,779 | 2.665 / 2.666 | Rejected |
+| Copy the prepared scalar job table | 705.55 | 11,218,841 | 2.664 / 2.665 | Rejected |
+
+### Prepared job tables with packed fixed constants
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel (aceeeff) | 704.79 | 11,220,624 | 2.667 / 2.667 | Reference |
+| Copy prepared scalar and vector job tables + Copy fixed scalar round constants with paired NEON loads and stores | 704.63 | — | 2.667 / — | Rejected |
+| Address the prepared job tables directly + Copy fixed scalar round constants with paired NEON loads and stores | 704.66 | 11,224,832 | 2.667 / 2.666 | Advanced to confirmation |
+
+Excluded samples outside the clock, throttle, or cycle-budget limits (1).
+
+### Confirmation
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel (aceeeff) | 704.62 | 11,225,972 | 2.667 / 2.667 | Reference |
+| Copy prepared job-dependent scalar constants | 704.74 | 11,214,505 | 2.667 / 2.667 | Rejected |
+| Combine disjoint scalar Choose terms with ADD in inline compression | 704.63 | 11,213,206 | 2.667 / 2.666 | Rejected |
+| Combine disjoint scalar Choose terms with ADD in shared rounds | 704.64 | 11,229,934 | 2.667 / 2.667 | Rejected |
+| Combine disjoint scalar Choose terms with XOR in shared rounds | 704.65 | 11,209,925 | 2.667 / 2.666 | Rejected |
+
+Excluded samples outside the clock, throttle, or cycle-budget limits (2).
+
+### Confirmation, sweep 2
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel (aceeeff) | 704.53 | 11,228,799 | 2.667 / 2.667 | Reference |
+| Combine disjoint scalar Choose terms with ADD in shared rounds | 704.67 | 11,222,824 | 2.667 / 2.667 | Rejected |
+| Address the prepared job tables directly + Copy fixed scalar round constants with paired NEON loads and stores | 704.47 | 11,231,926 | 2.668 / 2.667 | Kept |
+
+Excluded samples outside the clock, throttle, or cycle-budget limits (2).
+
+### Four-thread retry
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel (aceeeff) | — | 11,231,332 | — / 2.667 | Reference |
+| Address the prepared job tables directly + Copy fixed scalar round constants with paired NEON loads and stores | — | 11,221,452 | — / 2.667 | Kept |
+| Copy prepared scalar and vector job tables + Copy fixed scalar round constants with paired NEON loads and stores | — | 11,223,230 | — / 2.667 | Rejected |
+
+The direct-table kernel prepares the scalar and broadcast NEON tables when the job's midstate is initialized. The 13-way kernel addresses those tables directly and copies fixed scalar constants in pairs. It reduced the hybrid symbol from 46,968 to 45,624 bytes.
+
+The deployed reference measured 704.53 cycles/hash and 11,228,799 H/s in the 36-million-nonce repeat. The selected kernel measured 704.47 cycles/hash and 11,231,926 H/s at 2.668 / 2.667 IPC. It won four of five paired one-thread runs and three of four valid paired four-thread runs. The shared-round scalar Choose variant gained 3,962 H/s in the first confirmation, then lost both medians in the repeat.
+
+The four-thread retry recovered the missing measurement for the copy-table candidate. Both prepared-table variants trailed the reference in wall-clock throughput during that retry. The selected kernel still used fewer four-thread PMU core-cycles per hash, at 704.60 against 704.65. Across the repeat and retry, four-thread medians were 11,231,420 H/s for the selected kernel and 11,230,787 H/s for the reference.
+
+Commits `8675ad3` on `codex-wider` and `dafcb23` on `test-harness` carry the selected kernel. The `rpi4-4gb` package regenerated the assembly and job-table initializer and rebuilt the timed binary byte for byte. All 48 Python harness tests and the native suite passed, and systemd verified both staged service units. The restarted miner loaded that binary and reported `pool_connected=true`, `pool_authorized=true`, and 11,051,875 H/s on four workers at 48.4 seconds of uptime.
