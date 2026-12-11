@@ -1726,3 +1726,87 @@ All 41 timed candidates passed `test_sha256d` for scalar, NEON and hybrid. The P
 Five samples were excluded from the reported sweeps and retries, including one four-thread reference sample in confirmation. The deployed kernel won all three paired one-thread confirmation trials. It also led the four-thread median. Lowering the weight of shifted scalar instructions in the shared block gave the closest result. The deployed kernel remained the default on `test-harness` and on the Pi.
 
 The `rpi4-4gb` package regenerated the assembly and prepared tables and rebuilt the deployed library byte for byte. All 48 Python harness tests and the applicable native tests passed. Systemd verified the staged miner and LED units. After timing, `lottery-miner.service` loaded the verified library. Its HTTP `status.json` reported `pool_connected=true`, `pool_authorized=true`, and 11,017,876 H/s on four workers at 35.2 seconds of uptime.
+
+## 2026-12-10 twenty-first round
+
+The deployed 13-way kernel from `51c1cd0` on `codex-wider` and `335612e` on `test-harness` served as the reference. Its rebuilt library matched the installed library byte for byte. Step A had already landed through `6ff2f55`. Linux reported 3,938,004 kB of usable RAM on the 4 GB Pi 4.
+
+The shared 24-round scalar block loads a pair of constants into `w25` and `w28`. Once the odd round consumes its constant, the next message expansion can start in `w28`. The candidates moved one to three instructions of scalar σ0 or σ1 into that gap. Some also moved an addition into the prior round. Two other candidates used the dead scalar state register as a temporary for Choose when the initial sum was precomputed.
+
+All 22 timed candidates passed `test_sha256d` for scalar, NEON, and hybrid. The Pi 4 skipped the ARM SHA2-extension case. Eleven initial prototypes retained assembly placeholders, and two overwrote the partial σ1 result with the next constant pair. The corrected builds passed before timing.
+
+GCC 14.2.0 built the candidates. The sweeps waited for the benchmark lock and checked for competing jobs before pausing the miner. One thread ran on core 3 and four threads used all cores, with the performance governor at 2.0 GHz. The screen scanned 12 million nonces per sample and the four-thread retry scanned 24 million. PMU cycles and instructions supplied cycles per hash and IPC. Samples outside 98–102% of the nominal cycle budget, more than 2 MHz from 2.0 GHz, or showing active throttling were excluded.
+
+### Scalar message schedule and Choose
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel | 704.98 | 11,222,411 | 2.666 / 2.666 | Kept |
+| Move 1 step of scalar Ïƒ0 into the prior round, 1 instruction from the end | 705.20 | 11,192,759 | 2.665 / 2.665 | Rejected |
+| Move 1 step of scalar Ïƒ0 into the prior round, 6 instructions from the end | 705.20 | 11,222,240 | 2.665 / 2.666 | Rejected |
+| Move 1 step of scalar Ïƒ0 into the prior round, 13 instructions from the end | 704.90 | 11,140,939 | 2.666 / 2.665 | Rejected |
+| Move 2 steps of scalar Ïƒ0 into the prior round, 6 instructions from the end | 705.18 | â€” | 2.665 / â€” | Rejected |
+| Move 2 steps of scalar Ïƒ0 into the prior round, 13 instructions from the end | 704.93 | 11,226,519 | 2.666 / 2.664 | Rejected |
+| Move 1 step of scalar Ïƒ1 into the prior round, 6 instructions from the end | 704.92 | 11,226,405 | 2.666 / 2.665 | Rejected |
+| Move 1 step of scalar Ïƒ1 into the prior round, 13 instructions from the end | 705.14 | 11,134,100 | 2.665 / 2.665 | Rejected |
+| Use the dead scalar state register for Choose, add Choose first | 705.84 | 11,112,136 | 2.663 / 2.661 | Rejected |
+| Use the dead scalar state register for Choose, add Î£1 first | 705.93 | 11,211,958 | 2.662 / 2.662 | Rejected |
+
+Samples excluded by the clock, throttle, or cycle budget checks (1).
+
+### Full Ïƒ calculations and partial sums
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel | 704.86 | 11,226,106 | 2.666 / 2.666 | Kept |
+| Move 3 steps of scalar Ïƒ0 into the prior round, 1 instruction from the end | 704.81 | â€” | 2.667 / â€” | Rejected |
+| Compute Ïƒ0 and add it to W[râˆ’16] in the prior round, 1 instruction from the end | 704.80 | â€” | 2.667 / â€” | Rejected |
+| Compute Ïƒ0 and add it to W[râˆ’7] in the prior round, 1 instruction from the end | 704.87 | 11,230,268 | 2.666 / 2.665 | Rejected |
+| Move 3 steps of scalar Ïƒ0 into the prior round, 6 instructions from the end | 704.84 | 11,223,866 | 2.666 / 2.666 | Rejected |
+| Compute Ïƒ0 and add it to W[râˆ’16] in the prior round, 6 instructions from the end | 704.83 | 11,206,341 | 2.666 / 2.666 | Rejected |
+| Compute Ïƒ0 and add it to W[râˆ’7] in the prior round, 6 instructions from the end | 704.86 | 11,224,627 | 2.666 / 2.666 | Rejected |
+| Move 3 steps of scalar Ïƒ0 into the prior round, 13 instructions from the end | 705.34 | 11,231,546 | 2.665 / 2.666 | Rejected |
+| Compute Ïƒ0 and add it to W[râˆ’16] in the prior round, 13 instructions from the end | 704.85 | 11,230,603 | 2.666 / 2.666 | Rejected |
+| Compute Ïƒ0 and add it to W[râˆ’7] in the prior round, 13 instructions from the end | 704.82 | â€” | 2.667 / â€” | Rejected |
+| Move 2 steps of scalar Ïƒ1 into the prior round, 6 instructions from the end | 705.02 | 11,221,871 | 2.666 / 2.665 | Rejected |
+| Move 3 steps of scalar Ïƒ1 into the prior round, 6 instructions from the end | 705.10 | 11,202,427 | 2.665 / 2.665 | Rejected |
+| Move 2 steps of scalar Ïƒ1 into the prior round, 13 instructions from the end | 705.05 | 11,138,922 | 2.666 / 2.664 | Rejected |
+| Move 3 steps of scalar Ïƒ1 into the prior round, 13 instructions from the end | 705.01 | 11,129,558 | 2.666 / 2.661 | Rejected |
+
+Samples excluded by the clock, throttle, or cycle budget checks (3).
+
+### Four-thread retry
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel | â€” | 11,230,986 | â€” / 2.667 | Kept |
+| Move 2 steps of scalar Ïƒ0 into the prior round, 6 instructions from the end | â€” | 11,228,590 | â€” / 2.667 | Rejected |
+| Compute Ïƒ0 and add it to W[râˆ’16] in the prior round, 1 instruction from the end | â€” | 11,224,619 | â€” / 2.667 | Rejected |
+| Compute Ïƒ0 and add it to W[râˆ’7] in the prior round, 13 instructions from the end | â€” | 11,225,494 | â€” / 2.666 | Rejected |
+
+Samples excluded by the clock, throttle, or cycle budget checks (2).
+
+### 36-million-nonce paired trials
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel | 704.46 | 11,227,764 | 2.668 / 2.667 | Kept |
+| Compute Ïƒ0 and add it to W[râˆ’16] in the prior round, 1 instruction from the end | 704.46 | 11,229,116 | 2.668 / 2.667 | Rejected |
+| Move 3 steps of scalar Ïƒ0 into the prior round, 1 instruction from the end | 704.55 | 11,231,748 | 2.667 / 2.667 | Rejected |
+| Move 2 steps of scalar Ïƒ0 into the prior round, 13 instructions from the end | 704.47 | 10,943,483 | 2.668 / 2.618 | Rejected |
+| Move 1 step of scalar Ïƒ1 into the prior round, 6 instructions from the end | 704.47 | 11,221,869 | 2.668 / 2.667 | Rejected |
+
+Samples excluded by the clock, throttle, or cycle budget checks (5).
+
+### 48-million-nonce paired trials
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel | 704.43 | 11,232,815 | 2.668 / 2.667 | Kept |
+| Compute Ïƒ0 and add it to W[râˆ’16] in the prior round, 1 instruction from the end | 704.60 | 11,230,980 | 2.667 / 2.667 | Rejected |
+
+Samples excluded by the clock, throttle, or cycle budget checks (1).
+
+The candidate that added σ0 directly to `W[r−16]` in the prior round led the 36-million-nonce medians by 0.007 cycles/hash and 1,352 H/s. In five 48-million-nonce pairs, the deployed reference led at 704.43 cycles/hash and 11,232,815 H/s against 704.60 cycles/hash and 11,230,980 H/s. One four-thread reference sample fell outside the cycle budget. The deployed kernel remains the default on the Pi and on `test-harness`.
+
+The `rpi4-4gb` package regenerated the assembly and prepared tables, and the rebuilt library matched the benchmarked and live libraries byte for byte. All 48 Python harness tests and the applicable native tests passed. Systemd verified the staged miner and LED units. The restarted `lottery-miner.service` loaded the verified library, and `status.json` reported `pool_connected=true`, `pool_authorized=true`, and 11,024,350 H/s on four workers at 35.6 seconds of uptime.
