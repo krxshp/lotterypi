@@ -9,8 +9,9 @@ December 11, 2026 · `picrab.local` · Raspberry Pi 5 Model B Rev 1.1, 8 GB · D
 | Boot device | Firmware boot mode `0x06` (NVMe). The Kingston OM8PGP4512Q-A0 512 GB SSD (`/dev/nvme0n1`) has a 512 MiB FAT32 boot partition mounted at `/boot/firmware` and a 476.4 GiB ext4 root partition. Root had 438 GiB available. The SSD already hosted the running OS and was preserved. |
 | SD fallback | EEPROM `BOOT_ORDER=0xf416` tries NVMe, SD, then USB and repeats. The SD contains a FAT32 boot partition with Pi 5 boot files and an ext4 root partition. Its boot arguments point to its own root partition. A fallback boot was not exercised. |
 | PCIe | The NVMe link negotiated 5 GT/s ×1 (Gen 2). The ASMedia ASM1182e switch on the SSD path advertises a maximum of 5 GT/s ×1, so enabling Gen 3 would leave that path limited to Gen 2. |
-| Swap | 2 GiB zram at priority 100. The requested 4 GiB SSD swapfile requires administrative access. |
-| OS profile | Ethernet carries the default route and Wi-Fi is disconnected. The default target is `graphical.target`, the display manager and Bluetooth are active, and boot config enables audio. |
+| Swap | `/swapfile` on the NVMe root is 4 GiB, owned by `root` with mode `0600`, and activated from `/etc/fstab` at priority 10. The 2 GiB `/dev/zram0` remains active at priority 100. Both were active after reboot. |
+| OS profile | The default target is `multi-user.target`. LightDM, Xorg display checks, WayVNC control, CUPS, and NFS/RPC services and their startup triggers are disabled. AccountsService, UDisks2 and Bluetooth are masked. SSH, Avahi and NetworkManager are active. |
+| Firmware | Onboard audio and automatic camera and display overlays are disabled. The legacy framebuffer count is `0`. The firmware reports `gpu=4M`. Raspberry Pi 5 ignores the legacy `gpu_mem` setting. [Raspberry Pi firmware documentation](https://www.raspberrypi.com/documentation/computers/legacy_config_txt.html#legacy-memory-options) |
 
 ## Miner correctness and benchmark
 
@@ -25,7 +26,7 @@ The benchmark scanned 16 million nonces per run. With the existing `ondemand` go
 
 ## Live mining and service
 
-The Pi 5 and Pi 4 repository configurations match for the pool host and port (`public-pool.io:21496`), payout address, pool password and difficulty hint. The Pi 5 uses the `lotterypi5` worker name.
+The Pi 5 uses `public-pool.io:21496` with the `lotterypi5` worker name. The pool endpoint, payout address, password and difficulty hint match the tracked Pi 4 `lottery-miner.service` configuration on `test-harness` at `26b6074`. The Pi 4 was unreachable during final setup.
 
 | 10-minute pool observation | Result |
 | --- | ---: |
@@ -40,4 +41,21 @@ The Pi 5 and Pi 4 repository configurations match for the pool host and port (`p
 
 The temporary unprivileged miner stayed connected and authorized throughout the observation and stopped afterward. The fan was detected, and firmware reported `throttled=0x0` before and after the run. CPU clocks were stock.
 
-The Pi has no `lotterypi` account. The workstation's existing `krish` profile accepts the requested key, but `sudo -n` requires a password. `lottery-miner-pi5.service` was absent and inactive. Installation as an enabled system service, OS tuning, SSD swap and post-reboot verification require administrative access.
+### Installed service and reboot
+
+The `rpi5-8gb` miner from `8680e13` is installed at `/home/lotterypi/lottery-miner-pi5` and runs as the dedicated, unprivileged `lotterypi` account. `lottery-miner-pi5.service` is enabled and started automatically 12.5 seconds after boot. It uses four workers and the native SHA2 backend.
+
+| Post-reboot observation | Result |
+| --- | ---: |
+| Sample duration | 180.8 seconds |
+| Mean hashrate from total hashes | 64.777 MH/s |
+| Final rolling hashrate | 63.893 MH/s |
+| Accepted shares | 3 |
+| Rejected shares | 0 |
+| Stale shares | 1 |
+| Sampled CPU clock | 2.40 GHz |
+| Sampled CPU temperature | 59.0–64.5 °C |
+| Firmware throttle flags | `0x0` throughout |
+| Service restarts | 0 |
+
+The service stayed connected and authorized throughout the sample and remained active afterward.
