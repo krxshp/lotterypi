@@ -12,7 +12,7 @@ The miner uses the Cortex-A76 SHA2 instructions for two interleaved SHA-256d non
 | QEMU 11.1.93 with four emulated Cortex-A76 cores | Scalar, NEON, SHA2 and NEON hybrid passed the full C suite, including the genesis and block 125552 header vectors, nonce boundaries and threaded scans. |
 | QEMU with `HWCAP_SHA2` masked | Scalar and both NEON paths passed. Automatic dispatch selected the NEON hybrid. |
 | Emulated benchmark | All four backends completed the 4,096-nonce smoke run. |
-| Python and shell | The Windows Python run completed 48 tests with five native-library skips. Both Bash scripts and the PowerShell watcher passed syntax checks. |
+| Python and shell | All 48 Windows Python tests passed with the native scalar library loaded. Both Bash scripts and the PowerShell watcher passed syntax checks. |
 | Watcher integration with simulated SSH | Rejected a Pi 4, deployed to the Pi 5 fixture, recorded pending pool status, replaced it with a successful report, and skipped an already verified revision. |
 
 ## Unattended deployment
