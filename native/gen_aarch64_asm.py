@@ -7,7 +7,8 @@ Outputs native/sha256d_aarch64.S containing:
                                 dual-issue hybrid scan tuned for Cortex-A72's
                                 3-wide decode, F0/F1+ALU pipes, and 48 KiB L1i:
                                 - Packed ldp-reachable scalar constant tables
-                                  at [sp, #0..247] and in the prepared job context
+                                  in the fixed table, the shared-round stack
+                                  slots, and the prepared job context
                                 - Permanently free w28 in the hot loop for
                                   1-uop `ldp w25, w28` round-constant pair loads
                                 - Reordered .Lvk / VCTX layouts unlocking all
@@ -109,8 +110,10 @@ VCTX_FIELDS = [
 VCTX = {name: i * 16 for i, (name, _) in enumerate(VCTX_FIELDS)}
 
 # Packed scalar constant tables for 1-uop `ldp wA, wB` loads:
-#   Region A at [sp, #0..247]   (62 words; [sp, #248] = target_top, [sp, #252] = hit_mask)
-#   Region B at [x30, #-256..-4] (64 words; all midstate CTX + P1/P2 init & sparse pairs)
+# The fixed table occupies 256 bytes immediately before .Lvk_sha256d.
+# The shared rounds copy their first 24 constants to [sp, #0..95] because
+# x29 uses different vector table offsets in the first and second hashes.
+# The prepared job table occupies [x30, #-256..-4].
 SP_WORDS = (
     [("K", r) for r in range(32, 64)]  # 0..124
     + [("E", "P2_R1_HK"), ("E", "P2_R2_HK"), ("E", "P2_R3_HK"),
@@ -124,6 +127,8 @@ SP_WORDS = (
     + [("E", "SIGMA0_256"), ("E", "P2_K30_S0")]  # 240..244
 )
 assert len(SP_WORDS) == 62
+FIXED_SCALAR_BYTES = 256
+SHARED_SCALAR_ROUNDS = 24
 
 X30_WORDS = (
     # P1 init (-256..-228)
@@ -160,9 +165,9 @@ X30_WORDS = (
 assert len(X30_WORDS) == 64
 
 SP_K32 = 0
-SP_P2_R1 = 128
-SP_P2_R18 = 192
-SP_P2_S0_256 = 240
+FIXED_P2_R1 = 128
+FIXED_P2_R18 = 192
+FIXED_P2_S0_256 = 240
 TTOP_OFF = 248
 HMASK_OFF = 252
 S_STEP_OFF = 312
@@ -209,6 +214,14 @@ def ld_vk_k(qreg, r):
 
 def ld_vctx(qreg, name):
     return f"ldr {qreg}, [x30, #{VCTX[name]}]"
+
+
+def load_fixed_scalar_constant(reg, offset):
+    return f"ldr {reg}, [x29, #{offset - FIXED_SCALAR_BYTES}]"
+
+
+def load_fixed_scalar_pair(first, second, offset):
+    return f"ldp {first}, {second}, [x29, #{offset - FIXED_SCALAR_BYTES}]"
 
 
 def is_shift(ins):
@@ -790,11 +803,11 @@ def emit_scalar_p1(nonce_slot_off, step_slot_off):
     s_round(st); st = rot(st)
     out.append(f"ldr {W[1]}, [x30, #{X30_W17_24}]")
     for r in range(33, 63, 2):
-        s_w_step_k(r & 15, f"ldp w25, w28, [sp, #{SP_K32 + (r - 32) * 4}]", "w25")
+        s_w_step_k(r & 15, load_fixed_scalar_pair("w25", "w28", SP_K32 + (r - 32) * 4), "w25")
         s_round(st); st = rot(st)
         s_w_step_k((r + 1) & 15, None, "w28")
         s_round(st); st = rot(st)
-    s_w_step_k(63 & 15, f"ldr w25, [sp, #{SP_K32 + 31 * 4}]", "w25")
+    s_w_step_k(63 & 15, load_fixed_scalar_constant("w25", SP_K32 + 31 * 4), "w25")
     s_round(st); st = rot(st)
     assert st == ["w0", "w1", "w2", "w3", "w4", "w5", "w6", "w7"]
     for i in range(0, 8, 2):
@@ -817,7 +830,7 @@ def emit_scalar_p1_split(nonce_slot_off, step_slot_off):
 
     W3, s_round3, _, _, s_w_step_k3 = _scalar_helpers(post_out, bcx_st)
     for r in range(56, 64, 2):
-        s_w_step_k3(r & 15, f"ldp w25, w28, [sp, #{SP_K32 + (r - 32) * 4}]", "w25")
+        s_w_step_k3(r & 15, load_fixed_scalar_pair("w25", "w28", SP_K32 + (r - 32) * 4), "w25")
         s_round3(st); st = rot(st)
         s_w_step_k3((r + 1) & 15, None, "w28")
         s_round3(st); st = rot(st)
@@ -834,7 +847,7 @@ def emit_scalar_mid24_stack():
     bcx_st = ["w27"]
     W = [f"w{8 + i}" for i in range(16)]
     st = ["w0", "w1", "w2", "w3", "w4", "w5", "w6", "w7"]
-    for i in range(24):
+    for i in range(SHARED_SCALAR_ROUNDS):
         s = i & 15
         a, b, c, d, e, f, g_, h = st
         ws, w1, w9, w14 = W[s], W[(s + 1) & 15], W[(s + 9) & 15], W[(s + 14) & 15]
@@ -897,15 +910,15 @@ def emit_scalar_p2_split():
     ])
     st = ["w7", "w0", "w1", "w2", "w3", "w4", "w5", "w6"]
     for r in range(1, 15, 2):
-        off = SP_P2_R1 + (r - 1) * 4
-        pre_out.append(f"ldp w25, w28, [sp, #{off}]")
+        off = FIXED_P2_R1 + (r - 1) * 4
+        pre_out.append(load_fixed_scalar_pair("w25", "w28", off))
         if r <= 7:
             pre_out.append(f"add w25, w25, {W[r]}")
         s_round(st, hk_ready=(r <= 3), k_reg="w25"); st = rot(st)
         if r + 1 <= 7:
             pre_out.append(f"add w28, w28, {W[r + 1]}")
         s_round(st, hk_ready=(r + 1 <= 3), k_reg="w28"); st = rot(st)
-    pre_out.append(f"ldp w25, w28, [sp, #{SP_P2_R1 + 14 * 4}]")
+    pre_out.append(load_fixed_scalar_pair("w25", "w28", FIXED_P2_R1 + 14 * 4))
     s_round(st, k_reg="w25"); st = rot(st)
     s_sigma0("w26", W[1]); pre_out.extend([f"add {W[0]}, {W[0]}, w26", f"add w25, w28, {W[0]}"])
     s_round(st); st = rot(st)
@@ -914,19 +927,19 @@ def emit_scalar_p2_split():
                     f"add {W[1]}, {W[1]}, w26", "add w25, w25, w26"])
     s_round(st); st = rot(st)
     for r in (18, 20):
-        off = SP_P2_R18 + (r - 18) * 4
+        off = FIXED_P2_R18 + (r - 18) * 4
         for sub_i, rr in enumerate((r, r + 1)):
             s = rr & 15
             s_sigma0("w26", W[s + 1]); pre_out.append(f"add {W[s]}, {W[s]}, w26")
             s_sigma1("w26", W[s - 2]); pre_out.append(f"add {W[s]}, {W[s]}, w26")
             if sub_i == 0:
-                pre_out.extend([f"ldp w25, w28, [sp, #{off}]", f"add w25, w25, {W[s]}"])
+                pre_out.extend([load_fixed_scalar_pair("w25", "w28", off), f"add w25, w25, {W[s]}"])
             else:
                 pre_out.append(f"add w25, w28, {W[s]}")
             s_round(st); st = rot(st)
     s_sigma0("w26", W[7]); pre_out.append(f"add {W[6]}, {W[6]}, w26")
     s_sigma1("w26", W[4]); pre_out.append(f"add w26, {W[6]}, w26")
-    pre_out.extend([f"add {W[6]}, w26, #256", f"ldp w25, w28, [sp, #{SP_P2_R18 + 16}]", "add w25, w25, w26"])
+    pre_out.extend([f"add {W[6]}, w26, #256", load_fixed_scalar_pair("w25", "w28", FIXED_P2_R18 + 16), "add w25, w25, w26"])
     s_round(st); st = rot(st)
     pre_out.append(f"add {W[7]}, {W[7]}, {W[0]}")
     s_sigma1("w26", W[5]); pre_out.append(f"add w26, {W[7]}, w26")
@@ -936,20 +949,20 @@ def emit_scalar_p2_split():
     pre_out.extend([f"eor {W[8]}, w26, #0x80000000", "add w25, w28, w26"])
     s_round(st); st = rot(st)
     for r in (25, 27):
-        off = SP_P2_R18 + 24 + (r - 25) * 4
+        off = FIXED_P2_R18 + 24 + (r - 25) * 4
         s = r & 15
         s_sigma1("w26", W[s - 2])
-        pre_out.extend([f"add {W[s]}, {W[s - 7]}, w26", f"ldp w25, w28, [sp, #{off}]", f"add w25, w25, {W[s]}"])
+        pre_out.extend([f"add {W[s]}, {W[s - 7]}, w26", load_fixed_scalar_pair("w25", "w28", off), f"add w25, w25, {W[s]}"])
         s_round(st); st = rot(st)
         s2 = (r + 1) & 15
         s_sigma1("w26", W[s2 - 2])
         pre_out.extend([f"add {W[s2]}, {W[s2 - 7]}, w26", f"add w25, w28, {W[s2]}"])
         s_round(st); st = rot(st)
     s_sigma1("w26", W[11])
-    pre_out.extend([f"add {W[13]}, {W[6]}, w26", f"ldp w25, w28, [sp, #{SP_P2_R18 + 40}]", f"add w25, w25, {W[13]}"])
+    pre_out.extend([f"add {W[13]}, {W[6]}, w26", load_fixed_scalar_pair("w25", "w28", FIXED_P2_R18 + 40), f"add w25, w25, {W[13]}"])
     s_round(st); st = rot(st)
     s_sigma1("w26", W[12]); pre_out.append(f"add w26, {W[7]}, w26")
-    pre_out.extend([f"ldp {W[14]}, w25, [sp, #{SP_P2_S0_256}]", f"add {W[14]}, {W[14]}, w26", "add w25, w25, w26"])
+    pre_out.extend([load_fixed_scalar_pair(W[14], "w25", FIXED_P2_S0_256), f"add {W[14]}, {W[14]}, w26", "add w25, w25, w26"])
     s_round(st); st = rot(st)
     s_sigma0("w26", W[0]); pre_out.append(f"add {W[15]}, {W[8]}, w26")
     s_sigma1("w26", W[13]); pre_out.append(f"add w26, {W[15]}, w26")
@@ -959,14 +972,14 @@ def emit_scalar_p2_split():
     assert bcx_st[0] == "w27"
 
     W3, s_round3, _, _, s_w_step_k3 = _scalar_helpers(post_out, bcx_st)
-    s_w_step_k3(8, f"ldp w25, w28, [sp, #{SP_K32 + 24 * 4}]", "w25")
+    s_w_step_k3(8, load_fixed_scalar_pair("w25", "w28", SP_K32 + 24 * 4), "w25")
     s_round3(st); st = rot(st)
     for r in range(57, 61):
         s = r & 15
         if r == 57:
             s_w_step_k3(s, None, "w28")
         elif r == 58:
-            s_w_step_k3(s, f"ldp w25, w28, [sp, #{SP_K32 + 26 * 4}]", "w25")
+            s_w_step_k3(s, load_fixed_scalar_pair("w25", "w28", SP_K32 + 26 * 4), "w25")
         elif r == 59:
             s_w_step_k3(s, None, "w28")
         else:
@@ -1166,7 +1179,7 @@ def emit_h13_func(fn_name, batch_k=32):
         f"    str x30, [sp, #{H13_CTX_PTR_SLOT}]",
     ]
     lines.append("    adr x9, .Lhybrid_scalar_constants")
-    for off in range(0, 256, 32):
+    for off in range(0, SHARED_SCALAR_ROUNDS * 4, 32):
         lines.extend([f"    ldp q24, q25, [x9, #{off}]",
                       f"    stp q24, q25, [sp, #{off}]"])
     lines += [
@@ -1307,6 +1320,13 @@ def main():
     out += emit_n4_func("sha256d_n4_chunk_aarch64")
     out.append("")
     out += emit_h13_func("sha256d_h13_chunk_aarch64", batch_k=32)
+    out += ["", ".align 4", ".Lhybrid_scalar_constants:"]
+    constants = dict(EXTRAS)
+    for kind, val in SP_WORDS:
+        word = K[val] if kind == "K" else constants[val]
+        out.append(f"    .word 0x{word:08x}")
+    # Pad the fixed scalar table to 256 bytes.
+    out.append("    .word 0, 0")
     out += [
         "",
         ".align 4",
@@ -1316,13 +1336,6 @@ def main():
         out.append(f"    .word 0x{v:08x}, 0x{v:08x}, 0x{v:08x}, 0x{v:08x}")
     for v in K:
         out.append(f"    .word 0x{v:08x}, 0x{v:08x}, 0x{v:08x}, 0x{v:08x}")
-    out += ["", ".align 4", ".Lhybrid_scalar_constants:"]
-    constants = dict(EXTRAS)
-    for kind, val in SP_WORDS:
-        word = K[val] if kind == "K" else constants[val]
-        out.append(f"    .word 0x{word:08x}")
-    # Space for the target and hit mask, written after the copy.
-    out.append("    .word 0, 0")
     out += [
         "",
         '.section .note.GNU-stack,"",%progbits',
