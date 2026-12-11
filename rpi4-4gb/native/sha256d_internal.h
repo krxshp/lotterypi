@@ -61,6 +61,9 @@ struct sha256d_midstate_ctx {
     uint32_t w32_base;
     uint32_t w31_k31;
     uint32_t w32_k32;
+#if defined(__aarch64__)
+    _Alignas(16) uint32_t pi4_tables[64 + 33 * 4];
+#endif
 };
 
 #define SHA256D_H0 UINT32_C(0x6a09e667)

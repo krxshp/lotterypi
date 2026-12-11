@@ -152,6 +152,9 @@ static void init_midstate_ctx(struct sha256d_midstate_ctx *ctx,
     ctx->w32_base = ctx->w16 + sha256d_sigma0(ctx->w17);
     ctx->w31_k31 = ctx->w31_base + sha256d_round_constants[31];
     ctx->w32_k32 = ctx->w32_base + sha256d_round_constants[32];
+#if defined(__aarch64__)
+#include "sha256d_pi4_tables.inc"
+#endif
 }
 
 static inline uint32_t scalar_sum0(uint32_t x)
