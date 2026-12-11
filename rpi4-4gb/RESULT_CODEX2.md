@@ -1810,3 +1810,123 @@ Samples excluded by the clock, throttle, or cycle budget checks (1).
 The candidate that added σ0 directly to `W[r−16]` in the prior round led the 36-million-nonce medians by 0.007 cycles/hash and 1,352 H/s. In five 48-million-nonce pairs, the deployed reference led at 704.43 cycles/hash and 11,232,815 H/s against 704.60 cycles/hash and 11,230,980 H/s. One four-thread reference sample fell outside the cycle budget. The deployed kernel remains the default on the Pi and on `test-harness`.
 
 The `rpi4-4gb` package regenerated the assembly and prepared tables, and the rebuilt library matched the benchmarked and live libraries byte for byte. All 48 Python harness tests and the applicable native tests passed. Systemd verified the staged miner and LED units. The restarted `lottery-miner.service` loaded the verified library, and `status.json` reported `pool_connected=true`, `pool_authorized=true`, and 11,024,350 H/s on four workers at 35.6 seconds of uptime.
+
+## 2026-12-10 twenty-second round
+
+The deployed 13-way reference came from `51c1cd0` on `codex-wider` and `335612e` on `test-harness`. Its rebuilt library matched the installed library byte for byte. Step A had already landed in `6ff2f55`. The Pi 4 reported 3,938,004 kB of usable RAM. Earlier LotteryPi results, the cpuminer comparison and the agy wider-kernel runs guided the choice to keep eight NEON and five scalar lanes.
+
+The final two message words have no later schedule users. The candidates used dead registers for paired NEON constants, reassociated the message and K sums, or loaded K before the last shift finished. The feed-forward candidates moved the first midstate word into first-hash K[63], used the difference between midstate words 4 and 0 for the e output, and wrote the a output directly to the next hash's message register. One NEON variant also fetched the next midstate word in the K load.
+
+All 35 timed candidates passed `test_sha256d` for scalar, NEON and hybrid. The Pi 4 skipped the SHA2-extension case. Seven initial prototypes stopped during generation and were corrected before timing.
+
+GCC 14.2.0 built the candidates. The sweeps checked for other benchmark processes and agy jobs, held the shared benchmark lock, and paused the miner during timing. The performance governor held the nominal clock at 2.0 GHz. One-thread runs used core 3 and four-thread runs used all cores. PMU cycles and retired instructions supplied cycles per hash and IPC. Samples outside 98–102% of the nominal cycle budget, more than 2 MHz from nominal, or showing active throttling were excluded. Screening scanned 12 or 16 million nonces per sample. Missing four-thread screening measurements were retried at 36 million. Confirmation used three interleaved 36-million-nonce trials and five interleaved 48-million-nonce trials. The last four-thread check used five interleaved 96-million-nonce trials.
+
+### Final NEON loads and sum order
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel | 704.82 | 11,215,530 | 2.667 / 2.665 | Kept |
+| Pair NEON K loads in first-hash rounds 62–63 | 708.14 | 11,156,731 | 2.654 / 2.653 | Rejected |
+| Pair NEON K loads in second-hash rounds 59–60 | 706.71 | 11,181,291 | 2.659 / 2.658 | Rejected |
+| Pair NEON K loads in both hashes | 709.92 | 11,145,682 | 2.647 / 2.646 | Rejected |
+| Combine NEON K and σ1 before the other sum in first-hash rounds 62–63 | 704.86 | 11,223,040 | 2.666 / 2.666 | Rejected |
+| Combine NEON K and σ1 before the other sum in second-hash rounds 59–60 | 706.45 | 11,204,226 | 2.660 / 2.661 | Rejected |
+| Combine NEON K and σ1 before the other sum in both hashes | 706.20 | 11,198,120 | 2.661 / 2.661 | Rejected |
+| Pair NEON loads and combine K with σ1 in the first hash | 708.06 | 11,168,866 | 2.654 / 2.652 | Rejected |
+| Pair NEON loads and combine K with σ1 in the second hash | 706.27 | 11,204,096 | 2.661 / 2.660 | Rejected |
+| Pair NEON loads and combine K with σ1 in both hashes | 707.81 | 11,174,882 | 2.655 / 2.654 | Rejected |
+| Reuse the dead W register for σ1 and load NEON K early in the first hash | 707.15 | 11,186,905 | 2.658 / 2.657 | Rejected |
+| Reuse the dead W register for σ1 and load NEON K early in the second hash | 706.68 | 11,194,229 | 2.659 / 2.659 | Rejected |
+| Reuse the dead W register for σ1 and load NEON K early in both hashes | 708.96 | 11,147,623 | 2.651 / 2.650 | Rejected |
+| Pair early NEON K loads in both hashes | 709.48 | 11,111,172 | 2.649 / 2.647 | Rejected |
+| Combine scalar K and σ1 before the other sum in rounds 59–60 | 704.79 | 11,221,298 | 2.667 / 2.665 | Rejected |
+| Pair final NEON K loads and combine scalar K with σ1 | 709.88 | 11,146,169 | 2.647 / 2.646 | Rejected |
+| Load final NEON K early and combine scalar K with σ1 | 709.45 | 11,157,204 | 2.649 / 2.650 | Rejected |
+| Pair first-hash NEON K loads with padding | 707.20 | 11,193,319 | 2.658 / 2.659 | Rejected |
+
+### First-hash feed-forward and padded paired loads
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel | 704.82 | 11,184,142 | 2.667 / 2.665 | Kept |
+| Fold the first-hash feed-forward into NEON round 63 | 707.09 | 11,187,979 | 2.658 / 2.657 | Rejected |
+| Fold the first-hash feed-forward into scalar round 63 | 709.93 | — | 2.647 / — | Rejected |
+| Fold the first-hash feed-forward into both paths | 709.84 | — | 2.647 / — | Rejected |
+| Fold the NEON feed-forward with padding | 705.93 | 11,205,444 | 2.662 / 2.661 | Rejected |
+| Fold the scalar feed-forward with padding | 705.29 | 11,217,999 | 2.665 / 2.663 | Rejected |
+| Fold both feed-forwards with padding | 706.85 | — | 2.659 / — | Rejected |
+| Fold NEON feed-forward and pair the next midstate load | 707.50 | 11,175,263 | 2.656 / 2.655 | Rejected |
+| Fold both feed-forwards and pair the next NEON midstate load | 714.57 | 11,076,092 | 2.629 / 2.630 | Rejected |
+| Pair second-hash NEON K loads with padding | 706.20 | 11,203,222 | 2.661 / 2.661 | Rejected |
+| Pair NEON K loads in both hashes with padding | 707.83 | 11,182,211 | 2.655 / 2.654 | Rejected |
+
+Samples excluded by the clock, throttle, or cycle budget checks (3).
+
+### Round-specific message sums
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel | 704.77 | 11,191,866 | 2.667 / 2.665 | Kept |
+| Combine scalar K and σ1 before the other sum in rounds 59–60 | 705.12 | 11,226,378 | 2.665 / 2.666 | Rejected |
+| Combine NEON K and σ1 before the other sum in first-hash rounds 62–63 | 704.71 | 11,230,977 | 2.667 / 2.666 | Rejected |
+| Combine scalar K and σ1 before the other sum in round 59 | 704.73 | — | 2.667 / — | Rejected |
+| Combine scalar K and σ1 before the other sum in round 60 | 704.75 | 11,207,887 | 2.667 / 2.665 | Rejected |
+| Combine scalar K with σ0 in rounds 59–60 | 704.81 | 11,089,522 | 2.667 / 2.650 | Rejected |
+| Combine scalar K with σ0 and sum σ1 separately in rounds 59–60 | 704.80 | 11,221,824 | 2.666 / 2.666 | Rejected |
+| Combine NEON K and σ1 before the other sum in first-hash round 62 | 704.77 | 11,196,394 | 2.667 / 2.666 | Rejected |
+| Combine NEON K and σ1 before the other sum in first-hash round 63 | 704.71 | 11,206,177 | 2.667 / 2.665 | Rejected |
+| Combine final K with σ1 in the first-hash NEON and second-hash scalar paths | 704.80 | 11,208,348 | 2.667 / 2.665 | Rejected |
+
+Samples excluded by the clock, throttle, or cycle budget checks (2).
+
+### Early scalar constant load
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel | 704.92 | 11,218,417 | 2.666 / 2.666 | Kept |
+| Load scalar K early and combine it with σ0 in rounds 59–60 | 704.77 | 11,206,478 | 2.667 / 2.666 | Rejected |
+
+Samples excluded by the clock, throttle, or cycle budget checks (1).
+
+### 36-million-nonce four-thread retries
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Fold the first-hash feed-forward into scalar round 63 | — | 11,146,828 | — / 2.647 | Rejected |
+| Fold the first-hash feed-forward into both paths | — | 11,079,782 | — / 2.647 | Rejected |
+| Fold both feed-forwards with padding | — | 11,122,340 | — / 2.660 | Rejected |
+| Combine scalar K and σ1 before the other sum in round 59 | — | 11,228,551 | — / 2.667 | Rejected |
+| Deployed 13-way kernel | — | 11,228,664 | — / 2.667 | Kept |
+
+Samples excluded by the clock, throttle, or cycle budget checks (1).
+
+### 36-million-nonce confirmation
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel | 704.46 | 11,230,944 | 2.668 / 2.667 | Kept |
+| Combine NEON K and σ1 before the other sum in first-hash round 63 | 704.47 | 11,229,798 | 2.668 / 2.667 | Rejected |
+| Combine NEON K and σ1 before the other sum in first-hash rounds 62–63 | 704.55 | 11,232,340 | 2.667 / 2.667 | Rejected |
+| Combine scalar K and σ1 before the other sum in round 59 | 704.47 | 11,218,031 | 2.668 / 2.667 | Rejected |
+
+Samples excluded by the clock, throttle, or cycle budget checks (3).
+
+### 48-million-nonce paired confirmation
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel | 704.51 | 11,231,731 | 2.667 / 2.667 | Kept |
+| Combine NEON K and σ1 before the other sum in first-hash round 63 | 704.43 | 11,225,404 | 2.668 / 2.667 | Rejected |
+
+Samples excluded by the clock, throttle, or cycle budget checks (2).
+
+### 96-million-nonce four-thread confirmation
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel | — | 11,231,485 | — / 2.667 | Kept |
+| Combine NEON K and σ1 before the other sum in first-hash round 63 | — | 11,185,821 | — / 2.666 | Rejected |
+
+The round-63 NEON variant led four of five one-thread comparisons at 48 million nonces. It measured 704.427 cycles/hash against 704.512 for the reference. The reference led the four-thread medians at 11,231,731 H/s against 11,225,404 H/s. It won all five paired four-thread trials at 96 million nonces, with medians of 11,231,485 H/s for the reference and 11,185,821 H/s for the variant. The reference remains the default on `test-harness` and on the Pi.
+
+The `rpi4-4gb` package regenerated the assembly and prepared tables, and its rebuilt library matched the benchmarked and live libraries byte for byte. All 48 Python harness tests and the applicable native tests passed. Systemd verified the staged miner and LED units. After the final sweep, `lottery-miner.service` was active and mapped the verified library. `status.json` reported `pool_connected=true`, `pool_authorized=true`, and a positive hashrate on four workers.
