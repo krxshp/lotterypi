@@ -1,0 +1,19 @@
+[Unit]
+Description=LotteryPi Bitcoin Miner (Raspberry Pi 5)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=lotterypi
+WorkingDirectory=/home/lotterypi/lottery-miner-pi5
+ExecStart=/usr/bin/python3 -m lottery_miner.miner
+Environment=LOTTERY_STATUS_HOST=0.0.0.0
+Environment=LOTTERY_STATUS_PORT=8765
+Environment=PYTHONDONTWRITEBYTECODE=1
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target
