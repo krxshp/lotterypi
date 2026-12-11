@@ -1279,3 +1279,111 @@ Pairing the expanded NEON constants in all three regions reduced retired instruc
 In confirmation, rebasing scalar Σ0 throughout the hybrid led both medians by 0.01 cycles/hash and 3,154 H/s. It won two of five paired one-thread trials and one of five paired four-thread trials. The two finalists both lost the medians in the longer repeat. The deployed 13-way kernel led that repeat at 704.49 cycles/hash and 11,230,957 H/s, with IPC of 2.668 on one thread and 2.667 on four. The kernel on `test-harness` and the Pi is `aceeeff`.
 
 The `rpi4-4gb` package regenerated the checked-in assembly and rebuilt the benchmarked library byte for byte. The hybrid function measured 46,968 bytes. All 48 Python harness tests and the native suite passed, and systemd verified both staged units. After the sweep, the live miner loaded the verified library and reported `pool_connected=true`, `pool_authorized=true`, and 11,088,032 H/s on four workers at 74.5 seconds of uptime.
+
+## 2026-12-10 seventeenth round
+
+The 13-way kernel from `aceeeff` served as the reference. The rebuilt library matched the Pi's installed binary byte for byte. Step A had already been deployed through `6ff2f55` on `test-harness`. Linux reported 3,938,004 kB of usable RAM.
+
+GCC 14.2.0 built the candidates. Each sweep checked for competing benchmark processes and agy jobs, held the shared benchmark lock, and paused the live miner during timing. The performance governor held 2.0 GHz. One-thread runs used core 3 and four-thread runs used all cores. `perf stat` measured PMU cycles and instructions. IPC divides retired instructions by cycles. Samples outside 98–102% of the expected core-cycle budget, more than 2 MHz from nominal, or with current throttle flags were excluded. Historical throttle flags were set before the sweep.
+
+Each timed build passed `test_sha256d` for scalar, NEON, and hybrid. The Pi 4 skipped the SHA2-extension case. The initial conditional branch crossed interleaved NEON code and failed the hybrid test. Five initial prepared-table prototypes reserved four fewer vector slots than the generator used and failed the hybrid test. Two corrected builds with a misnamed packed-constant option failed generation and were rebuilt with the correct option.
+
+Screening scanned 12 million nonces per invocation, with 24 million for the packed prepared-table combinations. Each screen includes its own reference. The first confirmation used five interleaved 24-million-nonce runs at each thread count. The repeat used five interleaved 36-million-nonce runs per thread count. The first confirmation used the same prepared-scalar binary shown in the prepared job table screen. Tables report medians for repeated runs.
+
+### Top-word filters and fixed constant copies
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel (aceeeff) | 704.86 | 11,221,780 | 2.666 / 2.665 | Reference |
+| Saturating match flag in the scalar filter | 706.26 | 11,206,629 | 2.661 / 2.660 | Rejected |
+| Saturating match flag in the NEON filter | 706.21 | 11,204,716 | 2.661 / 2.660 | Rejected |
+| Saturating match flags in both filters | 708.69 | 11,151,097 | 2.651 / 2.652 | Rejected |
+| Load the threshold first in both flag updates | 710.81 | 11,128,014 | 2.643 / 2.643 | Rejected |
+| Combine scalar and NEON checks, scalar first | 707.30 | 11,186,459 | 2.656 / 2.655 | Rejected |
+| Combine scalar and NEON checks, NEON first | 707.32 | 11,181,801 | 2.656 / 2.655 | Rejected |
+| Compare the threshold in NEON and reduce the lane masks | 710.75 | 11,145,252 | 2.644 / 2.646 | Rejected |
+| Copy fixed scalar round constants with paired NEON loads and stores | 704.88 | 11,181,631 | 2.666 / 2.666 | Rejected |
+| Copy fixed scalar round constants with paired general-register loads and stores | 704.87 | 11,218,846 | 2.666 / 2.665 | Rejected |
+| Saturating match flags in both filters + Copy fixed scalar round constants with paired NEON loads and stores | 708.49 | 11,167,832 | 2.652 / 2.652 | Rejected |
+| Combine scalar and NEON checks, scalar first + Copy fixed scalar round constants with paired NEON loads and stores | 707.21 | 11,187,217 | 2.656 / 2.656 | Rejected |
+| Compare the threshold in NEON and reduce the lane masks + Copy fixed scalar round constants with paired NEON loads and stores | 710.24 | 11,142,038 | 2.646 / 2.646 | Rejected |
+| Pair the stores that initialize the vector nonce counters | 705.45 | 11,221,246 | 2.664 / 2.665 | Rejected |
+| Pair the stores that initialize the vector nonce counters + Copy fixed scalar round constants with paired NEON loads and stores | 704.89 | 11,221,559 | 2.666 / 2.666 | Rejected |
+| Branch around the scalar match store | — | — | — / — | Rejected by test_sha256d |
+| Branch around the scalar match store + Copy fixed scalar round constants with paired NEON loads and stores | — | — | — / — | Rejected by test_sha256d |
+
+### Phase dispatch and scalar Choose
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel (aceeeff) | 704.88 | 11,198,260 | 2.666 / 2.666 | Reference |
+| Carry the phase condition across the shared block | 706.83 | 11,149,509 | 2.659 / 2.658 | Rejected |
+| Carry the phase condition across the shared block + Saturating match flags in both filters | 708.77 | 11,162,569 | 2.651 / 2.650 | Rejected |
+| Carry the phase condition across the shared block + Copy fixed scalar round constants with paired NEON loads and stores | 706.84 | 11,180,448 | 2.659 / 2.658 | Rejected |
+| Carry the phase condition across the shared block + Combine scalar and NEON checks, scalar first + Copy fixed scalar round constants with paired NEON loads and stores | 709.93 | 11,135,757 | 2.646 / 2.645 | Rejected |
+| Combine disjoint scalar Choose terms with XOR in shared rounds | 704.88 | 11,222,335 | 2.666 / 2.665 | Advanced to confirmation |
+| Combine disjoint scalar Choose terms with XOR in inline compression | 705.20 | 11,228,004 | 2.665 / 2.665 | Rejected |
+| Combine disjoint scalar Choose terms with XOR in the filter tail | 704.90 | 11,222,786 | 2.666 / 2.665 | Rejected |
+| Combine disjoint scalar Choose terms with XOR throughout the hybrid | 705.16 | 11,228,450 | 2.665 / 2.666 | Rejected |
+| Combine disjoint scalar Choose terms with ADD in shared rounds | 704.87 | 11,193,220 | 2.666 / 2.665 | Advanced to confirmation |
+| Combine disjoint scalar Choose terms with ADD in inline compression | 704.87 | 11,220,040 | 2.666 / 2.665 | Advanced to confirmation |
+| Combine disjoint scalar Choose terms with ADD in the filter tail | 705.50 | 11,223,579 | 2.664 / 2.665 | Rejected |
+| Combine disjoint scalar Choose terms with ADD throughout the hybrid | 704.94 | 11,222,696 | 2.666 / 2.666 | Rejected |
+
+### Prepared job tables
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel (aceeeff) | 705.00 | 11,211,721 | 2.666 / 2.665 | Reference |
+| Copy prepared scalar and vector job tables | 705.21 | 11,178,820 | 2.665 / 2.665 | Rejected |
+| Address the prepared job tables directly | 705.15 | 11,218,730 | 2.665 / 2.666 | Rejected |
+| Copy the prepared vector job table | 705.13 | 11,219,779 | 2.665 / 2.666 | Rejected |
+| Copy the prepared scalar job table | 705.55 | 11,218,841 | 2.664 / 2.665 | Rejected |
+
+### Prepared job tables with packed fixed constants
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel (aceeeff) | 704.79 | 11,220,624 | 2.667 / 2.667 | Reference |
+| Copy prepared scalar and vector job tables + Copy fixed scalar round constants with paired NEON loads and stores | 704.63 | — | 2.667 / — | Rejected |
+| Address the prepared job tables directly + Copy fixed scalar round constants with paired NEON loads and stores | 704.66 | 11,224,832 | 2.667 / 2.666 | Advanced to confirmation |
+
+Excluded samples outside the clock, throttle, or cycle-budget limits (1).
+
+### Confirmation
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel (aceeeff) | 704.62 | 11,225,972 | 2.667 / 2.667 | Reference |
+| Copy prepared job-dependent scalar constants | 704.74 | 11,214,505 | 2.667 / 2.667 | Rejected |
+| Combine disjoint scalar Choose terms with ADD in inline compression | 704.63 | 11,213,206 | 2.667 / 2.666 | Rejected |
+| Combine disjoint scalar Choose terms with ADD in shared rounds | 704.64 | 11,229,934 | 2.667 / 2.667 | Rejected |
+| Combine disjoint scalar Choose terms with XOR in shared rounds | 704.65 | 11,209,925 | 2.667 / 2.666 | Rejected |
+
+Excluded samples outside the clock, throttle, or cycle-budget limits (2).
+
+### Confirmation, sweep 2
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel (aceeeff) | 704.53 | 11,228,799 | 2.667 / 2.667 | Reference |
+| Combine disjoint scalar Choose terms with ADD in shared rounds | 704.67 | 11,222,824 | 2.667 / 2.667 | Rejected |
+| Address the prepared job tables directly + Copy fixed scalar round constants with paired NEON loads and stores | 704.47 | 11,231,926 | 2.668 / 2.667 | Kept |
+
+Excluded samples outside the clock, throttle, or cycle-budget limits (2).
+
+### Four-thread retry
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel (aceeeff) | — | 11,231,332 | — / 2.667 | Reference |
+| Address the prepared job tables directly + Copy fixed scalar round constants with paired NEON loads and stores | — | 11,221,452 | — / 2.667 | Kept |
+| Copy prepared scalar and vector job tables + Copy fixed scalar round constants with paired NEON loads and stores | — | 11,223,230 | — / 2.667 | Rejected |
+
+The direct-table kernel prepares the scalar and broadcast NEON tables when the job's midstate is initialized. The 13-way kernel addresses those tables directly and copies fixed scalar constants in pairs. It reduced the hybrid symbol from 46,968 to 45,624 bytes.
+
+The deployed reference measured 704.53 cycles/hash and 11,228,799 H/s in the 36-million-nonce repeat. The selected kernel measured 704.47 cycles/hash and 11,231,926 H/s at 2.668 / 2.667 IPC. It won four of five paired one-thread runs and three of four valid paired four-thread runs. The shared-round scalar Choose variant gained 3,962 H/s in the first confirmation, then lost both medians in the repeat.
+
+The four-thread retry recovered the missing measurement for the copy-table candidate. Both prepared-table variants trailed the reference in wall-clock throughput during that retry. The selected kernel still used fewer four-thread PMU core-cycles per hash, at 704.60 against 704.65. Across the repeat and retry, four-thread medians were 11,231,420 H/s for the selected kernel and 11,230,787 H/s for the reference.
+
+Commits `8675ad3` on `codex-wider` and `dafcb23` on `test-harness` carry the selected kernel. The `rpi4-4gb` package regenerated the assembly and job-table initializer and rebuilt the timed binary byte for byte. All 48 Python harness tests and the native suite passed, and systemd verified both staged service units. The restarted miner loaded that binary and reported `pool_connected=true`, `pool_authorized=true`, and 11,051,875 H/s on four workers at 48.4 seconds of uptime.
