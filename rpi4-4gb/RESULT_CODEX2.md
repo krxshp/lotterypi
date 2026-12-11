@@ -1646,3 +1646,83 @@ The inline-table kernel won both sets of interleaved medians. In the 48-million-
 Commits `51c1cd0` on `codex-wider` and `335612e` on `test-harness` carry the selected kernel. The `rpi4-4gb` package regenerated the timed assembly and rebuilt the benchmarked library byte for byte. All 48 Python harness tests and the applicable native tests passed. Systemd verified the staged miner and LED units.
 
 After restart, lottery-miner.service loaded the verified library. The status.json file reported pool_connected=true, pool_authorized=true, and 11,056,273 H/s on four workers at 36.2 seconds of uptime.
+
+## 2026-12-10 twentieth round
+
+The 13-way kernel from `51c1cd0` on `codex-wider` and `335612e` on `test-harness` served as the reference. The rebuilt library matched the live library byte for byte. Step A had already landed through `6ff2f55`. Linux reported 3,938,004 kB of usable RAM on the 4 GB Pi 4. The earlier LotteryPi, cpuminer and agy wider-kernel results informed the decision to retain the eight NEON plus five scalar lane split.
+
+The sweeps checked for other benchmark processes and agy jobs, held the shared benchmark lock, and paused the miner during timing. GCC 14.2.0 built the candidates. The performance governor held the nominal clock at 2.0 GHz. One thread ran on core 3 and four threads used all cores. `perf stat` measured core cycles and retired instructions. IPC divides instructions by cycles. Samples outside 98–102% of the nominal cycle budget, more than 2 MHz from nominal, or with active throttle flags were excluded. Historical throttle flags were set before the sweep.
+
+The mixed scheduler changed the relative progress weights for scalar and NEON instructions while preserving instruction order within each stream. The flag variants carried the second-hash top-word result across groups with conditional compares. The signed cursor variants encoded the current phase in the sign of the digest-buffer index or byte offset. The assembler rejected the initial four signed-cursor builds because the extended-register form of `ADD` accepts shifts through four bits. The timed builds used pre-scaled offsets or a sign-extending load followed by a shifted-register address calculation.
+
+All 41 timed candidates passed `test_sha256d` for scalar, NEON and hybrid. The Pi 4 skipped the SHA2-extension case. Two scheduler variants that lowered the load weight in the shared block produced the reference binary and were omitted from timing. The first screen used 10 million nonces per sample, and the cursor screens used 16 million. Four-thread retries used 24 or 36 million nonces. Confirmation used three interleaved 36-million-nonce trials per thread count.
+
+### Mixed instruction scheduling and top-word filters
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel | 704.95 | 11,221,883 | 2.666 / 2.665 | Kept |
+| Sticky NZCV using HI, compact comparison layout | 707.19 | 11,190,763 | 2.655 / 2.655 | Rejected |
+| Sticky NZCV using HI, compact comparison layout and early NEON result transfer | 707.20 | 11,173,294 | 2.655 / 2.656 | Rejected |
+| Sticky NZCV using HI, compact comparison layout and target reuse | 707.14 | 11,126,555 | 2.655 / 2.654 | Rejected |
+| Sticky NZCV using HI, early comparison layout | 707.11 | 11,190,129 | 2.658 / 2.657 | Rejected |
+| Sticky NZCV using HI, early comparison layout and target reuse | 706.97 | 11,194,849 | 2.658 / 2.658 | Rejected |
+| Sticky NZCV using HI, late comparison layout | 707.98 | 11,176,607 | 2.655 / 2.654 | Rejected |
+| Sticky NZCV using LO, compact comparison layout | 707.13 | 11,190,006 | 2.656 / 2.654 | Rejected |
+| Sticky NZCV using LO, compact comparison layout and early NEON result transfer | 707.17 | 11,160,976 | 2.655 / 2.654 | Rejected |
+| Sticky NZCV using LO, compact comparison layout and target reuse | 707.14 | 11,180,630 | 2.655 / 2.654 | Rejected |
+| Sticky NZCV using LO, late comparison layout | 707.95 | 11,171,559 | 2.655 / 2.654 | Rejected |
+| Lower the scalar shift weight in the first-hash inline block | 707.43 | 11,184,608 | 2.657 / 2.656 | Rejected |
+| Raise the scalar shift weight in the first-hash inline block | 707.66 | 11,180,922 | 2.656 / 2.655 | Rejected |
+| Lower the NEON shift weight in the first-hash inline block | 708.10 | 11,172,556 | 2.654 / 2.653 | Rejected |
+| Raise the NEON shift weight in the first-hash inline block | 708.10 | 11,173,401 | 2.654 / 2.653 | Rejected |
+| Raise the NEON load weight in the shared block | 706.46 | 11,136,287 | 2.660 / 2.660 | Rejected |
+| Raise the scalar load weight in the shared block | 709.15 | 11,151,631 | 2.650 / 2.650 | Rejected |
+| Lower the scalar shift weight in the shared block | 705.43 | 11,217,819 | 2.664 / 2.663 | Rejected |
+| Raise the scalar shift weight in the shared block | 707.71 | 11,174,110 | 2.656 / 2.655 | Rejected |
+| Lower the NEON shift weight in the shared block | 710.53 | 11,146,208 | 2.645 / 2.647 | Rejected |
+| Raise the NEON shift weight in the shared block | 707.81 | 11,182,413 | 2.655 / 2.654 | Rejected |
+| Lower the scalar shift weight in the filter tail | 706.32 | 11,203,902 | 2.661 / 2.660 | Rejected |
+| Raise the scalar shift weight in the filter tail | 705.73 | 11,213,679 | 2.663 / 2.662 | Rejected |
+| Lower the NEON shift weight in the filter tail | 706.48 | 11,187,746 | 2.660 / 2.662 | Rejected |
+| Raise the NEON shift weight in the filter tail | 707.32 | 11,154,766 | 2.657 / 2.656 | Rejected |
+| Lower the scalar shift weight in the hash transition | 709.44 | 11,153,462 | 2.649 / 2.648 | Rejected |
+| Raise the scalar shift weight in the hash transition | 706.26 | 11,205,217 | 2.661 / 2.660 | Rejected |
+| Lower the NEON shift weight in the hash transition | 711.39 | 11,081,162 | 2.642 / 2.634 | Rejected |
+| Raise the NEON shift weight in the hash transition | 707.02 | 11,184,321 | 2.658 / 2.657 | Rejected |
+
+### Descending group counters and signed byte offsets
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel | 704.95 | 11,228,636 | 2.666 / 2.666 | Kept |
+| Descending group counter | 708.01 | 11,168,442 | 2.654 / 2.654 | Rejected |
+| Descending group counter with sticky NZCV | 707.30 | 11,174,785 | 2.654 / 2.653 | Rejected |
+| Descending group counter with sticky NZCV and target reuse | 708.14 | 11,160,283 | 2.651 / 2.651 | Rejected |
+| Signed byte offset, negative first phase, with sticky NZCV and target reuse | 707.29 | 11,167,279 | 2.654 / 2.654 | Rejected |
+| Signed byte offset, positive first phase, with sticky NZCV and target reuse | 707.19 | 11,187,624 | 2.655 / 2.654 | Rejected |
+
+### Signed group indices and remaining byte-offset variants
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel | 704.86 | 11,198,766 | 2.666 / 2.665 | Kept |
+| Signed byte offset, negative first phase | 706.61 | 11,196,612 | 2.659 / 2.658 | Rejected |
+| Signed byte offset, positive first phase | 707.91 | 11,178,316 | 2.654 / 2.655 | Rejected |
+| Signed byte offset, negative first phase, with sticky NZCV | 707.80 | 11,146,394 | 2.652 / 2.653 | Rejected |
+| Signed byte offset, positive first phase, with sticky NZCV | 707.34 | 11,171,105 | 2.654 / 2.653 | Rejected |
+| Sign-extended group index, negative first phase | 706.16 | 11,205,717 | 2.661 / 2.660 | Rejected |
+| Sign-extended group index, positive first phase | 706.16 | 11,173,015 | 2.661 / 2.660 | Rejected |
+| Sign-extended group index, negative first phase, with sticky NZCV and target reuse | 707.65 | 10,951,821 | 2.653 / 2.615 | Rejected |
+| Sign-extended group index, positive first phase, with sticky NZCV and target reuse | 707.25 | 11,190,599 | 2.654 / 2.654 | Rejected |
+
+### 36-million-nonce confirmation
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel | 704.59 | 11,206,810 | 2.667 / 2.667 | Kept |
+| Lower the scalar shift weight in the shared block | 705.17 | 11,196,131 | 2.665 / 2.665 | Rejected |
+
+Five samples were excluded from the reported sweeps and retries, including one four-thread reference sample in confirmation. The deployed kernel won all three paired one-thread confirmation trials. It also led the four-thread median. Lowering the weight of shifted scalar instructions in the shared block gave the closest result. The deployed kernel remained the default on `test-harness` and on the Pi.
+
+The `rpi4-4gb` package regenerated the assembly and prepared tables and rebuilt the deployed library byte for byte. All 48 Python harness tests and the applicable native tests passed. Systemd verified the staged miner and LED units. After timing, `lottery-miner.service` loaded the verified library. Its HTTP `status.json` reported `pool_connected=true`, `pool_authorized=true`, and 11,017,876 H/s on four workers at 35.2 seconds of uptime.
