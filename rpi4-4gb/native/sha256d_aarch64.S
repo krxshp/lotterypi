@@ -4938,358 +4938,25 @@ sha256d_h13_chunk_aarch64:
     stp d14, d15, [x10, #144]
     mov x28, x0
     adr x29, .Lvk_sha256d
-    add x30, sp, #672
-    ldr w10, [x28, #64]
-    dup v24.4s, w10
-    str q24, [x30, #0]
-    ldr w10, [x28, #68]
-    dup v24.4s, w10
-    str q24, [x30, #16]
-    ldr w10, [x28, #32]
-    dup v24.4s, w10
-    str q24, [x30, #32]
-    ldr w10, [x28, #36]
-    dup v24.4s, w10
-    str q24, [x30, #48]
-    ldr w10, [x28, #40]
-    dup v24.4s, w10
-    str q24, [x30, #64]
-    ldr w10, [x28, #48]
-    dup v24.4s, w10
-    str q24, [x30, #80]
-    ldr w10, [x28, #52]
-    dup v24.4s, w10
-    str q24, [x30, #96]
-    ldr w10, [x28, #72]
-    dup v24.4s, w10
-    str q24, [x30, #112]
-    ldr w10, [x28, #76]
-    dup v24.4s, w10
-    str q24, [x30, #128]
-    ldr w10, [x28, #80]
-    dup v24.4s, w10
-    str q24, [x30, #144]
-    ldr w10, [x28, #84]
-    dup v24.4s, w10
-    str q24, [x30, #160]
-    ldr w10, [x28, #112]
-    dup v24.4s, w10
-    str q24, [x30, #176]
-    ldr w10, [x28, #116]
-    dup v24.4s, w10
-    str q24, [x30, #192]
-    ldr w10, [x28, #104]
-    dup v24.4s, w10
-    str q24, [x30, #208]
-    ldr w10, [x28, #120]
-    dup v24.4s, w10
-    str q24, [x30, #224]
-    ldr w10, [x28, #108]
-    dup v24.4s, w10
-    str q24, [x30, #240]
-    ldr w10, [x28, #124]
-    dup v24.4s, w10
-    str q24, [x30, #256]
-    ldr w10, [x28, #96]
-    dup v24.4s, w10
-    str q24, [x30, #272]
-    ldr w10, [x28, #128]
-    dup v24.4s, w10
-    str q24, [x30, #288]
-    ldr w10, [x28, #100]
-    dup v24.4s, w10
-    str q24, [x30, #304]
-    ldr w10, [x28, #132]
-    dup v24.4s, w10
-    str q24, [x30, #320]
-    ldr w10, [x28, #136]
-    dup v24.4s, w10
-    str q24, [x30, #336]
-    ldr w10, [x28, #144]
-    dup v24.4s, w10
-    str q24, [x30, #352]
-    ldr w10, [x28, #140]
-    dup v24.4s, w10
-    str q24, [x30, #368]
-    ldr w10, [x28, #148]
-    dup v24.4s, w10
-    str q24, [x30, #384]
-    ldr w10, [x28, #0]
-    dup v24.4s, w10
-    str q24, [x30, #400]
-    ldr w10, [x28, #4]
-    dup v24.4s, w10
-    str q24, [x30, #416]
-    ldr w10, [x28, #8]
-    dup v24.4s, w10
-    str q24, [x30, #432]
-    ldr w10, [x28, #12]
-    dup v24.4s, w10
-    str q24, [x30, #448]
-    ldr w10, [x28, #16]
-    dup v24.4s, w10
-    str q24, [x30, #464]
-    ldr w10, [x28, #20]
-    dup v24.4s, w10
-    str q24, [x30, #480]
-    ldr w10, [x28, #24]
-    dup v24.4s, w10
-    str q24, [x30, #496]
-    ldr w10, [x28, #28]
-    dup v24.4s, w10
-    str q24, [x30, #512]
-    ldr w10, [x29, #1040]
-    str w10, [sp, #0]
-    ldr w10, [x29, #1056]
-    str w10, [sp, #4]
-    ldr w10, [x29, #1072]
-    str w10, [sp, #8]
-    ldr w10, [x29, #1088]
-    str w10, [sp, #12]
-    ldr w10, [x29, #1104]
-    str w10, [sp, #16]
-    ldr w10, [x29, #1120]
-    str w10, [sp, #20]
-    ldr w10, [x29, #1136]
-    str w10, [sp, #24]
-    ldr w10, [x29, #1152]
-    str w10, [sp, #28]
-    ldr w10, [x29, #1168]
-    str w10, [sp, #32]
-    ldr w10, [x29, #1184]
-    str w10, [sp, #36]
-    ldr w10, [x29, #1200]
-    str w10, [sp, #40]
-    ldr w10, [x29, #1216]
-    str w10, [sp, #44]
-    ldr w10, [x29, #1232]
-    str w10, [sp, #48]
-    ldr w10, [x29, #1248]
-    str w10, [sp, #52]
-    ldr w10, [x29, #1264]
-    str w10, [sp, #56]
-    ldr w10, [x29, #1280]
-    str w10, [sp, #60]
-    ldr w10, [x29, #1296]
-    str w10, [sp, #64]
-    ldr w10, [x29, #1312]
-    str w10, [sp, #68]
-    ldr w10, [x29, #1328]
-    str w10, [sp, #72]
-    ldr w10, [x29, #1344]
-    str w10, [sp, #76]
-    ldr w10, [x29, #1360]
-    str w10, [sp, #80]
-    ldr w10, [x29, #1376]
-    str w10, [sp, #84]
-    ldr w10, [x29, #1392]
-    str w10, [sp, #88]
-    ldr w10, [x29, #1408]
-    str w10, [sp, #92]
-    ldr w10, [x29, #1424]
-    str w10, [sp, #96]
-    ldr w10, [x29, #1440]
-    str w10, [sp, #100]
-    ldr w10, [x29, #1456]
-    str w10, [sp, #104]
-    ldr w10, [x29, #1472]
-    str w10, [sp, #108]
-    ldr w10, [x29, #1488]
-    str w10, [sp, #112]
-    ldr w10, [x29, #1504]
-    str w10, [sp, #116]
-    ldr w10, [x29, #1520]
-    str w10, [sp, #120]
-    ldr w10, [x29, #1536]
-    str w10, [sp, #124]
-    ldr w10, [x29, #224]
-    str w10, [sp, #128]
-    ldr w10, [x29, #240]
-    str w10, [sp, #132]
-    ldr w10, [x29, #256]
-    str w10, [sp, #136]
-    ldr w10, [x29, #592]
-    str w10, [sp, #140]
-    ldr w10, [x29, #608]
-    str w10, [sp, #144]
-    ldr w10, [x29, #624]
-    str w10, [sp, #148]
-    ldr w10, [x29, #640]
-    str w10, [sp, #152]
-    ldr w10, [x29, #272]
-    str w10, [sp, #156]
-    ldr w10, [x29, #672]
-    str w10, [sp, #160]
-    ldr w10, [x29, #688]
-    str w10, [sp, #164]
-    ldr w10, [x29, #704]
-    str w10, [sp, #168]
-    ldr w10, [x29, #720]
-    str w10, [sp, #172]
-    ldr w10, [x29, #736]
-    str w10, [sp, #176]
-    ldr w10, [x29, #752]
-    str w10, [sp, #180]
-    ldr w10, [x29, #288]
-    str w10, [sp, #184]
-    ldr w10, [x29, #784]
-    str w10, [sp, #188]
-    ldr w10, [x29, #816]
-    str w10, [sp, #192]
-    ldr w10, [x29, #832]
-    str w10, [sp, #196]
-    ldr w10, [x29, #848]
-    str w10, [sp, #200]
-    ldr w10, [x29, #864]
-    str w10, [sp, #204]
-    ldr w10, [x29, #352]
-    str w10, [sp, #208]
-    ldr w10, [x29, #416]
-    str w10, [sp, #212]
-    ldr w10, [x29, #928]
-    str w10, [sp, #216]
-    ldr w10, [x29, #944]
-    str w10, [sp, #220]
-    ldr w10, [x29, #960]
-    str w10, [sp, #224]
-    ldr w10, [x29, #976]
-    str w10, [sp, #228]
-    ldr w10, [x29, #992]
-    str w10, [sp, #232]
-    ldr w10, [x29, #480]
-    str w10, [sp, #236]
-    ldr w10, [x29, #432]
-    str w10, [sp, #240]
-    ldr w10, [x29, #448]
-    str w10, [sp, #244]
-    ldr w10, [x28, #64]
-    str w10, [x30, #-256]
-    ldr w10, [x28, #68]
-    str w10, [x30, #-252]
-    ldr w10, [x28, #32]
-    str w10, [x30, #-248]
-    ldr w10, [x28, #36]
-    str w10, [x30, #-244]
-    ldr w10, [x28, #40]
-    str w10, [x30, #-240]
-    ldr w10, [x28, #84]
-    str w10, [x30, #-236]
-    ldr w10, [x28, #48]
-    str w10, [x30, #-232]
-    ldr w10, [x28, #52]
-    str w10, [x30, #-228]
-    ldr w10, [x28, #0]
-    str w10, [x30, #-224]
-    ldr w10, [x28, #4]
-    str w10, [x30, #-220]
-    ldr w10, [x28, #8]
-    str w10, [x30, #-216]
-    ldr w10, [x28, #12]
-    str w10, [x30, #-212]
-    ldr w10, [x28, #16]
-    str w10, [x30, #-208]
-    ldr w10, [x28, #20]
-    str w10, [x30, #-204]
-    ldr w10, [x28, #24]
-    str w10, [x30, #-200]
-    ldr w10, [x28, #28]
-    str w10, [x30, #-196]
-    ldr w10, [x28, #72]
-    str w10, [x30, #-192]
-    ldr w10, [x28, #76]
-    str w10, [x30, #-188]
-    ldr w10, [x28, #80]
-    str w10, [x30, #-184]
-    ldr w10, [x29, #640]
-    str w10, [x30, #-180]
-    ldr w10, [x29, #656]
-    str w10, [x30, #-176]
-    ldr w10, [x29, #672]
-    str w10, [x30, #-172]
-    ldr w10, [x29, #688]
-    str w10, [x30, #-168]
-    ldr w10, [x29, #704]
-    str w10, [x30, #-164]
-    ldr w10, [x29, #720]
-    str w10, [x30, #-160]
-    ldr w10, [x29, #736]
-    str w10, [x30, #-156]
-    ldr w10, [x29, #752]
-    str w10, [x30, #-152]
-    ldr w10, [x29, #0]
-    str w10, [x30, #-148]
-    ldr w10, [x28, #112]
-    str w10, [x30, #-144]
-    ldr w10, [x28, #116]
-    str w10, [x30, #-140]
-    ldr w10, [x28, #104]
-    str w10, [x30, #-136]
-    ldr w10, [x28, #120]
-    str w10, [x30, #-132]
-    ldr w10, [x28, #108]
-    str w10, [x30, #-128]
-    ldr w10, [x28, #124]
-    str w10, [x30, #-124]
-    ldr w10, [x28, #96]
-    str w10, [x30, #-120]
-    ldr w10, [x28, #128]
-    str w10, [x30, #-116]
-    ldr w10, [x28, #100]
-    str w10, [x30, #-112]
-    ldr w10, [x28, #132]
-    str w10, [x30, #-108]
-    ldr w10, [x29, #80]
-    str w10, [x30, #-104]
-    ldr w10, [x29, #96]
-    str w10, [x30, #-100]
-    ldr w10, [x28, #136]
-    str w10, [x30, #-96]
-    ldr w10, [x28, #144]
-    str w10, [x30, #-92]
-    ldr w10, [x28, #140]
-    str w10, [x30, #-88]
-    ldr w10, [x28, #148]
-    str w10, [x30, #-84]
-    ldr w10, [x29, #32]
-    str w10, [x30, #-80]
-    ldr w10, [x29, #864]
-    str w10, [x30, #-76]
-    ldr w10, [x29, #64]
-    str w10, [x30, #-72]
-    ldr w10, [x29, #928]
-    str w10, [x30, #-68]
-    ldr w10, [x29, #944]
-    str w10, [x30, #-64]
-    ldr w10, [x29, #960]
-    str w10, [x30, #-60]
-    ldr w10, [x29, #976]
-    str w10, [x30, #-56]
-    ldr w10, [x29, #992]
-    str w10, [x30, #-52]
-    ldr w10, [x29, #112]
-    str w10, [x30, #-48]
-    ldr w10, [x29, #128]
-    str w10, [x30, #-44]
-    ldr w10, [x29, #144]
-    str w10, [x30, #-40]
-    ldr w10, [x29, #160]
-    str w10, [x30, #-36]
-    ldr w10, [x29, #176]
-    str w10, [x30, #-32]
-    ldr w10, [x29, #512]
-    str w10, [x30, #-28]
-    ldr w10, [x29, #192]
-    str w10, [x30, #-24]
-    ldr w10, [x29, #208]
-    str w10, [x30, #-20]
-    ldr w10, [x29, #304]
-    str w10, [x30, #-16]
-    ldr w10, [x29, #320]
-    str w10, [x30, #-12]
-    ldr w10, [x29, #368]
-    str w10, [x30, #-8]
-    ldr w10, [x29, #384]
-    str w10, [x30, #-4]
+    add x30, x0, #416
+    str x30, [sp, #392]
+    adr x9, .Lhybrid_scalar_constants
+    ldp q24, q25, [x9, #0]
+    stp q24, q25, [sp, #0]
+    ldp q24, q25, [x9, #32]
+    stp q24, q25, [sp, #32]
+    ldp q24, q25, [x9, #64]
+    stp q24, q25, [sp, #64]
+    ldp q24, q25, [x9, #96]
+    stp q24, q25, [sp, #96]
+    ldp q24, q25, [x9, #128]
+    stp q24, q25, [sp, #128]
+    ldp q24, q25, [x9, #160]
+    stp q24, q25, [sp, #160]
+    ldp q24, q25, [x9, #192]
+    stp q24, q25, [sp, #192]
+    ldp q24, q25, [x9, #224]
+    stp q24, q25, [sp, #224]
     add w10, w1, w2
     add w11, w10, w2
     add w12, w11, w2
@@ -9171,7 +8838,7 @@ sha256d_h13_chunk_aarch64:
     add x29, x29, #256
     bl .Lblk_sha256d_h13_chunk_aarch64
     sub x29, x29, #256
-    add x30, sp, #672
+    ldr x30, [sp, #392]
     ror w25, w17, #7
     eor w25, w25, w17, ror #18
     add v6.4s, v6.4s, v24.4s
@@ -12878,7 +12545,7 @@ sha256d_h13_chunk_aarch64:
     add w0, w0, w26
     add v0.4s, v0.4s, v31.4s
     bl .Lblk_sha256d_h13_chunk_aarch64
-    add x30, sp, #672
+    ldr x30, [sp, #392]
     ror w25, w17, #7
     eor w25, w25, w17, ror #18
     shl v25.4s, v3.4s, #26
@@ -14848,7 +14515,7 @@ sha256d_h13_chunk_aarch64:
     add x29, x29, #256
     bl .Lblk_sha256d_h13_chunk_aarch64
     sub x29, x29, #256
-    add x30, sp, #672
+    ldr x30, [sp, #392]
     ldr w25, [sp, #344]
     cbnz w25, .Lpost1_sha256d_h13_chunk_aarch64
     ror w25, w17, #7
@@ -16721,5 +16388,71 @@ sha256d_h13_chunk_aarch64:
     .word 0xa4506ceb, 0xa4506ceb, 0xa4506ceb, 0xa4506ceb
     .word 0xbef9a3f7, 0xbef9a3f7, 0xbef9a3f7, 0xbef9a3f7
     .word 0xc67178f2, 0xc67178f2, 0xc67178f2, 0xc67178f2
+
+.align 4
+.Lhybrid_scalar_constants:
+    .word 0x27b70a85
+    .word 0x2e1b2138
+    .word 0x4d2c6dfc
+    .word 0x53380d13
+    .word 0x650a7354
+    .word 0x766a0abb
+    .word 0x81c2c92e
+    .word 0x92722c85
+    .word 0xa2bfe8a1
+    .word 0xa81a664b
+    .word 0xc24b8b70
+    .word 0xc76c51a3
+    .word 0xd192e819
+    .word 0xd6990624
+    .word 0xf40e3585
+    .word 0x106aa070
+    .word 0x19a4c116
+    .word 0x1e376c08
+    .word 0x2748774c
+    .word 0x34b0bcb5
+    .word 0x391c0cb3
+    .word 0x4ed8aa4a
+    .word 0x5b9cca4f
+    .word 0x682e6ff3
+    .word 0x748f82ee
+    .word 0x78a5636f
+    .word 0x84c87814
+    .word 0x8cc70208
+    .word 0x90befffa
+    .word 0xa4506ceb
+    .word 0xbef9a3f7
+    .word 0xc67178f2
+    .word 0x90bb1e3c
+    .word 0x50c6645b
+    .word 0x3ac42e24
+    .word 0x3956c25b
+    .word 0x59f111f1
+    .word 0x923f82a4
+    .word 0xab1c5ed5
+    .word 0x5807aa98
+    .word 0x12835b01
+    .word 0x243185be
+    .word 0x550c7dc3
+    .word 0x72be5d74
+    .word 0x80deb1fe
+    .word 0x9bdc06a7
+    .word 0xc19bf274
+    .word 0xe49b69c1
+    .word 0x0fc19dc6
+    .word 0x240ca1cc
+    .word 0x2de92c6f
+    .word 0x4a7484aa
+    .word 0x5cb0aadc
+    .word 0x183e5152
+    .word 0xa831c66d
+    .word 0xb00327c8
+    .word 0xbf597fc7
+    .word 0xc6e00bf3
+    .word 0xd5a79147
+    .word 0x14292a67
+    .word 0x00400022
+    .word 0x070a6373
+    .word 0, 0
 
 .section .note.GNU-stack,"",%progbits
