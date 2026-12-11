@@ -1514,3 +1514,135 @@ Pairing the table-base restores raised one-thread cost from 704.86 to 707.54 cyc
 The byte-32 layout shortened the hybrid symbol by 16 bytes. It led the 36-million-nonce medians by 0.007 cycles/hash and 419 H/s, with gains in two of five paired one-thread trials and three of five paired four-thread trials. In the 48-million-nonce repeat, the deployed kernel measured 704.434 cycles/hash and 11,227,519 H/s. The byte-32 layout measured 704.441 cycles/hash and 11,225,015 H/s. It won three of six paired one-thread trials and two of four paired four-thread trials with valid samples. The deployed kernel won both medians in the final repeat and was selected for the Pi and test-harness.
 
 The rpi4-4gb package regenerated the assembly and prepared-table initializer and reproduced the installed library byte for byte. All 48 Python harness tests and the applicable native tests passed, and systemd verified both staged units. After testing, lottery-miner.service loaded the verified library. The status.json file reported pool_connected=true, pool_authorized=true, and 11,091,583 H/s on four workers at 77.5 seconds of uptime.
+
+## 2026-12-10 nineteenth round
+
+Step A had already landed in `6ff2f55` on `test-harness`. The Pi 4 reported 3,938,004 kB of usable RAM. The deployed 13-way library from `dafcb23` matched the rebuild byte for byte. The earlier LotteryPi benchmarks, the cpuminer comparison, and the agy wider-kernel measurements informed the choice to retain the 8 NEON plus 5 scalar lane split.
+
+GCC 14.2.0 built the candidates. The sweeps checked for benchmark processes and agy jobs, took the shared benchmark lock, and paused the live service. The performance governor held the A72 at 2.0 GHz. One-thread runs used core 3 and four-thread runs used all cores. `perf stat` measured core cycles and retired instructions. IPC divides instructions by cycles. Samples outside 98–102% of the nominal cycle budget, more than 2 MHz from 2.0 GHz, or showing current throttle flags were excluded. Historical throttle flags were already set.
+
+All 32 timed candidates passed `test_sha256d` for the scalar, NEON, and hybrid backends. The Pi 4 skipped the ARM SHA2 extension case. Screening used 12 million nonces per run. Retries used 24 or 48 million nonces. The finalist and reference ran in three interleaved 36-million-nonce trials, followed by five interleaved 48-million-nonce trials.
+
+### Initial table prototypes
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Inline, all-direct, compact and padded table prototypes (4) | — | — | — / — | Rejected during generation |
+| Shared table prefix prototypes (2) | — | — | — / — | Rejected by `test_sha256d` |
+| Revised inline table prototype | — | — | — / — | Rejected by `test_sha256d` |
+| Revised compact frame prototype | — | — | — / — | Rejected during generation |
+
+The first shared-table builds omitted scalar round constants still read by the inline first hash. An intermediate inline build also redirected initialization stores into the read-only table. The timed builds retained the shared stack constants where needed and redirected only the intended scalar loads.
+
+### Paired NEON constant loads
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel (`dafcb23`) | 704.82 | 11,148,386 | 2.667 / 2.657 | Reference |
+| Pair early first-hash NEON constants from rounds 4, 7, 9, 11 and 13 | 708.56 | 11,139,160 | 2.651 / 2.652 | Rejected |
+| Pair early first-hash NEON constants from rounds 5, 8, 10 and 12 | 707.53 | 11,189,724 | 2.655 / 2.656 | Rejected |
+| Pair first-hash constants from rounds 4, 7, 9, 11, 13 and 16 | 707.72 | — | 2.654 / — | Rejected |
+| Pair second-hash digest constants from rounds 1, 4 and 6 | 708.53 | 11,169,579 | 2.652 / 2.651 | Rejected |
+| Pair second-hash digest constants from rounds 2 and 5 | 707.25 | 11,192,252 | 2.657 / 2.656 | Rejected |
+| Pair second-hash expansion constants from rounds 25 and 27 in q22 | 706.96 | 11,196,679 | 2.658 / 2.657 | Rejected |
+| Pair second-hash expansion constants from rounds 26 and 28 in q22 | 707.37 | 11,189,694 | 2.656 / 2.657 | Rejected |
+| Pair second-hash expansion constants from rounds 25 and 27 in q23 | 707.20 | 11,190,635 | 2.657 / 2.657 | Rejected |
+| Pair early constants in both hashes | 711.38 | 11,121,974 | 2.640 / 2.639 | Rejected |
+| Pair early constants in both hashes with alternate starting rounds | 709.28 | — | 2.648 / — | Rejected |
+| Pair second-hash digest and expansion constants | 708.41 | 11,121,419 | 2.652 / 2.651 | Rejected |
+| Pair early and expansion constants in both hashes | 713.45 | 11,070,280 | 2.632 / 2.631 | Rejected |
+
+Samples excluded by the clock, throttle, or cycle budget checks (2).
+
+### Cortex-A72 instruction grouping
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel (`dafcb23`) | 704.91 | 11,226,640 | 2.666 / 2.666 | Reference |
+| Dispatch limits in the shared block (weight 1) | 718.16 | 11,013,926 | 2.617 / 2.616 | Rejected |
+| Dispatch limits in the shared block (weight 2) | 718.10 | — | 2.617 / — | Rejected |
+| Issue limits in the shared block (weight 1) | 717.65 | 10,998,288 | 2.619 / 2.618 | Rejected |
+| Issue limits in the shared block (weight 2) | 717.43 | 11,023,208 | 2.620 / 2.618 | Rejected |
+| Load and store issue limits in the shared block (weight 2) | 715.16 | 11,065,437 | 2.628 / 2.627 | Rejected |
+| Vector shift limits in the shared block (weight 2) | 718.15 | 10,994,968 | 2.617 / 2.608 | Rejected |
+| Dispatch limits in the first inline block (weight 1) | 726.28 | 10,901,348 | 2.588 / 2.588 | Rejected |
+| Issue limits in the first inline block (weight 1) | 726.62 | 10,848,017 | 2.587 / 2.576 | Rejected |
+| Dispatch limits in the second inline block (weight 1) | 715.31 | 11,016,537 | 2.627 / 2.627 | Rejected |
+| Issue limits in the second inline block (weight 1) | 715.94 | 11,053,123 | 2.625 / 2.624 | Rejected |
+| Dispatch limits in the shared and inline blocks (weight 1) | 746.20 | 10,561,397 | 2.519 / 2.518 | Rejected |
+| Issue limits in the shared and inline blocks (weight 1) | 748.06 | — | 2.512 / — | Rejected |
+| Dispatch limits in the filter tail (weight 1) | 706.73 | 11,186,911 | 2.659 / 2.659 | Rejected |
+| Issue limits in the filter tail (weight 1) | 708.55 | — | 2.652 / — | Rejected |
+
+Samples excluded by the clock, throttle, or cycle budget checks (4).
+
+### Read-only scalar constant tables
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel (`dafcb23`) | 704.86 | 11,224,403 | 2.666 / 2.666 | Reference |
+| Load shared-round scalar constants from the vector table prefix | 706.27 | 11,208,849 | 2.662 / 2.662 | Rejected |
+| Load all fixed scalar constants directly | 705.98 | 11,211,581 | 2.663 / 2.662 | Rejected |
+| Load all fixed scalar constants directly and add padding after the second shared call | 706.67 | 11,206,517 | 2.660 / 2.662 | Rejected |
+| Align the shared vector tables to 64 bytes and load the scalar prefix directly | 706.00 | 11,186,208 | 2.663 / 2.662 | Rejected |
+
+### Corrected inline table loads
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel (`dafcb23`) | 705.07 | 11,219,576 | 2.666 / 2.665 | Reference |
+| Load inline scalar constants directly from the read-only table | 705.10 | 11,206,026 | 2.665 / 2.657 | Kept |
+
+### Compacted stack frame
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel (`dafcb23`) | 704.99 | 11,200,411 | 2.666 / 2.665 | Reference |
+| Load all fixed scalar constants directly and shrink the stack frame | 705.93 | 11,145,903 | 2.663 / 2.662 | Rejected |
+
+Samples excluded by the clock, throttle, or cycle budget checks (1).
+
+### Four-thread retry
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel (`dafcb23`) | — | 11,230,396 | — / 2.666 | Reference |
+| Dispatch limits in the shared block (weight 2) | — | 11,015,788 | — / 2.617 | Rejected |
+| Issue limits in the shared and inline blocks (weight 1) | — | 10,577,872 | — / 2.512 | Rejected |
+| Issue limits in the filter tail (weight 1) | — | 11,125,362 | — / 2.651 | Rejected |
+
+Samples excluded by the clock, throttle, or cycle budget checks (2).
+
+### Four-thread retry for corrected table builds
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Pair first-hash constants from rounds 4, 7, 9, 11, 13 and 16 | — | 11,174,815 | — / 2.654 | Rejected |
+| Pair early constants in both hashes with alternate starting rounds | — | 11,159,604 | — / 2.649 | Rejected |
+| Deployed 13-way kernel (`dafcb23`) | — | 11,230,575 | — / 2.667 | Reference |
+
+Samples excluded by the clock, throttle, or cycle budget checks (2).
+
+### 36-million-nonce paired trials
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel (`dafcb23`) | 704.67 | 11,219,214 | 2.667 / 2.667 | Reference |
+| Load inline scalar constants directly from the read-only table | 704.47 | 11,227,937 | 2.668 / 2.667 | Kept |
+
+### 48-million-nonce paired confirmation
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel (`dafcb23`) | 704.48 | 11,207,865 | 2.668 / 2.667 | Reference |
+| Load inline scalar constants directly from the read-only table | 704.41 | 11,232,724 | 2.668 / 2.667 | Kept |
+
+Samples excluded by the clock, throttle, or cycle budget checks (1).
+
+The best additional NEON pairing measured 706.96 cycles/hash against 704.82 for its reference. Grouping instructions by the tested dispatch or issue limits increased cycles per hash in every region. The fastest build that moved all fixed scalar constants off the stack measured 705.93 cycles/hash. Keeping the shared block's 24 scalar constants on the stack and loading the inline constants directly reduced the entry copy from 256 to 96 bytes and the hybrid symbol from 45,624 to 45,560 bytes.
+
+The inline-table kernel won both sets of interleaved medians. In the 48-million-nonce confirmation, it reduced one-thread cost from 704.477 to 704.414 cycles/hash and raised four-thread throughput from 11,207,865 to 11,232,724 H/s. The median four-thread PMU cost fell from 704.710 to 704.544 core-cycles per hash. The candidate won four of five paired one-thread trials and three of four paired four-thread trials with valid samples.
+
+Commits `51c1cd0` on `codex-wider` and `335612e` on `test-harness` carry the selected kernel. The `rpi4-4gb` package regenerated the timed assembly and rebuilt the benchmarked library byte for byte. All 48 Python harness tests and the applicable native tests passed. Systemd verified the staged miner and LED units.
+
+After restart, lottery-miner.service loaded the verified library. The status.json file reported pool_connected=true, pool_authorized=true, and 11,056,273 H/s on four workers at 36.2 seconds of uptime.
