@@ -1387,3 +1387,130 @@ The deployed reference measured 704.53 cycles/hash and 11,228,799 H/s in the 36-
 The four-thread retry recovered the missing measurement for the copy-table candidate. Both prepared-table variants trailed the reference in wall-clock throughput during that retry. The selected kernel still used fewer four-thread PMU core-cycles per hash, at 704.60 against 704.65. Across the repeat and retry, four-thread medians were 11,231,420 H/s for the selected kernel and 11,230,787 H/s for the reference.
 
 Commits `8675ad3` on `codex-wider` and `dafcb23` on `test-harness` carry the selected kernel. The `rpi4-4gb` package regenerated the assembly and job-table initializer and rebuilt the timed binary byte for byte. All 48 Python harness tests and the native suite passed, and systemd verified both staged service units. The restarted miner loaded that binary and reported `pool_connected=true`, `pool_authorized=true`, and 11,051,875 H/s on four workers at 48.4 seconds of uptime.
+
+## 2026-12-10 eighteenth round
+
+The 13-way kernel from `dafcb23` served as the reference. Step A had already been deployed through `6ff2f55` on `test-harness`. The Raspberry Pi 4 reported 3,938,004 kB of usable RAM, and the rebuilt reference library matched the installed binary byte for byte. Prior LotteryPi, cpuminer and agy wider-kernel results guided this round toward the existing lane split and the placement of shared rounds and table loads.
+
+GCC 14.2.0 built the candidates. Each sweep checked for competing benchmarks and agy jobs, held the shared benchmark lock, and paused the miner during measurements. One-thread tests used core 3, four-thread tests used all cores, and the performance governor held 2.0 GHz. `perf stat` measured cycles and retired instructions. IPC is retired instructions divided by cycles. The sweeps excluded samples outside 98–102% of the nominal CPU cycle budget, more than 2 MHz from 2.0 GHz, or with current throttle flags. Historical throttle flags were already set.
+
+All 34 timed configurations passed `test_sha256d` for the scalar, NEON and hybrid backends. The Pi 4 skipped the SHA2-extension case. Screening used 12 million nonces per run. The four-thread retry used 24 million nonces. Confirmation reports medians of three 24-million-nonce runs per thread count. The first repeat reports medians of five 36-million-nonce runs. The second repeat alternated the reference and the byte-32 variant across six 48-million-nonce trials.
+
+### Rejected before timing
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Reserve a scalar register for the prepared-table pointer, including adjusted setup and padding variants (6) | — | — | — / — | Rejected by `test_sha256d` |
+| Reserve a scalar register for the phase, digest index, or both (3) | — | — | — / — | Rejected by `test_sha256d` |
+| Reserve a scalar register for the top-word filter, including combined phase control (3) | — | — | — / — | Rejected by `test_sha256d` |
+| Initial paired nonce stores and initial paired-index arithmetic (2) | — | — | — / — | Rejected by the assembler |
+
+The register-reservation variants conflicted with scalar message word W[10]. The assembler rejected stack offsets in the paired nonce stores and an immediate in the paired-index arithmetic.
+
+### Scalar filter, code placement, table restores and scheduling
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel (`dafcb23`) | 704.86 | 11,205,768 | 2.666 / 2.665 | Kept |
+| Pre-add scalar d+h for rounds 57–60 | 705.33 | 11,168,435 | 2.665 / 2.664 | Rejected |
+| Pre-add scalar d+h and add Choose earlier | 705.34 | 11,185,047 | 2.665 / 2.664 | Rejected |
+| Pre-add scalar d+h and accumulate W+K, Choose and Sigma1 directly into d | 705.32 | — | 2.665 / — | Rejected |
+| Start shared rounds at byte 0 of a cache line | 704.84 | 11,225,475 | 2.666 / 2.665 | Rejected |
+| Start shared rounds at byte 16 of a cache line | 705.42 | 11,180,907 | 2.664 / 2.666 | Rejected |
+| Start shared rounds at byte 32 of a cache line | 704.86 | 11,226,899 | 2.666 / 2.666 | Rejected |
+| Start shared rounds at byte 56 of a cache line | 705.13 | 11,225,137 | 2.665 / 2.666 | Rejected |
+| Start the hybrid pass 16 bytes into a cache line | 704.87 | 11,207,218 | 2.666 / 2.665 | Rejected |
+| Start the hybrid pass 32 bytes into a cache line | 705.14 | 11,206,552 | 2.665 / 2.665 | Rejected |
+| Restore both table bases with one pair load after offset calls | 707.54 | — | 2.656 / — | Rejected |
+| Restore both table bases with one pair load after every call | 707.60 | 11,178,544 | 2.656 / 2.655 | Rejected |
+| Restore both table bases with one pair load, vector base first | 707.98 | 11,171,086 | 2.654 / 2.654 | Rejected |
+| Start the first vector-base adjustment earlier and restore both bases | 707.80 | 11,187,453 | 2.655 / 2.656 | Rejected |
+| Pair the table-base restores and preserve their original instruction positions | 704.87 | 11,226,853 | 2.666 / 2.666 | Rejected |
+| Store the macro-batch index and limit in paired 64-bit stack slots | 705.88 | 11,205,425 | 2.662 / 2.662 | Rejected |
+| Load the paired index and limit before saving the scalar digest | 708.04 | 11,135,486 | 2.654 / 2.653 | Rejected |
+| Favor earlier shared-round loads within a four-instruction window | 707.20 | 11,176,120 | 2.658 / 2.659 | Rejected |
+| Favor earlier shared-round loads within an eight-instruction window | 708.30 | 11,168,348 | 2.653 / 2.652 | Rejected |
+| Alternate shared-round pipe classes within a four-instruction window | 716.00 | 11,035,447 | 2.625 / 2.624 | Rejected |
+| Alternate shared-round pipe classes within an eight-instruction window | 715.95 | 11,043,495 | 2.625 / 2.624 | Rejected |
+| Favor shared-round dependencies on the critical path | 707.79 | 11,186,098 | 2.655 / 2.657 | Rejected |
+| Favor ready shared-round instructions with more producer spacing | 721.26 | 10,960,641 | 2.606 / 2.605 | Rejected |
+| Favor more producer spacing in a wider shared-round window | 719.34 | — | 2.613 / — | Rejected |
+
+Excluded samples totaled 4.
+
+### Biased vector table base
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel (`dafcb23`) | 704.83 | 11,223,903 | 2.666 / 2.666 | Kept |
+| Bias the vector table base and restore both bases after the second call | 709.88 | 11,139,055 | 2.647 / 2.646 | Rejected |
+| Bias the vector table base and preserve the first and third call layouts | 706.10 | 11,148,583 | 2.662 / 2.661 | Rejected |
+| Bias the vector table base and restore both bases after every call | 707.26 | — | 2.657 / — | Rejected |
+| Bias the vector table base and restore the bases separately | 709.88 | 11,151,537 | 2.647 / 2.647 | Rejected |
+
+Excluded samples totaled 1.
+
+### Cache-line placement
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel (`dafcb23`) | 704.83 | 11,208,371 | 2.666 / 2.666 | Kept |
+| Start shared rounds at byte 8 of a cache line | 704.84 | 10,894,716 | 2.666 / 2.599 | Rejected |
+| Start shared rounds at byte 24 of a cache line | 705.55 | 11,224,647 | 2.664 / 2.666 | Rejected |
+| Start shared rounds at byte 40 of a cache line | 704.83 | 11,225,763 | 2.666 / 2.666 | Rejected |
+| Start shared rounds at byte 52 of a cache line | 704.86 | 11,225,492 | 2.666 / 2.666 | Rejected |
+| Start shared rounds at byte 60 of a cache line | 704.85 | 11,230,491 | 2.666 / 2.666 | Rejected |
+| Start shared rounds at byte 0 and align phase-1 entry to 16 bytes | 704.86 | 11,219,454 | 2.666 / 2.665 | Rejected |
+| Start shared rounds at byte 32 and align phase-1 tail to 16 bytes | 704.85 | 11,207,307 | 2.666 / 2.666 | Rejected |
+
+Excluded samples totaled 0.
+
+### Four-thread retry
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel (`dafcb23`) | — | 11,228,413 | — / 2.667 | Kept |
+| Pre-add scalar d+h and accumulate W+K, Choose and Sigma1 directly into d | — | 11,221,123 | — / 2.665 | Rejected |
+| Restore both table bases with one pair load after offset calls | — | 11,189,289 | — / 2.656 | Rejected |
+| Favor more producer spacing in a wider shared-round window | — | 11,004,337 | — / 2.614 | Rejected |
+| Bias the vector table base and restore both bases after every call | — | 11,105,006 | — / 2.656 | Rejected |
+
+Excluded samples totaled 0.
+
+### Confirmation
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel (`dafcb23`) | 704.56 | 11,223,382 | 2.667 / 2.665 | Kept |
+| Start shared rounds at byte 0 of a cache line | 704.57 | 11,231,823 | 2.667 / 2.667 | Rejected |
+| Start shared rounds at byte 32 of a cache line | 704.58 | 11,232,196 | 2.667 / 2.667 | Rejected |
+| Start shared rounds at byte 40 of a cache line | 704.57 | 11,231,481 | 2.667 / 2.667 | Rejected |
+| Start shared rounds at byte 60 of a cache line | 704.86 | 11,231,261 | 2.666 / 2.667 | Rejected |
+| Pair the table-base restores and preserve their original instruction positions | 704.56 | 11,226,111 | 2.667 / 2.666 | Rejected |
+
+Excluded samples totaled 0.
+
+### 36-million-nonce repeat
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel (`dafcb23`) | 704.49 | 11,229,748 | 2.668 / 2.667 | Kept |
+| Start shared rounds at byte 0 of a cache line | 704.63 | 11,229,601 | 2.667 / 2.667 | Rejected |
+| Start shared rounds at byte 32 of a cache line | 704.48 | 11,230,167 | 2.668 / 2.667 | Rejected |
+
+Excluded samples totaled 0.
+
+### 48-million-nonce paired repeat
+
+| Candidate | 1T cycles/hash | 4T H/s | IPC (1T / 4T) | Decision |
+| --- | ---: | ---: | ---: | --- |
+| Deployed 13-way kernel (`dafcb23`) | 704.43 | 11,227,519 | 2.668 / 2.667 | Kept |
+| Start shared rounds at byte 32 of a cache line | 704.44 | 11,225,015 | 2.668 / 2.667 | Rejected |
+
+Excluded samples totaled 2.
+
+Pairing the table-base restores raised one-thread cost from 704.86 to 707.54 cycles/hash in screening. Preserving the surrounding instruction positions with padding brought it back to 704.87. The shared-round scheduling variants all increased cycle cost. The two pipe-class windows generated identical libraries.
+
+The byte-32 layout shortened the hybrid symbol by 16 bytes. It led the 36-million-nonce medians by 0.007 cycles/hash and 419 H/s, with gains in two of five paired one-thread trials and three of five paired four-thread trials. In the 48-million-nonce repeat, the deployed kernel measured 704.434 cycles/hash and 11,227,519 H/s. The byte-32 layout measured 704.441 cycles/hash and 11,225,015 H/s. It won three of six paired one-thread trials and two of four paired four-thread trials with valid samples. The deployed kernel won both medians in the final repeat and was selected for the Pi and test-harness.
+
+The rpi4-4gb package regenerated the assembly and prepared-table initializer and reproduced the installed library byte for byte. All 48 Python harness tests and the applicable native tests passed, and systemd verified both staged units. After testing, lottery-miner.service loaded the verified library. The status.json file reported pool_connected=true, pool_authorized=true, and 11,091,583 H/s on four workers at 77.5 seconds of uptime.
