@@ -881,6 +881,137 @@ static void check_multi_hit_and_abort(int impl, const uint8_t genesis[80],
     require(done < huge_count && hit_count == 0, impl, "concurrent abort exits early");
 }
 
+/*
+ * Differential test against the scalar reference over randomized 80-byte
+ * headers, targets, nonce boundaries, strides, and multi-hit / threaded scans.
+ */
+static void check_randomized_differential(int impl)
+{
+    static const uint32_t strides[] = { 1, 2, 3, 4, 7 };
+    static const uint32_t counts[] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 15, 16, 17, 25, 33, 47, 64 };
+    uint32_t rng = UINT32_C(0x243f6a88);
+
+    for (unsigned trial = 0; trial < 32; ++trial) {
+        uint8_t header[80], tail[16];
+        uint32_t midstate[8];
+        for (unsigned i = 0; i < sizeof(header); ++i)
+            header[i] = (uint8_t)test_xorshift32(&rng);
+        sha256d_midstate_from_header(header, midstate, tail);
+
+        uint32_t start;
+        if (trial == 0)
+            start = UINT32_C(0xFFFFFFE0);
+        else if (trial == 1)
+            start = UINT32_C(0xFFFFFFFF);
+        else if (trial == 2)
+            start = UINT32_C(0);
+        else if (trial == 3)
+            start = UINT32_C(0x7FFFFFFD);
+        else
+            start = test_xorshift32(&rng);
+
+        uint32_t stride = strides[trial % (sizeof(strides) / sizeof(*strides))];
+        uint32_t count = counts[trial % (sizeof(counts) / sizeof(*counts))];
+
+        /* Compute reference digests with scalar hash_impl and rank them. */
+        uint8_t ref_digests[64][32];
+        uint32_t order[64];
+        for (uint32_t i = 0; i < count; ++i) {
+            hash_with_nonce(SHA256D_IMPL_SCALAR, header, start + i * stride, ref_digests[i]);
+            order[i] = i;
+        }
+        for (uint32_t i = 1; i < count; ++i) {
+            uint32_t key = order[i];
+            uint32_t j = i;
+            while (j > 0) {
+                uint8_t cmp_target[32];
+                target_from_digest(ref_digests[order[j - 1]], cmp_target);
+                if (!digest_meets_target(ref_digests[key], cmp_target))
+                    break;
+                order[j] = order[j - 1];
+                --j;
+            }
+            order[j] = key;
+        }
+
+        /* Case A: exact target matching the k-th smallest digest (1..min(4, count) hits). */
+        uint32_t pick = (count >= 4) ? (trial % 4) : (count - 1);
+        uint8_t target[32];
+        target_from_digest(ref_digests[order[pick]], target);
+
+        uint32_t ref_nonce = 0, got_nonce = 0;
+        uint8_t ref_hash[32], got_hash[32];
+        memset(ref_hash, 0xaa, sizeof(ref_hash));
+        memset(got_hash, 0x55, sizeof(got_hash));
+
+        uint64_t ref_done = sha256d_scan(midstate, tail, start, count, stride,
+                                         target, SHA256D_IMPL_SCALAR, &ref_nonce, ref_hash);
+        uint64_t got_done = sha256d_scan(midstate, tail, start, count, stride,
+                                         target, impl, &got_nonce, got_hash);
+        require(ref_done > 0 && got_done > 0 && got_done <= count &&
+                got_nonce == ref_nonce && memcmp(got_hash, ref_hash, 32) == 0,
+                impl, "randomized differential single-hit scan agrees with scalar");
+
+        /* Case B: 1 ULP below minimum digest -> guaranteed miss with top-word false positive. */
+        uint8_t miss_target[32];
+        target_from_digest(ref_digests[order[0]], miss_target);
+        decrement_be32(miss_target);
+        memset(got_hash, 0x77, sizeof(got_hash));
+        got_done = sha256d_scan(midstate, tail, start, count, stride,
+                                miss_target, impl, &got_nonce, got_hash);
+        require(got_done == count && got_nonce == UINT32_MAX && got_hash[0] == 0x77,
+                impl, "randomized differential top-word false positive rejected");
+
+        /* Case C: multi-hit threaded scan (1 and 4 threads) agrees on every hit and digest. */
+        if (stride == 1) {
+            sha256d_hit_t ref_hits[64], got_hits[64];
+            uint32_t ref_n = 0, got_n = 0;
+            uint64_t r_done = sha256d_scan_threaded_multi(midstate, tail, start, count,
+                                                          target, SHA256D_IMPL_SCALAR, 1, NULL,
+                                                          ref_hits, 64, &ref_n);
+            for (int nt = 1; nt <= 4; nt += 3) {
+                uint64_t g_done = sha256d_scan_threaded_multi(midstate, tail, start, count,
+                                                              target, impl, nt, NULL,
+                                                              got_hits, 64, &got_n);
+                require(g_done == r_done && got_n == ref_n,
+                        impl, "randomized differential multi-hit count agrees with scalar");
+                for (uint32_t h = 0; h < ref_n; ++h) {
+                    require(got_hits[h].nonce == ref_hits[h].nonce &&
+                            memcmp(got_hits[h].hash, ref_hits[h].hash, 32) == 0,
+                            impl, "randomized differential multi-hit nonce/digest agree with scalar");
+                }
+            }
+        }
+    }
+}
+
+#if !defined(_WIN32)
+static void set_env_var(const char *name, const char *val)
+{
+    if (val != NULL)
+        setenv(name, val, 1);
+    else
+        unsetenv(name);
+}
+#endif
+
+static void run_impl_suite(int impl, const uint8_t header[80], const uint8_t expected[32],
+                           const uint8_t alt_header[80], const uint8_t blk125552[80],
+                           const uint8_t blk125552_exp[32])
+{
+    check_hashes(impl, header);
+    check_scans(impl, header, expected);
+    check_historical_block(impl, blk125552, blk125552_exp, block_125552_nonce);
+    check_group_rescan_all_hits(impl, header);
+    check_scan_vectors_for_header(impl, header);
+    check_scan_vectors_for_header(impl, alt_header);
+    check_consecutive_nonce_scans(impl, header, 1);
+    check_consecutive_nonce_scans(impl, alt_header, 0);
+    check_multi_hit_and_abort(impl, header, expected, blk125552, blk125552_exp);
+    check_random_headers_and_tails(impl);
+    check_randomized_differential(impl);
+}
+
 int main(void)
 {
     int has_neon = sha256d_impl_available(SHA256D_IMPL_NEON);
@@ -909,16 +1040,25 @@ int main(void)
             check_hash(impl, header, sizeof(header), genesis_digest);
             continue;
         }
-        check_hashes(impl, header);
-        check_scans(impl, header, expected);
-        check_historical_block(impl, blk125552, blk125552_exp, block_125552_nonce);
-        check_group_rescan_all_hits(impl, header);
-        check_scan_vectors_for_header(impl, header);
-        check_scan_vectors_for_header(impl, alt_header);
-        check_consecutive_nonce_scans(impl, header, 1);
-        check_consecutive_nonce_scans(impl, alt_header, 0);
-        check_multi_hit_and_abort(impl, header, expected, blk125552, blk125552_exp);
-        check_random_headers_and_tails(impl);
+        run_impl_suite(impl, header, expected, alt_header, blk125552, blk125552_exp);
+#if !defined(_WIN32) && defined(__aarch64__)
+        if (impl == SHA256D_IMPL_ARMV8_CRYPTO) {
+            static const char *const variants[] = {
+                "baseline", "2way", "3way", "4way",
+                "2way-early", "3way-early", "4way-early",
+            };
+            const char *saved_env = getenv("SHA256D_CRYPTO_VARIANT");
+            char saved_copy[64] = {0};
+            if (saved_env != NULL)
+                snprintf(saved_copy, sizeof(saved_copy), "%s", saved_env);
+            for (size_t vi = 0; vi < sizeof(variants) / sizeof(*variants); ++vi) {
+                set_env_var("SHA256D_CRYPTO_VARIANT", variants[vi]);
+                run_impl_suite(impl, header, expected, alt_header, blk125552, blk125552_exp);
+                printf("crypto[%s]: passed\n", variants[vi]);
+            }
+            set_env_var("SHA256D_CRYPTO_VARIANT", saved_env != NULL ? saved_copy : NULL);
+        }
+#endif
         printf("%s: passed\n", sha256d_impl_name(impl));
     }
     check_cross_impl_ranges(header, alt_header, has_neon, has_crypto);

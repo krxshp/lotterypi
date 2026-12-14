@@ -134,50 +134,63 @@ static double monotonic_seconds(void)
 #endif
 }
 
-static int bench(int impl, int threads, uint32_t count, const uint32_t midstate[8],
-                 const uint8_t tail[16])
+static double bench_rate(int impl, int threads, uint32_t count, const uint32_t midstate[8],
+                         const uint8_t tail[16], const char *label)
 {
     uint8_t target[32] = {0}, hash[32];
     uint32_t nonce;
     double start = monotonic_seconds();
     if (start < 0.0) {
         fprintf(stderr, "monotonic clock unavailable\n");
-        return 0;
+        return -1.0;
     }
     uint64_t done = sha256d_scan_threaded(midstate, tail, 0, count, target, impl,
                                           threads, &nonce, hash);
     double end = monotonic_seconds();
     if (end < 0.0) {
         fprintf(stderr, "monotonic clock unavailable\n");
-        return 0;
+        return -1.0;
     }
     double elapsed = end - start;
     if (done != count || nonce != UINT32_MAX || elapsed <= 0) {
-        fprintf(stderr, "%s (%d threads): invalid benchmark run\n", sha256d_impl_name(impl), threads);
-        return 0;
+        fprintf(stderr, "%s (%d threads): invalid benchmark run\n", label, threads);
+        return -1.0;
     }
-    printf("%11s  %d %s  %10.0f H/s  (%" PRIu64 " hashes in %.3f s)\n",
-           sha256d_impl_name(impl), threads, threads == 1 ? "thread " : "threads",
-           (double)done / elapsed, done, elapsed);
-    return 1;
+    double rate = (double)done / elapsed;
+    printf("%18s  %d %s  %10.0f H/s  (%6.3f MH/s, %" PRIu64 " hashes in %.3f s)\n",
+           label, threads, threads == 1 ? "thread " : "threads",
+           rate, rate * 1e-6, done, elapsed);
+    return rate;
+}
+
+static int bench(int impl, int threads, uint32_t count, const uint32_t midstate[8],
+                 const uint8_t tail[16])
+{
+    return bench_rate(impl, threads, count, midstate, tail, sha256d_impl_name(impl)) > 0.0;
 }
 
 int main(int argc, char **argv)
 {
     uint32_t count = 262144;
-    if (argc == 2 && argv[1][0] >= '0' && argv[1][0] <= '9') {
-        char *end;
-        errno = 0;
-        unsigned long long value = strtoull(argv[1], &end, 10);
-        if (errno == 0 && *end == '\0' && value >= 4 && value <= UINT32_MAX)
-            count = (uint32_t)value;
-        else
-            argc = 0;
-    } else if (argc != 1) {
-        argc = 0;
+    int show_variants = 0;
+    int bad_args = 0;
+    for (int i = 1; i < argc; ++i) {
+        if (strcmp(argv[i], "--variants") == 0) {
+            show_variants = 1;
+        } else if (argv[i][0] >= '0' && argv[i][0] <= '9') {
+            char *end;
+            errno = 0;
+            unsigned long long value = strtoull(argv[i], &end, 10);
+            if (errno == 0 && *end == '\0' && value >= 4 && value <= UINT32_MAX)
+                count = (uint32_t)value;
+            else
+                bad_args = 1;
+        } else {
+            bad_args = 1;
+        }
     }
-    if (argc == 0) {
-        fprintf(stderr, "usage: bench_sha256d [nonce-count (4..4294967295)]\n");
+    if (bad_args) {
+        fprintf(stderr, "usage: bench_sha256d [--variants] [nonce-count (4..4294967295)]\n");
         return EXIT_FAILURE;
     }
 
@@ -188,7 +201,7 @@ int main(int argc, char **argv)
     const char *env = run_environment();
     const char *note = "";
     if (strcmp(env, "qemu-aarch64") == 0)
-        note = " [emulated rates]";
+        note = " [emulated, not real Pi 5 numbers]";
     else if (strcmp(env, "raspberry-pi") != 0)
         note = " [non-Pi host rates]";
 
@@ -198,11 +211,46 @@ int main(int argc, char **argv)
 
     for (int impl = SHA256D_IMPL_SCALAR; impl <= SHA256D_IMPL_NEON_HYBRID; ++impl) {
         if (!sha256d_impl_available(impl)) {
-            printf("%11s: unavailable\n", sha256d_impl_name(impl));
+            printf("%18s: unavailable\n", sha256d_impl_name(impl));
             continue;
         }
         if (!bench(impl, 1, count, midstate, tail) || !bench(impl, 4, count, midstate, tail))
             return EXIT_FAILURE;
     }
+
+#if !defined(_WIN32)
+    if (show_variants && sha256d_impl_available(SHA256D_IMPL_ARMV8_CRYPTO)) {
+        static const char *const variants[] = {
+            "baseline", "2way", "3way", "4way",
+            "2way-early", "3way-early", "4way-early",
+        };
+        const size_t nvars = sizeof(variants) / sizeof(*variants);
+        double rate1[7] = {0}, rate4[7] = {0};
+
+        printf("\nARMv8 SHA2 crypto variants (%s)%s:\n", env, note);
+        for (size_t i = 0; i < nvars; ++i) {
+            char label[32];
+            snprintf(label, sizeof(label), "crypto[%s]", variants[i]);
+            setenv("SHA256D_CRYPTO_VARIANT", variants[i], 1);
+            rate1[i] = bench_rate(SHA256D_IMPL_ARMV8_CRYPTO, 1, count, midstate, tail, label);
+            rate4[i] = bench_rate(SHA256D_IMPL_ARMV8_CRYPTO, 4, count, midstate, tail, label);
+            if (rate1[i] <= 0.0 || rate4[i] <= 0.0)
+                return EXIT_FAILURE;
+        }
+        unsetenv("SHA256D_CRYPTO_VARIANT");
+
+        printf("\nSummary vs baseline%s:\n", note);
+        printf("%-18s %10s %9s %10s %9s\n",
+               "Variant", "1T MH/s", "1T vs base", "4T MH/s", "4T vs base");
+        for (size_t i = 0; i < nvars; ++i) {
+            printf("%-18s %10.3f %8.2fx %10.3f %8.2fx\n",
+                   variants[i],
+                   rate1[i] * 1e-6, rate1[i] / rate1[0],
+                   rate4[i] * 1e-6, rate4[i] / rate4[0]);
+        }
+    }
+#else
+    (void)show_variants;
+#endif
     return EXIT_SUCCESS;
 }

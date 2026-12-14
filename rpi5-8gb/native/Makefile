@@ -15,11 +15,11 @@ OBJECTS := sha256d.o
 ifneq ($(filter aarch64% arm64%,$(CC_MACHINE)),)
 TUNE_FLAGS ?= -mtune=cortex-a76
 OBJECTS += sha256d_neon.o sha256d_aarch64.o sha256d_crypto.o
-sha256d.o: ARCH_FLAGS := -march=armv8-a -mgeneral-regs-only $(TUNE_FLAGS)
+sha256d.o: ARCH_FLAGS := -march=armv8-a -mgeneral-regs-only $(TUNE_FLAGS) -fno-plt -fomit-frame-pointer
 test_sha256d.o bench_sha256d.o: ARCH_FLAGS := -march=armv8-a $(TUNE_FLAGS)
-sha256d_neon.o: ARCH_FLAGS := -march=armv8-a+simd $(TUNE_FLAGS)
+sha256d_neon.o: ARCH_FLAGS := -march=armv8-a+simd $(TUNE_FLAGS) -fno-plt -fomit-frame-pointer
 sha256d_aarch64.o: ARCH_FLAGS := -march=armv8-a+simd $(TUNE_FLAGS)
-sha256d_crypto.o: ARCH_FLAGS := -mcpu=cortex-a76+crypto
+sha256d_crypto.o: ARCH_FLAGS := -mcpu=cortex-a76+crypto -fno-plt -fomit-frame-pointer
 
 ifeq ($(filter aarch64 arm64,$(HOST_MACHINE)),)
 QEMU ?= qemu-aarch64

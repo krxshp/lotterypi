@@ -19,6 +19,19 @@
 #define SHA256D_NEON_WIDE_LANES 4
 #define SHA256D_NEON_HYBRID_LANES 13
 #define SHA256D_NEON_HYBRID_BATCH_GROUPS 32
+#define SHA256D_CRYPTO_CHUNK_NONCES 1024
+
+enum {
+    SHA256D_CRYPTO_VAR_DEFAULT = 0,
+    SHA256D_CRYPTO_VAR_BASELINE = 1,
+    SHA256D_CRYPTO_VAR_2WAY = 2,
+    SHA256D_CRYPTO_VAR_3WAY = 3,
+    SHA256D_CRYPTO_VAR_4WAY = 4,
+    SHA256D_CRYPTO_VAR_2WAY_EARLY = 5,
+    SHA256D_CRYPTO_VAR_3WAY_EARLY = 6,
+    SHA256D_CRYPTO_VAR_4WAY_EARLY = 7,
+    SHA256D_CRYPTO_VAR_COUNT = 8
+};
 
 extern SHA256D_HIDDEN const uint32_t sha256d_round_constants[64];
 extern SHA256D_HIDDEN const uint32_t sha256d_initial_state[8];
@@ -104,6 +117,15 @@ SHA256D_HIDDEN void sha256d_compress_midstate_crypto(const struct sha256d_midsta
 SHA256D_HIDDEN unsigned sha256d_nonces2_crypto(const struct sha256d_midstate_ctx *ctx,
                                                uint32_t nonce, uint32_t stride,
                                                uint32_t target_top, uint8_t hashes[2][32]);
+SHA256D_HIDDEN uint64_t sha256d_scan_crypto(const struct sha256d_midstate_ctx *ctx,
+                                            uint32_t nonce, uint32_t count,
+                                            uint32_t stride,
+                                            const uint8_t target[32],
+                                            const atomic_bool *stop_flag,
+                                            const volatile int *abort_flag,
+                                            sha256d_hit_cb on_hit,
+                                            void *hit_user,
+                                            int variant);
 SHA256D_HIDDEN uint32_t sha256d_n4_chunk_aarch64(const struct sha256d_midstate_ctx *ctx,
                                                  uint32_t nonce_start, uint32_t stride,
                                                  uint32_t groups, uint32_t target_top,

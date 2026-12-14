@@ -651,17 +651,44 @@ struct scan_work {
     struct sha256d_midstate_ctx ctx;
     const uint8_t *target;
     int impl;
+    int crypto_variant;
     sha256d_compress_fn compress;
-    atomic_bool stop;
     const volatile int *abort_flag;
     bool multi;
     uint32_t *found_nonce;
     uint8_t *found_hash;
     sha256d_hit_t *hits;
     uint32_t max_hits;
+    /* Isolate atomics on their own cache line from read-only hot scan context. */
+    _Alignas(64) atomic_bool stop;
     atomic_uint_fast32_t hit_claim;
     atomic_uint_fast32_t hit_stored;
 };
+
+#if defined(__aarch64__)
+static int selected_crypto_variant(void)
+{
+    const char *env = getenv("SHA256D_CRYPTO_VARIANT");
+    if (env == NULL || env[0] == '\0' || strcmp(env, "auto") == 0 ||
+        strcmp(env, "default") == 0)
+        return SHA256D_CRYPTO_VAR_DEFAULT;
+    if (strcmp(env, "baseline") == 0 || strcmp(env, "legacy") == 0)
+        return SHA256D_CRYPTO_VAR_BASELINE;
+    if (strcmp(env, "2way") == 0)
+        return SHA256D_CRYPTO_VAR_2WAY;
+    if (strcmp(env, "3way") == 0)
+        return SHA256D_CRYPTO_VAR_3WAY;
+    if (strcmp(env, "4way") == 0)
+        return SHA256D_CRYPTO_VAR_4WAY;
+    if (strcmp(env, "2way-early") == 0)
+        return SHA256D_CRYPTO_VAR_2WAY_EARLY;
+    if (strcmp(env, "3way-early") == 0)
+        return SHA256D_CRYPTO_VAR_3WAY_EARLY;
+    if (strcmp(env, "4way-early") == 0)
+        return SHA256D_CRYPTO_VAR_4WAY_EARLY;
+    return SHA256D_CRYPTO_VAR_DEFAULT;
+}
+#endif
 
 static void init_scan(struct scan_work *work, const uint32_t midstate[8],
                       const uint8_t tail[16], const uint8_t target[32], int impl,
@@ -670,6 +697,13 @@ static void init_scan(struct scan_work *work, const uint32_t midstate[8],
     init_midstate_ctx(&work->ctx, midstate, tail);
     work->target = target;
     work->impl = available_impl(impl);
+#if defined(__aarch64__)
+    work->crypto_variant = (work->impl == SHA256D_IMPL_ARMV8_CRYPTO)
+                               ? selected_crypto_variant()
+                               : SHA256D_CRYPTO_VAR_DEFAULT;
+#else
+    work->crypto_variant = SHA256D_CRYPTO_VAR_DEFAULT;
+#endif
     work->compress = (work->impl == SHA256D_IMPL_NEON ||
                       work->impl == SHA256D_IMPL_NEON_HYBRID)
                          ? compress_scalar
@@ -694,6 +728,13 @@ static void init_scan_multi(struct scan_work *work, const uint32_t midstate[8],
     init_midstate_ctx(&work->ctx, midstate, tail);
     work->target = target;
     work->impl = available_impl(impl);
+#if defined(__aarch64__)
+    work->crypto_variant = (work->impl == SHA256D_IMPL_ARMV8_CRYPTO)
+                               ? selected_crypto_variant()
+                               : SHA256D_CRYPTO_VAR_DEFAULT;
+#else
+    work->crypto_variant = SHA256D_CRYPTO_VAR_DEFAULT;
+#endif
     work->compress = (work->impl == SHA256D_IMPL_NEON ||
                       work->impl == SHA256D_IMPL_NEON_HYBRID)
                          ? compress_scalar
@@ -810,6 +851,12 @@ static uint64_t scan_range(struct scan_work *work, uint32_t nonce,
     }
 
     if (work->impl == SHA256D_IMPL_ARMV8_CRYPTO) {
+        if (work->crypto_variant != SHA256D_CRYPTO_VAR_BASELINE) {
+            return sha256d_scan_crypto(&work->ctx, nonce, count, stride,
+                                       work->target, &work->stop,
+                                       work->abort_flag, on_scan_hit,
+                                       work, work->crypto_variant);
+        }
         while (done < count && !sha256d_should_stop(&work->stop, work->abort_flag)) {
             if (count - done >= 2) {
                 uint8_t hashes[2][32];
@@ -859,7 +906,7 @@ uint64_t sha256d_scan(const uint32_t midstate[8], const uint8_t tail[16],
 }
 
 struct scan_thread {
-    struct scan_work *work;
+    _Alignas(64) struct scan_work *work;
     uint32_t start, count, stride;
     uint64_t done;
 #if defined(_WIN32)
@@ -921,9 +968,17 @@ static uint64_t run_scan_threaded(struct scan_work *work, uint32_t nonce_start,
     if (workers <= 1)
         return scan_range(work, nonce_start, count, 1);
 
-    struct scan_thread *threads = calloc(workers, sizeof(*threads));
-    if (threads == NULL)
-        return scan_range(work, nonce_start, count, 1);
+    struct scan_thread stack_threads[8];
+    struct scan_thread *threads = stack_threads;
+    bool heap_threads = false;
+    if (workers > (uint32_t)(sizeof(stack_threads) / sizeof(*stack_threads))) {
+        threads = calloc(workers, sizeof(*threads));
+        if (threads == NULL)
+            return scan_range(work, nonce_start, count, 1);
+        heap_threads = true;
+    } else {
+        memset(stack_threads, 0, workers * sizeof(*stack_threads));
+    }
 
 #if defined(__linux__)
     long ncpus = online_cpu_count();
@@ -985,7 +1040,8 @@ static uint64_t run_scan_threaded(struct scan_work *work, uint32_t nonce_start,
     uint64_t done = 0;
     for (uint32_t t = 0; t < workers; ++t)
         done += threads[t].done;
-    free(threads);
+    if (heap_threads)
+        free(threads);
     return done;
 }
 
