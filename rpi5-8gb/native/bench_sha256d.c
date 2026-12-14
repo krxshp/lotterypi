@@ -225,9 +225,10 @@ int main(int argc, char **argv)
             "2way-early", "3way-early", "4way-early",
             "3way-asm", "3way-asm-r55",
             "3way-asm-s31", "3way-asm-s35",
+            "3way-asm-s36", "3way-asm-s40",
         };
         const size_t nvars = sizeof(variants) / sizeof(*variants);
-        double rate1[11] = {0}, rate4[11] = {0};
+        double rate1[13] = {0}, rate4[13] = {0};
 
         printf("\nARMv8 SHA2 crypto variants (%s)%s:\n", env, note);
         for (size_t i = 0; i < nvars; ++i) {

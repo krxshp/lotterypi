@@ -214,3 +214,72 @@ Measured with `bench_sha256d --variants 1048576` under `qemu-system-aarch64 -M v
 2. **Offloading Pass 1 `W[36..39]` (`3way-asm-s39`, 91 `V0` ops/nonce)**: Rejected because adding 4 full schedule words (~39 insns/nonce) pushes inner-loop density to ~357 insns / 91 cycles (**3.93 IPC**), right on Cortex-A76's 4.0 Mops/cycle decode ceiling where real fetch/branch effects would likely make it slower than `3way-asm-s35` (93 `V0` ops/nonce at 3.42 IPC).
 3. **Concurrent full scalar SHA-256d nonce interleaved across 6–8 crypto groups**: Rejected in favor of Pass 1 schedule offloading because a full scalar SHA-256d nonce requires ~2,800 instructions per extra nonce (~28 insns per equivalent `V0` cycle saved, plus ~30 KiB code footprint), whereas software-pipelined Pass 1 `W[18..35]` offloading achieves the exact same ~93 cycles/nonce `V0` floor at only ~16–18 insns per saved `V0` op in a 3.7 KiB L1i loop.
 4. **4-lane NEON `V1` schedule offloading**: Rejected because `V1` already runs ~64–70 vector `ADD`/`MOV` ops/nonce, all 32 NEON registers are live in 3-way crypto, and NEON lacks a single-instruction 32-bit rotate.
+
+---
+
+## Iteration 4 (starting from `720afee`)
+
+### Cortex-A76 Microarchitectural Audit of Iteration 3 (`3way-asm-s35`)
+Auditing Iteration 3's generated `3way-asm-s31` and `3way-asm-s35` inner loops against Cortex-A76's LSU, 128-entry ROB, and 4-wide decode frontend exposed four concrete bottlenecks plus a path below 93 `V0` ops/nonce:
+1. **Cross-width store-to-load forwarding hazards**: At the end of Iteration 3's loop, 128-bit/64-bit vector stores (`stp q0, q1`, `str q4`, `stp d5, d3`) wrote `R60_BUF`, and **18 instructions later** (still inside Cortex-A76's 128-entry ROB and store queue) `r60_check` issued mismatched-width 32-bit/64-bit scalar loads (`ldp w8, w9`, `ldr w10, [sp, #60]`, `ldr w11, [sp, #40]`), triggering store-to-load forwarding stalls/replays. Similarly, `P1_BUF` lane 2 `W[32..35]` was written via two 64-bit `stp w, w` ~95 instructions before the next iteration's 128-bit `ldr q14`.
+2. **Loop-boundary store burst**: Nine consecutive vector stores (`stp q, q`, `str q`, `stp d, d` x 3 = 12 store-pipe cycles) sat back-to-back at the loop wrap immediately before five `ldp q, q` loads.
+3. **Uneven local IPC spikes**: Uniform `V0`-count interleaving ignored local crypto instruction density, placing scalar chunks across schedule-free Pass 1 rounds 48..63 + feed-forward and spiking 30-cycle sliding-window IPC to **4.27–4.57** (above Cortex-A76's 4-wide decode ceiling) while schedule quads (1.58 crypto insns/`V0`) sat underfilled.
+4. **Cheap scalar `SHA256SU0`-only offloading (`W[36..39]` and `W[40..43]`)**: During `p1_prep`, `W[20..24]` and `W[24..28]` are already live in GPRs. Computing `su0(W[20..23], W[24..27])` (for `W[36..39]`) and `su0(W[24..27], W[28..31])` (for `W[40..43]`) in pure GPRs requires **zero extra loads, zero register spills, and only 18 instructions per saved `V0` op** (saving 1 `V0` op/nonce each -> **92.0** and **91.0 `V0` ops/nonce**).
+
+### Changes Implemented
+1. **Hazard-free unified scheduling, hoisted stores, and decode-weighted interleaving in `rpi5-8gb/native/gen_crypto_aarch64_asm.py` -> `rpi5-8gb/native/sha256d_crypto_aarch64.S`**:
+   - Reworked `p2_early` scalar `W[28..31]` `su0` to touch only `w27` and `w30`, and structured `p1_prep` into `w27`/`w30`-clean atomic chunks so `p1_prep` + `r60_check` interleave cleanly across the unified `p1_rest + p2_early + p2_head` region.
+   - Scheduled all 3 `p1_prep` lanes first and `r60_check` second so `P1_BUF` drains **169–293 instructions** before `p1_read` and `R60_BUF` drains **596–797 instructions** (`s31`/`s35`/`s36`) or **88 instructions** (`s40`) before `r60_check`, verified automatically by a static intra-loop and wrap-around hazard checker in the generator.
+   - Hoisted lane 0 (`str q4`, `stp d5, d3`) and lane 1 (`str q10`, `stp d11, d9`) `R60_BUF` stores into Pass 2 rounds 44..55 once `r60_check` finishes reading each lane, cutting the loop-boundary burst from 9 stores (12 store cycles) to 2 `stp q, q` (4 store cycles) and shrinking `max_non_v0_gap` from **15 down to 11** across all four pipelined kernels.
+   - Added smoothed 6-`V0`-slot **decode-capacity-weighted interleaving**, dropping peak 30-`V0`-cycle sliding-window IPC across every pipelined kernel (`s31`: 3.80 -> 3.27, `s35`: 4.27 -> 3.87, `s36`: 4.57 -> 4.13, `s40`: 4.80 -> 4.40).
+   - Trimmed 9 redundant instructions/group from `p1_prep` via a loop-invariant centered `P1_BUF` pointer `x29` (eliminating 3x `add x29`), hoisting `add w1, w1, w24` once before lane 0 (eliminating 3x `add`), and keeping `w5 = w32_base` in register by spilling `x5` (`groups_done`) in the frame (eliminating 3x `ldr w30`).
+2. **Two new selectable `V0`-lowered assembly variants (`SHA256D_CRYPTO_VARIANT`, ABI `sha256d.h` unchanged)**:
+   - **`3way-asm-s36`** (`sha256d_c3_s36_r60_chunk_aarch64`, new default, **92.0 `V0` ops/nonce**, 333.3 insns/nonce, **3.62 IPC@V0**, `max_gap=11`, `r60_gap=797`, `p1_gap=239`, 4.0 KiB loop): pipelines Pass 1 `W[18..35]` + `su0(W[20..23], W[24..27])` in pure GPRs, eliminating Pass 1 `W[36..39]` `SHA256SU0` with ~9.5% decode headroom below 4.0 IPC and zero store-forwarding hazards.
+   - **`3way-asm-s40`** (`sha256d_c3_s40_r60_chunk_aarch64`, selectable, **91.0 `V0` ops/nonce**, 351.3 insns/nonce, **3.86 IPC@V0**, `max_gap=11`, `r60_gap=88`, `p1_gap=169`): additionally offloads Pass 1 `su0(W[24..27], W[28..31])` for `W[40..43]`, exposing the full `98 -> 95 -> 93 -> 92 -> 91 V0 ops/nonce` frontier for real Pi 5 silicon benchmarking via `scripts/bench-pi5.sh`.
+   - Upgraded `3way-asm-s31` and `3way-asm-s35` with the same hazard-free unified schedule, hoisted stores, and trimmed `p1_prep`, while preserving `baseline`, all C variants, `3way-asm`, and `3way-asm-r55` verbatim.
+   - Extended `test_sha256d.c` and `bench_sha256d.c` to cover all 13 selectable crypto variants.
+
+### Static Pipeline Comparison (Cortex-A76 `V0` / Decode / Hazards)
+
+| Kernel | Insns/nonce | `V0` ops/nonce | IPC@`V0` | Max 30-`V0` IPC | Max non-`V0` gap | `R60` / `P1` store->load gap | Spills |
+| --- | ---: | ---: | ---: | ---: | ---: | --- | ---: |
+| `baseline` (`sha256d_nonces2_crypto`) | 207.5 | 105.5 | — | — | — | — | 3 (prologue) |
+| `3way-early` (Iter 1 C intrinsics) | 227.0 | 99.0 | 2.29 | — | 122 | — | 0 (3 reloads) |
+| `3way-asm` (Iter 2) | 233.3 | 98.0 | 2.38 | — | 47 | — | 0 |
+| `3way-asm-r55` (Iter 2) | 317.0 | 95.0 | 3.34 | — | 48 | — | 0 |
+| `3way-asm-s31` (Iter 4 upgraded) | 282.3 | 95.0 | 2.97 | **3.27** | **11** | **596 / 293** | 0 |
+| `3way-asm-s35` (Iter 4 upgraded) | 315.3 | 93.0 | 3.39 | **3.87** | **11** | **730 / 256** | 0 |
+| `3way-asm-s36` (Iter 4 default) | 333.3 | **92.0** | **3.62** | **4.13** | **11** | **797 / 239** | 0 |
+| `3way-asm-s40` (Iter 4 selectable) | 351.3 | **91.0** | **3.86** | **4.40** | **11** | **88 / 169** | 0 |
+
+### Correctness Verification
+- **AArch64 QEMU (`cortex-a76`, SHA2 enabled)**: `scalar`, `NEON`, `NEON+scalar`, and `crypto` (default `3way-asm-s36` plus all 13 selectable variants: `baseline`, `2way`, `3way`, `4way`, `2way-early`, `3way-early`, `4way-early`, `3way-asm`, `3way-asm-r55`, `3way-asm-s31`, `3way-asm-s35`, `3way-asm-s36`, `3way-asm-s40`) all passed (genesis, block 125552, chunk boundaries, consecutive nonces, wraparound, odd tails, multi-hit + concurrent abort, 32-trial randomized differential vs scalar).
+- **AArch64 QEMU (`HWCAP_SHA2` masked via `--wrap=getauxval`)**: `crypto` cleanly skipped (`SHA2 unavailable`), runtime dispatch selected `NEON+scalar`, and `scalar`, `NEON`, `NEON+scalar` all passed.
+- **AArch64 `aarch64-linux-gnu` shared library (`libsha256d.so`)**: compiled and linked cleanly with `-Wall -Wextra` and zero warnings.
+- **Windows native scalar + Python suite**: `test_sha256d.exe` (`scalar: passed`) and `python -m unittest tools.test_vectors tools.test_stratum tools.test_native_hash tools.test_display` with Windows native library passed (`48/48`, 0 skips).
+- **Script syntax check**: `bash -n rpi5-8gb/scripts/bench-pi5.sh` passed.
+
+### Emulated Relative Signals (QEMU TCG — emulated, not real Pi 5 numbers)
+Measured with `bench_sha256d --variants 1048576` under `qemu-system-aarch64 -M virt -cpu cortex-a76 -smp 4` (1,048,576 nonces per run). Because QEMU TCG executes instructions serially without modeling Cortex-A76 out-of-order issue, dual ASIMD pipes, 4-cycle `SHA256H` latency, or LSU store-forwarding stalls, these figures are **emulated, not real Pi 5 numbers**:
+
+| Variant | 1T (emulated MH/s) | 1T vs baseline (emulated) | 4T (emulated MH/s) | 4T vs baseline (emulated) |
+| --- | ---: | ---: | ---: | ---: |
+| `baseline` | 1.233 | 1.00x | 4.247 | 1.00x |
+| `2way` | 1.411 | 1.14x | 4.817 | 1.13x |
+| `3way` | 1.386 | 1.12x | 4.828 | 1.14x |
+| `4way` | 1.329 | 1.08x | 4.664 | 1.10x |
+| `2way-early` | 1.409 | 1.14x | 4.946 | 1.16x |
+| `3way-early` | 1.435 | 1.16x | 4.793 | 1.13x |
+| `4way-early` | 1.375 | 1.11x | 4.803 | 1.13x |
+| `3way-asm` | 1.410 | 1.14x | 4.991 | 1.18x |
+| `3way-asm-r55` | 1.397 | 1.13x | 4.825 | 1.14x |
+| `3way-asm-s31` | 1.386 | 1.12x | 4.964 | 1.17x |
+| `3way-asm-s35` | 1.393 | 1.13x | 4.871 | 1.15x |
+| `3way-asm-s36` (Iter 4 default) | 1.370 (1.438 main pass) | 1.11x (1.17x main pass) | 4.698 (**5.017** main pass) | 1.11x (**1.18x** main pass) |
+| `3way-asm-s40` | 1.249 | 1.01x | 4.707 | 1.11x |
+
+### Ideas Evaluated and Rejected in Iteration 4
+1. **Offloading a third `SHA256SU0` (`su0_44` -> 90 `V0` ops/nonce)**: Rejected because adding another 18 instructions/nonce pushes inner-loop density to ~369 insns / 90 cycles (**4.10 IPC**), exceeding Cortex-A76's 4.0 instructions/cycle decode ceiling.
+2. **Pre-adding `K[16..19]` into `P1_BUF` in scalar**: Rejected because raw `W[18]`/`W[19]` remain live in GPRs for `W[20..35]`, so adding `K[18..19]` in scalar costs more instructions than a single `V1` `add vWKA.4s, vW0.4s, vKA.4s`.
+3. **Combining `s31` + `r55` (92 `V0` ops/nonce)**: Rejected because `r55` costs ~28 instructions per saved `V0` op (~366 insns / 92 cycles = 3.98 IPC), whereas `3way-asm-s36` achieves the same 92 `V0` ops/nonce floor at only 333.3 insns/nonce (**3.62 IPC**).
+4. **Offloading Pass 2 `W[20..23]` `SHA256SU0` to scalar**: Rejected because it lies on the tight Pass 1 -> Pass 2 critical path (12 cycles) and requires extracting/reinserting 4 lanes across the vector/GPR boundary.

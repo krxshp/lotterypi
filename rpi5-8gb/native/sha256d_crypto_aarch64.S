@@ -2336,8 +2336,8 @@ sha256d_c3_r55_chunk_aarch64:
 sha256d_c3_s31_r60_chunk_aarch64:
 	.cfi_startproc
 	cbz w3, .Lsha256d_c3_s31_r60_chunk_aarch64_empty
-	sub sp, sp, #640
-	.cfi_def_cfa_offset 640
+	sub sp, sp, #656
+	.cfi_def_cfa_offset 656
 	add x9, sp, #480
 	stp x19, x20, [x9, #0]
 	stp x21, x22, [x9, #16]
@@ -2349,14 +2349,17 @@ sha256d_c3_s31_r60_chunk_aarch64:
 	stp d10, d11, [x9, #112]
 	stp d12, d13, [x9, #128]
 	stp d14, d15, [x9, #144]
+	str x5, [x9, #160]
 	adrp x6, .Lcrypto_k
 	add x6, x6, :lo12:.Lcrypto_k
 	ldp w19, w20, [x0, #96]
 	ldp w21, w22, [x0, #104]
+	ldr w5, [x0, #112]
 	lsl w23, w2, #1
 	add w24, w23, w2
 	movz w25, #0xcd13
 	movk w25, #0xec9f, lsl #16
+	add x29, sp, #288
 	ldp q23, q24, [x0, #64]
 	ldp q25, q26, [x6, #304]
 	ldr q27, [x6, #336]
@@ -2382,19 +2385,17 @@ sha256d_c3_s31_r60_chunk_aarch64:
 	str q2, [sp, #320]
 	stp q0, q1, [sp, #384]
 	str q2, [sp, #416]
-	add x29, sp, #192
-	mov w8, w1
-	rev w8, w8
+	rev w8, w1
 	add w9, w8, w19
 	add w10, w8, w20
-	str w9, [x29, #0]
-	str w10, [x29, #16]
+	stur w9, [x29, #-96]
+	stur w10, [x29, #-80]
 	ror w9, w8, #7
 	eor w9, w9, w8, ror #18
 	eor w9, w9, w8, lsr #3
 	add w9, w9, w21
 	add w10, w8, w22
-	stp w9, w10, [x29, #40]
+	stp w9, w10, [x29, #-56]
 	ror w11, w9, #17
 	eor w11, w11, w9, ror #19
 	eor w11, w11, w9, lsr #10
@@ -2402,7 +2403,7 @@ sha256d_c3_s31_r60_chunk_aarch64:
 	ror w12, w10, #17
 	eor w12, w12, w10, ror #19
 	eor w12, w12, w10, lsr #10
-	stp w11, w12, [x29, #48]
+	stp w11, w12, [x29, #-48]
 	ror w13, w11, #17
 	eor w13, w13, w11, ror #19
 	eor w13, w13, w11, lsr #10
@@ -2412,7 +2413,7 @@ sha256d_c3_s31_r60_chunk_aarch64:
 	eor w14, w14, w12, ror #19
 	eor w14, w14, w12, lsr #10
 	add w14, w14, w27
-	stp w13, w14, [x29, #56]
+	stp w13, w14, [x29, #-40]
 	ror w15, w13, #17
 	eor w15, w15, w13, ror #19
 	eor w15, w15, w13, lsr #10
@@ -2421,7 +2422,7 @@ sha256d_c3_s31_r60_chunk_aarch64:
 	eor w16, w16, w14, ror #19
 	eor w16, w16, w14, lsr #10
 	add w16, w16, w9
-	stp w15, w16, [x29, #64]
+	stp w15, w16, [x29, #-32]
 	ror w17, w15, #17
 	eor w17, w17, w15, ror #19
 	eor w17, w17, w15, lsr #10
@@ -2430,7 +2431,7 @@ sha256d_c3_s31_r60_chunk_aarch64:
 	eor w8, w8, w16, ror #19
 	eor w8, w8, w16, lsr #10
 	add w8, w8, w11
-	stp w17, w8, [x29, #72]
+	stp w17, w8, [x29, #-24]
 	ror w27, w17, #17
 	eor w27, w27, w17, ror #19
 	eor w27, w27, w17, lsr #10
@@ -2439,7 +2440,7 @@ sha256d_c3_s31_r60_chunk_aarch64:
 	eor w27, w27, w8, ror #19
 	eor w27, w27, w8, lsr #10
 	add w13, w13, w27
-	stp w12, w13, [x29, #80]
+	stp w12, w13, [x29, #-16]
 	ldp w27, w30, [x0, #56]
 	add w14, w14, w27
 	ror w27, w12, #17
@@ -2451,8 +2452,7 @@ sha256d_c3_s31_r60_chunk_aarch64:
 	eor w27, w27, w13, ror #19
 	eor w27, w27, w13, lsr #10
 	add w15, w15, w27
-	stp w14, w15, [x29, #88]
-	add x29, sp, #288
+	stp w14, w15, [x29, #-8]
 	add w8, w1, w2
 	rev w8, w8
 	add w9, w8, w19
@@ -2522,19 +2522,18 @@ sha256d_c3_s31_r60_chunk_aarch64:
 	eor w27, w27, w13, lsr #10
 	add w15, w15, w27
 	stp w14, w15, [x29, #88]
-	add x29, sp, #384
 	add w8, w1, w23
 	rev w8, w8
 	add w9, w8, w19
 	add w10, w8, w20
-	str w9, [x29, #0]
-	str w10, [x29, #16]
+	str w9, [x29, #96]
+	str w10, [x29, #112]
 	ror w9, w8, #7
 	eor w9, w9, w8, ror #18
 	eor w9, w9, w8, lsr #3
 	add w9, w9, w21
 	add w10, w8, w22
-	stp w9, w10, [x29, #40]
+	stp w9, w10, [x29, #136]
 	ror w11, w9, #17
 	eor w11, w11, w9, ror #19
 	eor w11, w11, w9, lsr #10
@@ -2542,7 +2541,7 @@ sha256d_c3_s31_r60_chunk_aarch64:
 	ror w12, w10, #17
 	eor w12, w12, w10, ror #19
 	eor w12, w12, w10, lsr #10
-	stp w11, w12, [x29, #48]
+	stp w11, w12, [x29, #144]
 	ror w13, w11, #17
 	eor w13, w13, w11, ror #19
 	eor w13, w13, w11, lsr #10
@@ -2552,7 +2551,7 @@ sha256d_c3_s31_r60_chunk_aarch64:
 	eor w14, w14, w12, ror #19
 	eor w14, w14, w12, lsr #10
 	add w14, w14, w27
-	stp w13, w14, [x29, #56]
+	stp w13, w14, [x29, #152]
 	ror w15, w13, #17
 	eor w15, w15, w13, ror #19
 	eor w15, w15, w13, lsr #10
@@ -2561,7 +2560,7 @@ sha256d_c3_s31_r60_chunk_aarch64:
 	eor w16, w16, w14, ror #19
 	eor w16, w16, w14, lsr #10
 	add w16, w16, w9
-	stp w15, w16, [x29, #64]
+	stp w15, w16, [x29, #160]
 	ror w17, w15, #17
 	eor w17, w17, w15, ror #19
 	eor w17, w17, w15, lsr #10
@@ -2570,7 +2569,7 @@ sha256d_c3_s31_r60_chunk_aarch64:
 	eor w8, w8, w16, ror #19
 	eor w8, w8, w16, lsr #10
 	add w8, w8, w11
-	stp w17, w8, [x29, #72]
+	stp w17, w8, [x29, #168]
 	ror w27, w17, #17
 	eor w27, w27, w17, ror #19
 	eor w27, w27, w17, lsr #10
@@ -2579,7 +2578,7 @@ sha256d_c3_s31_r60_chunk_aarch64:
 	eor w27, w27, w8, ror #19
 	eor w27, w27, w8, lsr #10
 	add w13, w13, w27
-	stp w12, w13, [x29, #80]
+	stp w12, w13, [x29, #176]
 	ldp w27, w30, [x0, #56]
 	add w14, w14, w27
 	ror w27, w12, #17
@@ -2591,7 +2590,7 @@ sha256d_c3_s31_r60_chunk_aarch64:
 	eor w27, w27, w13, ror #19
 	eor w27, w27, w13, lsr #10
 	add w15, w15, w27
-	stp w14, w15, [x29, #88]
+	stp w14, w15, [x29, #184]
 	mov w7, w3
 	.p2align 4
 .Lsha256d_c3_s31_r60_chunk_aarch64_loop:
@@ -2601,418 +2600,390 @@ sha256d_c3_s31_r60_chunk_aarch64:
 	mov v20.16b, v0.16b
 	ldp q2, q3, [sp, #224]
 	sha256h q0, q1, v28.4s
-	ldp w8, w9, [sp, #48]
 	sha256h2 q1, q20, v28.4s
-	ldr w10, [sp, #60]
 	mov v20.16b, v6.16b
 	ldp q8, q9, [sp, #320]
 	sha256h q6, q7, v28.4s
-	ldr w11, [sp, #40]
-	ror w12, w9, #7
 	sha256h2 q7, q20, v28.4s
-	eor w12, w12, w9, ror #18
 	mov v20.16b, v12.16b
 	ldp q14, q15, [sp, #416]
 	sha256h q12, q13, v28.4s
-	eor w12, w12, w9, lsr #3
 	sha256h2 q13, q20, v28.4s
-	add w8, w8, w10
-	ror w13, w11, #17
 	mov v20.16b, v0.16b
 	ldp q4, q5, [sp, #256]
 	sha256h q0, q1, v30.4s
-	eor w13, w13, w11, ror #19
 	sha256h2 q1, q20, v30.4s
-	eor w13, w13, w11, lsr #10
 	mov v20.16b, v6.16b
 	ldp q10, q11, [sp, #352]
 	sha256h q6, q7, v30.4s
-	add w8, w8, w12
-	add w8, w8, w13
 	sha256h2 q7, q20, v30.4s
-	add w8, w8, w25
 	mov v20.16b, v12.16b
 	ldp q16, q17, [sp, #448]
 	sha256h q12, q13, v30.4s
-	ldp w9, w10, [sp, #0]
 	ldr q18, [x6, #288]
 	sha256h2 q13, q20, v30.4s
-	ldp w11, w12, [sp, #8]
-	ror w13, w9, #2
 	mov v20.16b, v0.16b
 	sha256h q0, q1, v18.4s
-	eor w13, w13, w9, ror #13
 	sha256h2 q1, q20, v18.4s
-	eor w13, w13, w9, ror #22
 	mov v20.16b, v6.16b
 	sha256h q6, q7, v18.4s
-	orr w14, w10, w11
-	and w15, w10, w11
 	sha256h2 q7, q20, v18.4s
-	and w14, w14, w9
 	mov v20.16b, v12.16b
 	sha256h q12, q13, v18.4s
-	orr w14, w14, w15
 	sha256h2 q13, q20, v18.4s
-	add w8, w8, w13
-	add w8, w8, w14
 	ldp q18, q19, [x6, #64]
 	add v21.4s, v2.4s, v18.4s
 	mov v20.16b, v0.16b
 	add v22.4s, v8.4s, v18.4s
 	sha256h q0, q1, v21.4s
-	sub w8, w8, w12
+	add w1, w1, w24
 	sha256h2 q1, q20, v21.4s
-	ldp w9, w10, [sp, #16]
+	rev w8, w1
 	mov v20.16b, v6.16b
 	add v21.4s, v14.4s, v18.4s
 	sha256h q6, q7, v22.4s
-	ldp w11, w12, [sp, #24]
-	ror w13, w9, #6
+	add w9, w8, w19
+	add w10, w8, w20
+	stur w9, [x29, #-96]
+	stur w10, [x29, #-80]
 	sha256h2 q7, q20, v22.4s
-	eor w13, w13, w9, ror #11
 	mov v20.16b, v12.16b
 	sha256h q12, q13, v21.4s
-	eor w13, w13, w9, ror #25
 	sha256h2 q13, q20, v21.4s
-	and w14, w9, w10
-	bic w15, w11, w9
+	ror w9, w8, #7
+	eor w9, w9, w8, ror #18
+	eor w9, w9, w8, lsr #3
+	add w9, w9, w21
 	sha256su0 v2.4s, v3.4s
-	orr w14, w14, w15
 	sha256su0 v8.4s, v9.4s
-	add w8, w8, w12, lsl #1
-	add w8, w8, w13
 	sha256su0 v14.4s, v15.4s
-	add w8, w8, w14
+	add w10, w8, w22
+	stp w9, w10, [x29, #-56]
 	sha256su1 v2.4s, v4.4s, v5.4s
-	rev w8, w8
+	ror w11, w9, #17
+	eor w11, w11, w9, ror #19
+	eor w11, w11, w9, lsr #10
+	eor w11, w11, #0x80000000
 	sha256su1 v8.4s, v10.4s, v11.4s
-	cmp w8, w4
-	cset w26, ls
 	add v21.4s, v3.4s, v19.4s
 	sha256su1 v14.4s, v16.4s, v17.4s
-	ldp w8, w9, [sp, #112]
+	ror w12, w10, #17
+	eor w12, w12, w10, ror #19
+	eor w12, w12, w10, lsr #10
+	stp w11, w12, [x29, #-48]
 	mov v20.16b, v0.16b
 	add v22.4s, v9.4s, v19.4s
 	sha256h q0, q1, v21.4s
-	ldr w10, [sp, #124]
 	sha256h2 q1, q20, v21.4s
-	ldr w11, [sp, #104]
-	ror w12, w9, #7
 	mov v20.16b, v6.16b
 	add v21.4s, v15.4s, v19.4s
 	sha256h q6, q7, v22.4s
-	eor w12, w12, w9, ror #18
 	sha256h2 q7, q20, v22.4s
-	eor w12, w12, w9, lsr #3
-	add w8, w8, w10
+	ror w13, w11, #17
+	eor w13, w13, w11, ror #19
+	eor w13, w13, w11, lsr #10
+	add w13, w13, #640
 	mov v20.16b, v12.16b
 	ldp q18, q19, [x6, #96]
 	sha256h q12, q13, v21.4s
-	ror w13, w11, #17
 	sha256h2 q13, q20, v21.4s
-	eor w13, w13, w11, ror #19
 	sha256su0 v3.4s, v4.4s
-	eor w13, w13, w11, lsr #10
-	add w8, w8, w12
+	ldp w27, w28, [x0, #32]
+	ror w14, w12, #17
+	eor w14, w14, w12, ror #19
+	eor w14, w14, w12, lsr #10
+	add w14, w14, w27
+	stp w13, w14, [x29, #-40]
 	sha256su0 v9.4s, v10.4s
-	add w8, w8, w13
 	sha256su0 v15.4s, v16.4s
-	add w8, w8, w25
 	sha256su1 v3.4s, v5.4s, v2.4s
-	ldp w9, w10, [sp, #64]
-	ldp w11, w12, [sp, #72]
+	ror w15, w13, #17
+	eor w15, w15, w13, ror #19
+	eor w15, w15, w13, lsr #10
+	add w15, w15, w28
 	sha256su1 v9.4s, v11.4s, v8.4s
-	ror w13, w9, #2
 	add v21.4s, v4.4s, v18.4s
 	sha256su1 v15.4s, v17.4s, v14.4s
-	eor w13, w13, w9, ror #13
-	eor w13, w13, w9, ror #22
 	mov v20.16b, v0.16b
 	add v22.4s, v10.4s, v18.4s
 	sha256h q0, q1, v21.4s
-	orr w14, w10, w11
+	ror w16, w14, #17
+	eor w16, w16, w14, ror #19
+	eor w16, w16, w14, lsr #10
+	add w16, w16, w9
+	stp w15, w16, [x29, #-32]
 	sha256h2 q1, q20, v21.4s
-	and w15, w10, w11
 	mov v20.16b, v6.16b
 	add v21.4s, v16.4s, v18.4s
 	sha256h q6, q7, v22.4s
-	and w14, w14, w9
-	orr w14, w14, w15
 	sha256h2 q7, q20, v22.4s
-	add w8, w8, w13
 	mov v20.16b, v12.16b
 	sha256h q12, q13, v21.4s
-	add w8, w8, w14
+	ror w17, w15, #17
+	eor w17, w17, w15, ror #19
+	eor w17, w17, w15, lsr #10
+	add w17, w17, w10
 	sha256h2 q13, q20, v21.4s
-	sub w8, w8, w12
-	ldp w9, w10, [sp, #80]
 	sha256su0 v4.4s, v5.4s
-	ldp w11, w12, [sp, #88]
 	sha256su0 v10.4s, v11.4s
-	ror w13, w9, #6
-	eor w13, w13, w9, ror #11
+	ror w8, w16, #17
+	eor w8, w8, w16, ror #19
+	eor w8, w8, w16, lsr #10
+	add w8, w8, w11
+	stp w17, w8, [x29, #-24]
 	sha256su0 v16.4s, v17.4s
-	eor w13, w13, w9, ror #25
 	sha256su1 v4.4s, v2.4s, v3.4s
-	and w14, w9, w10
+	ror w27, w17, #17
+	eor w27, w27, w17, ror #19
+	eor w27, w27, w17, lsr #10
+	add w12, w12, w27
 	sha256su1 v10.4s, v8.4s, v9.4s
-	bic w15, w11, w9
-	orr w14, w14, w15
 	add v21.4s, v5.4s, v19.4s
 	sha256su1 v16.4s, v14.4s, v15.4s
-	add w8, w8, w12, lsl #1
 	mov v20.16b, v0.16b
 	add v22.4s, v11.4s, v19.4s
 	sha256h q0, q1, v21.4s
-	add w8, w8, w13
+	ror w27, w8, #17
+	eor w27, w27, w8, ror #19
+	eor w27, w27, w8, lsr #10
+	add w13, w13, w27
+	stp w12, w13, [x29, #-16]
 	sha256h2 q1, q20, v21.4s
-	add w8, w8, w14
-	rev w8, w8
 	mov v20.16b, v6.16b
 	add v21.4s, v17.4s, v19.4s
 	sha256h q6, q7, v22.4s
-	cmp w8, w4
 	sha256h2 q7, q20, v22.4s
-	cset w9, ls
-	orr w26, w26, w9, lsl #1
 	mov v20.16b, v12.16b
 	ldp q18, q19, [x6, #128]
 	sha256h q12, q13, v21.4s
-	ldp w8, w9, [sp, #176]
 	sha256h2 q13, q20, v21.4s
-	ldr w10, [sp, #188]
+	ldp w27, w30, [x0, #56]
+	add w14, w14, w27
+	ror w27, w12, #17
+	eor w27, w27, w12, ror #19
+	eor w27, w27, w12, lsr #10
+	add w14, w14, w27
+	add w15, w15, w30
 	sha256su0 v5.4s, v2.4s
-	ldr w11, [sp, #168]
-	ror w12, w9, #7
 	sha256su0 v11.4s, v8.4s
-	eor w12, w12, w9, ror #18
 	sha256su0 v17.4s, v14.4s
-	eor w12, w12, w9, lsr #3
 	sha256su1 v5.4s, v3.4s, v4.4s
-	add w8, w8, w10
-	ror w13, w11, #17
+	ror w27, w13, #17
+	eor w27, w27, w13, ror #19
+	eor w27, w27, w13, lsr #10
+	add w15, w15, w27
+	stp w14, w15, [x29, #-8]
 	sha256su1 v11.4s, v9.4s, v10.4s
-	eor w13, w13, w11, ror #19
 	add v21.4s, v2.4s, v18.4s
 	sha256su1 v17.4s, v15.4s, v16.4s
-	eor w13, w13, w11, lsr #10
-	add w8, w8, w12
 	mov v20.16b, v0.16b
 	add v22.4s, v8.4s, v18.4s
 	sha256h q0, q1, v21.4s
-	add w8, w8, w13
+	add w8, w1, w2
+	rev w8, w8
 	sha256h2 q1, q20, v21.4s
-	add w8, w8, w25
 	mov v20.16b, v6.16b
 	add v21.4s, v14.4s, v18.4s
 	sha256h q6, q7, v22.4s
-	ldp w9, w10, [sp, #128]
-	ldp w11, w12, [sp, #136]
+	add w9, w8, w19
+	add w10, w8, w20
+	str w9, [x29, #0]
+	str w10, [x29, #16]
 	sha256h2 q7, q20, v22.4s
-	ror w13, w9, #2
 	mov v20.16b, v12.16b
 	sha256h q12, q13, v21.4s
-	eor w13, w13, w9, ror #13
 	sha256h2 q13, q20, v21.4s
-	eor w13, w13, w9, ror #22
-	orr w14, w10, w11
+	ror w9, w8, #7
+	eor w9, w9, w8, ror #18
+	eor w9, w9, w8, lsr #3
+	add w9, w9, w21
 	sha256su0 v2.4s, v3.4s
-	and w15, w10, w11
 	sha256su0 v8.4s, v9.4s
-	and w14, w14, w9
-	orr w14, w14, w15
+	add w10, w8, w22
+	stp w9, w10, [x29, #40]
 	sha256su0 v14.4s, v15.4s
-	add w8, w8, w13
+	ror w11, w9, #17
+	eor w11, w11, w9, ror #19
+	eor w11, w11, w9, lsr #10
+	eor w11, w11, #0x80000000
 	sha256su1 v2.4s, v4.4s, v5.4s
-	add w8, w8, w14
 	sha256su1 v8.4s, v10.4s, v11.4s
-	sub w8, w8, w12
-	ldp w9, w10, [sp, #144]
 	add v21.4s, v3.4s, v19.4s
 	sha256su1 v14.4s, v16.4s, v17.4s
-	ldp w11, w12, [sp, #152]
+	ror w12, w10, #17
+	eor w12, w12, w10, ror #19
+	eor w12, w12, w10, lsr #10
+	stp w11, w12, [x29, #48]
 	mov v20.16b, v0.16b
 	add v22.4s, v9.4s, v19.4s
 	sha256h q0, q1, v21.4s
-	ror w13, w9, #6
 	sha256h2 q1, q20, v21.4s
-	eor w13, w13, w9, ror #11
-	eor w13, w13, w9, ror #25
 	mov v20.16b, v6.16b
 	add v21.4s, v15.4s, v19.4s
 	sha256h q6, q7, v22.4s
-	and w14, w9, w10
 	sha256h2 q7, q20, v22.4s
-	bic w15, w11, w9
-	orr w14, w14, w15
+	ror w13, w11, #17
+	eor w13, w13, w11, ror #19
+	eor w13, w13, w11, lsr #10
+	add w13, w13, #640
 	mov v20.16b, v12.16b
 	ldp q18, q19, [x6, #160]
 	sha256h q12, q13, v21.4s
-	add w8, w8, w12, lsl #1
 	sha256h2 q13, q20, v21.4s
-	add w8, w8, w13
 	sha256su0 v3.4s, v4.4s
-	add w8, w8, w14
-	rev w8, w8
+	ldp w27, w28, [x0, #32]
+	ror w14, w12, #17
+	eor w14, w14, w12, ror #19
+	eor w14, w14, w12, lsr #10
+	add w14, w14, w27
+	stp w13, w14, [x29, #56]
 	sha256su0 v9.4s, v10.4s
-	cmp w8, w4
 	sha256su0 v15.4s, v16.4s
-	cset w9, ls
 	sha256su1 v3.4s, v5.4s, v2.4s
-	orr w26, w26, w9, lsl #2
-	add x29, sp, #192
+	ror w15, w13, #17
+	eor w15, w15, w13, ror #19
+	eor w15, w15, w13, lsr #10
+	add w15, w15, w28
 	sha256su1 v9.4s, v11.4s, v8.4s
-	add w8, w1, w24
 	add v21.4s, v4.4s, v18.4s
 	sha256su1 v15.4s, v17.4s, v14.4s
-	rev w8, w8
-	add w9, w8, w19
 	mov v20.16b, v0.16b
 	add v22.4s, v10.4s, v18.4s
 	sha256h q0, q1, v21.4s
-	add w10, w8, w20
+	ror w16, w14, #17
+	eor w16, w16, w14, ror #19
+	eor w16, w16, w14, lsr #10
+	add w16, w16, w9
+	stp w15, w16, [x29, #64]
 	sha256h2 q1, q20, v21.4s
-	str w9, [x29, #0]
 	mov v20.16b, v6.16b
 	add v21.4s, v16.4s, v18.4s
 	sha256h q6, q7, v22.4s
-	str w10, [x29, #16]
-	ror w9, w8, #7
 	sha256h2 q7, q20, v22.4s
-	eor w9, w9, w8, ror #18
 	mov v20.16b, v12.16b
 	sha256h q12, q13, v21.4s
-	eor w9, w9, w8, lsr #3
+	ror w17, w15, #17
+	eor w17, w17, w15, ror #19
+	eor w17, w17, w15, lsr #10
+	add w17, w17, w10
 	sha256h2 q13, q20, v21.4s
-	add w9, w9, w21
-	add w10, w8, w22
 	sha256su0 v4.4s, v5.4s
-	stp w9, w10, [x29, #40]
 	sha256su0 v10.4s, v11.4s
-	ror w11, w9, #17
-	eor w11, w11, w9, ror #19
+	ror w8, w16, #17
+	eor w8, w8, w16, ror #19
+	eor w8, w8, w16, lsr #10
+	add w8, w8, w11
+	stp w17, w8, [x29, #72]
 	sha256su0 v16.4s, v17.4s
-	eor w11, w11, w9, lsr #10
 	sha256su1 v4.4s, v2.4s, v3.4s
-	eor w11, w11, #0x80000000
+	ror w27, w17, #17
+	eor w27, w27, w17, ror #19
+	eor w27, w27, w17, lsr #10
+	add w12, w12, w27
 	sha256su1 v10.4s, v8.4s, v9.4s
-	ror w12, w10, #17
-	eor w12, w12, w10, ror #19
 	add v21.4s, v5.4s, v19.4s
 	sha256su1 v16.4s, v14.4s, v15.4s
-	eor w12, w12, w10, lsr #10
 	mov v20.16b, v0.16b
 	add v22.4s, v11.4s, v19.4s
 	sha256h q0, q1, v21.4s
-	stp w11, w12, [x29, #48]
+	ror w27, w8, #17
+	eor w27, w27, w8, ror #19
+	eor w27, w27, w8, lsr #10
+	add w13, w13, w27
+	stp w12, w13, [x29, #80]
 	sha256h2 q1, q20, v21.4s
-	ror w13, w11, #17
-	eor w13, w13, w11, ror #19
 	mov v20.16b, v6.16b
 	add v21.4s, v17.4s, v19.4s
 	sha256h q6, q7, v22.4s
-	eor w13, w13, w11, lsr #10
 	sha256h2 q7, q20, v22.4s
-	add w13, w13, #640
-	ldp w27, w28, [x0, #32]
 	mov v20.16b, v12.16b
 	ldp q18, q19, [x6, #192]
 	sha256h q12, q13, v21.4s
-	ror w14, w12, #17
 	sha256h2 q13, q20, v21.4s
-	eor w14, w14, w12, ror #19
-	sha256su0 v5.4s, v2.4s
-	eor w14, w14, w12, lsr #10
+	ldp w27, w30, [x0, #56]
 	add w14, w14, w27
+	ror w27, w12, #17
+	eor w27, w27, w12, ror #19
+	eor w27, w27, w12, lsr #10
+	add w14, w14, w27
+	add w15, w15, w30
+	sha256su0 v5.4s, v2.4s
 	sha256su0 v11.4s, v8.4s
-	stp w13, w14, [x29, #56]
 	sha256su0 v17.4s, v14.4s
-	ror w15, w13, #17
 	sha256su1 v5.4s, v3.4s, v4.4s
-	eor w15, w15, w13, ror #19
-	eor w15, w15, w13, lsr #10
+	ror w27, w13, #17
+	eor w27, w27, w13, ror #19
+	eor w27, w27, w13, lsr #10
+	add w15, w15, w27
+	stp w14, w15, [x29, #88]
 	sha256su1 v11.4s, v9.4s, v10.4s
-	add w15, w15, w28
 	add v21.4s, v2.4s, v18.4s
 	sha256su1 v17.4s, v15.4s, v16.4s
-	ror w16, w14, #17
-	eor w16, w16, w14, ror #19
 	mov v20.16b, v0.16b
 	add v22.4s, v8.4s, v18.4s
 	sha256h q0, q1, v21.4s
-	eor w16, w16, w14, lsr #10
+	add w8, w1, w23
+	rev w8, w8
 	sha256h2 q1, q20, v21.4s
-	add w16, w16, w9
 	mov v20.16b, v6.16b
 	add v21.4s, v14.4s, v18.4s
 	sha256h q6, q7, v22.4s
-	stp w15, w16, [x29, #64]
-	ror w17, w15, #17
+	add w9, w8, w19
+	add w10, w8, w20
+	str w9, [x29, #96]
+	str w10, [x29, #112]
 	sha256h2 q7, q20, v22.4s
-	eor w17, w17, w15, ror #19
 	mov v20.16b, v12.16b
 	sha256h q12, q13, v21.4s
-	eor w17, w17, w15, lsr #10
 	sha256h2 q13, q20, v21.4s
-	add w17, w17, w10
-	ror w8, w16, #17
 	add v21.4s, v3.4s, v19.4s
 	mov v20.16b, v0.16b
 	add v22.4s, v9.4s, v19.4s
 	sha256h q0, q1, v21.4s
-	eor w8, w8, w16, ror #19
+	ror w9, w8, #7
+	eor w9, w9, w8, ror #18
+	eor w9, w9, w8, lsr #3
+	add w9, w9, w21
 	sha256h2 q1, q20, v21.4s
-	eor w8, w8, w16, lsr #10
-	add w8, w8, w11
 	mov v20.16b, v6.16b
 	add v21.4s, v15.4s, v19.4s
 	sha256h q6, q7, v22.4s
-	stp w17, w8, [x29, #72]
 	sha256h2 q7, q20, v22.4s
-	ror w27, w17, #17
 	mov v20.16b, v12.16b
 	ldp q18, q19, [x6, #224]
 	sha256h q12, q13, v21.4s
-	eor w27, w27, w17, ror #19
-	eor w27, w27, w17, lsr #10
+	add w10, w8, w22
+	stp w9, w10, [x29, #136]
 	sha256h2 q13, q20, v21.4s
-	add w12, w12, w27
 	add v21.4s, v4.4s, v18.4s
 	mov v20.16b, v0.16b
 	add v22.4s, v10.4s, v18.4s
 	sha256h q0, q1, v21.4s
-	ror w27, w8, #17
 	sha256h2 q1, q20, v21.4s
-	eor w27, w27, w8, ror #19
-	eor w27, w27, w8, lsr #10
+	ror w11, w9, #17
+	eor w11, w11, w9, ror #19
+	eor w11, w11, w9, lsr #10
+	eor w11, w11, #0x80000000
 	mov v20.16b, v6.16b
 	add v21.4s, v16.4s, v18.4s
 	sha256h q6, q7, v22.4s
-	add w13, w13, w27
 	sha256h2 q7, q20, v22.4s
-	stp w12, w13, [x29, #80]
-	ldp w27, w30, [x0, #56]
 	mov v20.16b, v12.16b
 	sha256h q12, q13, v21.4s
-	add w14, w14, w27
 	sha256h2 q13, q20, v21.4s
-	ror w27, w12, #17
+	ror w12, w10, #17
+	eor w12, w12, w10, ror #19
+	eor w12, w12, w10, lsr #10
+	stp w11, w12, [x29, #144]
 	add v21.4s, v5.4s, v19.4s
 	mov v20.16b, v0.16b
 	add v22.4s, v11.4s, v19.4s
 	sha256h q0, q1, v21.4s
-	eor w27, w27, w12, ror #19
-	eor w27, w27, w12, lsr #10
 	sha256h2 q1, q20, v21.4s
-	add w14, w14, w27
 	mov v20.16b, v6.16b
 	add v21.4s, v17.4s, v19.4s
 	sha256h q6, q7, v22.4s
-	add w15, w15, w30
 	sha256h2 q7, q20, v22.4s
-	ror w27, w13, #17
-	eor w27, w27, w13, ror #19
 	add v2.4s, v0.4s, v23.4s
 	add v3.4s, v1.4s, v24.4s
 	mov v0.16b, v25.16b
@@ -3020,10 +2991,7 @@ sha256d_c3_s31_r60_chunk_aarch64:
 	mov v20.16b, v12.16b
 	ldp q18, q19, [x6, #0]
 	sha256h q12, q13, v21.4s
-	eor w27, w27, w13, lsr #10
 	sha256h2 q13, q20, v21.4s
-	add w15, w15, w27
-	stp w14, w15, [x29, #88]
 	add v8.4s, v6.4s, v23.4s
 	add v9.4s, v7.4s, v24.4s
 	mov v6.16b, v25.16b
@@ -3043,18 +3011,37 @@ sha256d_c3_s31_r60_chunk_aarch64:
 	sha256h2 q7, q20, v22.4s
 	mov v20.16b, v12.16b
 	sha256h q12, q13, v21.4s
+	ror w13, w11, #17
+	eor w13, w13, w11, ror #19
+	eor w13, w13, w11, lsr #10
+	add w13, w13, #640
 	sha256h2 q13, q20, v21.4s
 	sha256su0 v2.4s, v3.4s
 	sha256su0 v8.4s, v9.4s
+	ldp w27, w28, [x0, #32]
+	ror w14, w12, #17
+	eor w14, w14, w12, ror #19
+	eor w14, w14, w12, lsr #10
+	add w14, w14, w27
+	stp w13, w14, [x29, #152]
 	sha256su0 v14.4s, v15.4s
 	sha256su1 v2.4s, v27.4s, v29.4s
 	sha256su1 v8.4s, v27.4s, v29.4s
+	ror w15, w13, #17
+	eor w15, w15, w13, ror #19
+	eor w15, w15, w13, lsr #10
+	add w15, w15, w28
 	add v21.4s, v3.4s, v19.4s
 	sha256su1 v14.4s, v27.4s, v29.4s
 	mov v20.16b, v0.16b
 	add v22.4s, v9.4s, v19.4s
 	sha256h q0, q1, v21.4s
 	sha256h2 q1, q20, v21.4s
+	ror w16, w14, #17
+	eor w16, w16, w14, ror #19
+	eor w16, w16, w14, lsr #10
+	add w16, w16, w9
+	stp w15, w16, [x29, #160]
 	mov v20.16b, v6.16b
 	add v21.4s, v15.4s, v19.4s
 	sha256h q6, q7, v22.4s
@@ -3063,389 +3050,395 @@ sha256d_c3_s31_r60_chunk_aarch64:
 	ldp q18, q19, [x6, #32]
 	sha256h q12, q13, v21.4s
 	sha256h2 q13, q20, v21.4s
-	fmov w8, s2
+	fmov w27, s2
 	sha256su0 v3.4s, v27.4s
-	fmov w9, s8
-	sha256su0 v9.4s, v27.4s
-	fmov w10, s14
-	sha256su0 v15.4s, v27.4s
 	mov v5.16b, v31.16b
-	ror w11, w8, #7
-	eor w11, w11, w8, ror #18
-	sha256su1 v3.4s, v29.4s, v2.4s
-	eor w11, w11, w8, lsr #3
-	add w11, w11, #256
-	mov v5.s[3], w11
-	sha256su1 v9.4s, v29.4s, v8.4s
+	sha256su0 v9.4s, v27.4s
 	mov v11.16b, v31.16b
-	ror w11, w9, #7
-	eor w11, w11, w9, ror #18
+	sha256su0 v15.4s, v27.4s
+	ror w30, w27, #7
+	eor w30, w30, w27, ror #18
+	sha256su1 v3.4s, v29.4s, v2.4s
+	eor w30, w30, w27, lsr #3
+	add w30, w30, #256
+	sha256su1 v9.4s, v29.4s, v8.4s
+	mov v5.s[3], w30
 	sha256su1 v15.4s, v29.4s, v14.4s
+	ror w17, w15, #17
+	eor w17, w17, w15, ror #19
+	eor w17, w17, w15, lsr #10
+	add w17, w17, w10
 	mov v20.16b, v0.16b
+	fmov w27, s8
 	sha256h q0, q1, v18.4s
-	eor w11, w11, w9, lsr #3
 	sha256h2 q1, q20, v18.4s
-	add w11, w11, #256
 	mov v20.16b, v6.16b
+	ror w30, w27, #7
+	eor w30, w30, w27, ror #18
 	sha256h q6, q7, v18.4s
-	mov v11.s[3], w11
+	eor w30, w30, w27, lsr #3
+	add w30, w30, #256
 	sha256h2 q7, q20, v18.4s
-	mov v17.16b, v31.16b
+	mov v11.s[3], w30
 	mov v20.16b, v12.16b
+	fmov w27, s14
+	mov v17.16b, v31.16b
 	sha256h q12, q13, v18.4s
-	ror w11, w10, #7
-	sha256h2 q13, q20, v18.4s
-	eor w11, w11, w10, ror #18
 	mov v4.16b, v27.16b
+	sha256h2 q13, q20, v18.4s
 	mov v10.16b, v27.16b
-	mov v16.16b, v27.16b
+	ror w30, w27, #7
+	eor w30, w30, w27, ror #18
 	sha256su1 v4.4s, v2.4s, v3.4s
-	eor w11, w11, w10, lsr #3
+	mov v16.16b, v27.16b
+	eor w30, w30, w27, lsr #3
+	add w30, w30, #256
 	sha256su1 v10.4s, v8.4s, v9.4s
-	add w11, w11, #256
+	mov v17.s[3], w30
 	sha256su1 v16.4s, v14.4s, v15.4s
-	mov v17.s[3], w11
 	mov v20.16b, v0.16b
 	sha256h q0, q1, v19.4s
 	sha256h2 q1, q20, v19.4s
 	mov v20.16b, v6.16b
 	sha256h q6, q7, v19.4s
 	sha256h2 q7, q20, v19.4s
+	ror w8, w16, #17
+	eor w8, w8, w16, ror #19
+	eor w8, w8, w16, lsr #10
+	add w8, w8, w11
+	stp w17, w8, [x29, #168]
 	mov v20.16b, v12.16b
 	sha256h q12, q13, v19.4s
 	sha256h2 q13, q20, v19.4s
 	ldp q18, q19, [x6, #64]
 	sha256su1 v5.4s, v3.4s, v4.4s
+	ror w27, w17, #17
+	eor w27, w27, w17, ror #19
+	eor w27, w27, w17, lsr #10
+	add w12, w12, w27
 	sha256su1 v11.4s, v9.4s, v10.4s
 	add v21.4s, v2.4s, v18.4s
 	sha256su1 v17.4s, v15.4s, v16.4s
 	mov v20.16b, v0.16b
 	add v22.4s, v8.4s, v18.4s
 	sha256h q0, q1, v21.4s
-	add x29, sp, #288
 	sha256h2 q1, q20, v21.4s
-	add w8, w1, w24
+	ror w27, w8, #17
+	eor w27, w27, w8, ror #19
+	eor w27, w27, w8, lsr #10
+	add w13, w13, w27
+	stp w12, w13, [x29, #176]
 	mov v20.16b, v6.16b
 	add v21.4s, v14.4s, v18.4s
 	sha256h q6, q7, v22.4s
-	add w8, w8, w2
-	rev w8, w8
 	sha256h2 q7, q20, v22.4s
-	add w9, w8, w19
 	mov v20.16b, v12.16b
 	sha256h q12, q13, v21.4s
-	add w10, w8, w20
 	sha256h2 q13, q20, v21.4s
-	str w9, [x29, #0]
-	str w10, [x29, #16]
+	ldp w27, w30, [x0, #56]
+	add w14, w14, w27
+	ror w27, w12, #17
+	eor w27, w27, w12, ror #19
+	eor w27, w27, w12, lsr #10
+	add w14, w14, w27
+	add w15, w15, w30
 	sha256su0 v2.4s, v3.4s
-	ror w9, w8, #7
 	sha256su0 v8.4s, v9.4s
-	eor w9, w9, w8, ror #18
-	eor w9, w9, w8, lsr #3
 	sha256su0 v14.4s, v15.4s
-	add w9, w9, w21
 	sha256su1 v2.4s, v4.4s, v5.4s
-	add w10, w8, w22
+	ror w27, w13, #17
+	eor w27, w27, w13, ror #19
+	eor w27, w27, w13, lsr #10
+	add w15, w15, w27
+	stp w14, w15, [x29, #184]
 	sha256su1 v8.4s, v10.4s, v11.4s
-	stp w9, w10, [x29, #40]
-	ror w11, w9, #17
 	add v21.4s, v3.4s, v19.4s
 	sha256su1 v14.4s, v16.4s, v17.4s
-	eor w11, w11, w9, ror #19
 	mov v20.16b, v0.16b
 	add v22.4s, v9.4s, v19.4s
 	sha256h q0, q1, v21.4s
-	eor w11, w11, w9, lsr #10
-	eor w11, w11, #0x80000000
+	ldp w8, w9, [sp, #48]
 	sha256h2 q1, q20, v21.4s
-	ror w12, w10, #17
+	ldr w10, [sp, #60]
 	mov v20.16b, v6.16b
 	add v21.4s, v15.4s, v19.4s
 	sha256h q6, q7, v22.4s
-	eor w12, w12, w10, ror #19
+	ldr w11, [sp, #40]
 	sha256h2 q7, q20, v22.4s
-	eor w12, w12, w10, lsr #10
-	stp w11, w12, [x29, #48]
+	ror w12, w9, #7
 	mov v20.16b, v12.16b
 	ldp q18, q19, [x6, #96]
 	sha256h q12, q13, v21.4s
-	ror w13, w11, #17
+	eor w12, w12, w9, ror #18
 	sha256h2 q13, q20, v21.4s
+	eor w12, w12, w9, lsr #3
+	add w8, w8, w10
+	sha256su0 v3.4s, v4.4s
+	ror w13, w11, #17
+	sha256su0 v9.4s, v10.4s
 	eor w13, w13, w11, ror #19
 	eor w13, w13, w11, lsr #10
-	sha256su0 v3.4s, v4.4s
-	add w13, w13, #640
-	sha256su0 v9.4s, v10.4s
-	ldp w27, w28, [x0, #32]
 	sha256su0 v15.4s, v16.4s
-	ror w14, w12, #17
-	eor w14, w14, w12, ror #19
+	add w8, w8, w12
+	add w8, w8, w13
 	sha256su1 v3.4s, v5.4s, v2.4s
-	eor w14, w14, w12, lsr #10
+	add w8, w8, w25
+	ldp w9, w10, [sp, #0]
 	sha256su1 v9.4s, v11.4s, v8.4s
-	add w14, w14, w27
-	stp w13, w14, [x29, #56]
+	ldp w11, w12, [sp, #8]
 	add v21.4s, v4.4s, v18.4s
 	sha256su1 v15.4s, v17.4s, v14.4s
-	ror w15, w13, #17
+	ror w13, w9, #2
+	eor w13, w13, w9, ror #13
 	mov v20.16b, v0.16b
 	add v22.4s, v10.4s, v18.4s
 	sha256h q0, q1, v21.4s
-	eor w15, w15, w13, ror #19
+	eor w13, w13, w9, ror #22
 	sha256h2 q1, q20, v21.4s
-	eor w15, w15, w13, lsr #10
-	add w15, w15, w28
+	orr w14, w10, w11
 	mov v20.16b, v6.16b
 	add v21.4s, v16.4s, v18.4s
 	sha256h q6, q7, v22.4s
-	ror w16, w14, #17
+	and w15, w10, w11
 	sha256h2 q7, q20, v22.4s
-	eor w16, w16, w14, ror #19
+	and w14, w14, w9
 	mov v20.16b, v12.16b
 	sha256h q12, q13, v21.4s
-	eor w16, w16, w14, lsr #10
-	add w16, w16, w9
+	orr w14, w14, w15
+	add w8, w8, w13
 	sha256h2 q13, q20, v21.4s
-	stp w15, w16, [x29, #64]
+	add w8, w8, w14
 	sha256su0 v4.4s, v5.4s
-	ror w17, w15, #17
-	eor w17, w17, w15, ror #19
+	sub w8, w8, w12
+	ldp w9, w10, [sp, #16]
 	sha256su0 v10.4s, v11.4s
-	eor w17, w17, w15, lsr #10
+	ldp w11, w12, [sp, #24]
+	ror w13, w9, #6
 	sha256su0 v16.4s, v17.4s
-	add w17, w17, w10
+	eor w13, w13, w9, ror #11
+	eor w13, w13, w9, ror #25
 	sha256su1 v4.4s, v2.4s, v3.4s
-	ror w8, w16, #17
-	eor w8, w8, w16, ror #19
+	and w14, w9, w10
+	bic w15, w11, w9
 	sha256su1 v10.4s, v8.4s, v9.4s
-	eor w8, w8, w16, lsr #10
+	orr w14, w14, w15
 	add v21.4s, v5.4s, v19.4s
 	sha256su1 v16.4s, v14.4s, v15.4s
-	add w8, w8, w11
-	stp w17, w8, [x29, #72]
+	add w8, w8, w12, lsl #1
+	add w8, w8, w13
 	mov v20.16b, v0.16b
 	add v22.4s, v11.4s, v19.4s
 	sha256h q0, q1, v21.4s
-	ror w27, w17, #17
+	add w8, w8, w14
 	sha256h2 q1, q20, v21.4s
-	eor w27, w27, w17, ror #19
+	rev w8, w8
 	mov v20.16b, v6.16b
 	add v21.4s, v17.4s, v19.4s
 	sha256h q6, q7, v22.4s
-	eor w27, w27, w17, lsr #10
-	add w12, w12, w27
+	cmp w8, w4
 	sha256h2 q7, q20, v22.4s
-	ror w27, w8, #17
+	cset w26, ls
 	mov v20.16b, v12.16b
 	ldp q18, q19, [x6, #128]
 	sha256h q12, q13, v21.4s
-	eor w27, w27, w8, ror #19
-	eor w27, w27, w8, lsr #10
+	ldp w8, w9, [sp, #112]
 	sha256h2 q13, q20, v21.4s
-	add w13, w13, w27
+	ldr w10, [sp, #124]
 	sha256su0 v5.4s, v2.4s
-	stp w12, w13, [x29, #80]
+	ldr w11, [sp, #104]
+	ror w12, w9, #7
 	sha256su0 v11.4s, v8.4s
-	ldp w27, w30, [x0, #56]
-	add w14, w14, w27
+	eor w12, w12, w9, ror #18
+	eor w12, w12, w9, lsr #3
 	sha256su0 v17.4s, v14.4s
-	ror w27, w12, #17
+	add w8, w8, w10
+	ror w13, w11, #17
 	sha256su1 v5.4s, v3.4s, v4.4s
-	eor w27, w27, w12, ror #19
-	eor w27, w27, w12, lsr #10
+	eor w13, w13, w11, ror #19
 	sha256su1 v11.4s, v9.4s, v10.4s
-	add w14, w14, w27
+	eor w13, w13, w11, lsr #10
+	add w8, w8, w12
 	add v21.4s, v2.4s, v18.4s
 	sha256su1 v17.4s, v15.4s, v16.4s
-	add w15, w15, w30
+	add w8, w8, w13
 	mov v20.16b, v0.16b
 	add v22.4s, v8.4s, v18.4s
 	sha256h q0, q1, v21.4s
-	ror w27, w13, #17
-	eor w27, w27, w13, ror #19
+	add w8, w8, w25
+	ldp w9, w10, [sp, #64]
 	sha256h2 q1, q20, v21.4s
-	eor w27, w27, w13, lsr #10
+	ldp w11, w12, [sp, #72]
 	mov v20.16b, v6.16b
 	add v21.4s, v14.4s, v18.4s
 	sha256h q6, q7, v22.4s
-	add w15, w15, w27
-	stp w14, w15, [x29, #88]
+	ror w13, w9, #2
 	sha256h2 q7, q20, v22.4s
-	add x29, sp, #384
+	eor w13, w13, w9, ror #13
 	mov v20.16b, v12.16b
 	sha256h q12, q13, v21.4s
-	add w8, w1, w24
+	eor w13, w13, w9, ror #22
 	sha256h2 q13, q20, v21.4s
-	add w8, w8, w23
-	rev w8, w8
+	orr w14, w10, w11
+	and w15, w10, w11
 	sha256su0 v2.4s, v3.4s
-	add w9, w8, w19
+	and w14, w14, w9
+	orr w14, w14, w15
 	sha256su0 v8.4s, v9.4s
-	add w10, w8, w20
+	add w8, w8, w13
 	sha256su0 v14.4s, v15.4s
-	str w9, [x29, #0]
-	str w10, [x29, #16]
+	add w8, w8, w14
+	sub w8, w8, w12
 	sha256su1 v2.4s, v4.4s, v5.4s
-	ror w9, w8, #7
+	ldp w9, w10, [sp, #80]
+	ldp w11, w12, [sp, #88]
 	sha256su1 v8.4s, v10.4s, v11.4s
-	eor w9, w9, w8, ror #18
-	eor w9, w9, w8, lsr #3
+	ror w13, w9, #6
+	eor w13, w13, w9, ror #11
 	add v21.4s, v3.4s, v19.4s
 	sha256su1 v14.4s, v16.4s, v17.4s
-	add w9, w9, w21
+	eor w13, w13, w9, ror #25
 	mov v20.16b, v0.16b
 	add v22.4s, v9.4s, v19.4s
 	sha256h q0, q1, v21.4s
-	add w10, w8, w22
+	and w14, w9, w10
 	sha256h2 q1, q20, v21.4s
-	stp w9, w10, [x29, #40]
-	ror w11, w9, #17
+	bic w15, w11, w9
 	mov v20.16b, v6.16b
 	add v21.4s, v15.4s, v19.4s
 	sha256h q6, q7, v22.4s
-	eor w11, w11, w9, ror #19
+	orr w14, w14, w15
 	sha256h2 q7, q20, v22.4s
-	eor w11, w11, w9, lsr #10
-	eor w11, w11, #0x80000000
+	add w8, w8, w12, lsl #1
 	mov v20.16b, v12.16b
 	ldp q18, q19, [x6, #160]
 	sha256h q12, q13, v21.4s
-	ror w12, w10, #17
+	add w8, w8, w13
+	add w8, w8, w14
 	sha256h2 q13, q20, v21.4s
-	eor w12, w12, w10, ror #19
+	rev w8, w8
 	sha256su0 v3.4s, v4.4s
-	eor w12, w12, w10, lsr #10
-	stp w11, w12, [x29, #48]
+	cmp w8, w4
+	cset w9, ls
 	sha256su0 v9.4s, v10.4s
-	ror w13, w11, #17
+	orr w26, w26, w9, lsl #1
 	sha256su0 v15.4s, v16.4s
-	eor w13, w13, w11, ror #19
-	eor w13, w13, w11, lsr #10
+	ldp w8, w9, [sp, #176]
+	ldr w10, [sp, #188]
 	sha256su1 v3.4s, v5.4s, v2.4s
-	add w13, w13, #640
+	ldr w11, [sp, #168]
+	ror w12, w9, #7
 	sha256su1 v9.4s, v11.4s, v8.4s
-	ldp w27, w28, [x0, #32]
+	eor w12, w12, w9, ror #18
+	eor w12, w12, w9, lsr #3
 	add v21.4s, v4.4s, v18.4s
 	sha256su1 v15.4s, v17.4s, v14.4s
-	ror w14, w12, #17
-	eor w14, w14, w12, ror #19
+	add w8, w8, w10
 	mov v20.16b, v0.16b
 	add v22.4s, v10.4s, v18.4s
 	sha256h q0, q1, v21.4s
-	eor w14, w14, w12, lsr #10
+	ror w13, w11, #17
 	sha256h2 q1, q20, v21.4s
-	add w14, w14, w27
-	stp w13, w14, [x29, #56]
+	eor w13, w13, w11, ror #19
 	mov v20.16b, v6.16b
 	add v21.4s, v16.4s, v18.4s
 	sha256h q6, q7, v22.4s
-	ror w15, w13, #17
+	eor w13, w13, w11, lsr #10
 	sha256h2 q7, q20, v22.4s
-	eor w15, w15, w13, ror #19
+	add w8, w8, w12
 	mov v20.16b, v12.16b
 	sha256h q12, q13, v21.4s
-	eor w15, w15, w13, lsr #10
-	add w15, w15, w28
+	add w8, w8, w13
+	add w8, w8, w25
 	sha256h2 q13, q20, v21.4s
-	ror w16, w14, #17
+	ldp w9, w10, [sp, #128]
 	sha256su0 v4.4s, v5.4s
-	eor w16, w16, w14, ror #19
+	ldp w11, w12, [sp, #136]
+	ror w13, w9, #2
 	sha256su0 v10.4s, v11.4s
-	eor w16, w16, w14, lsr #10
-	add w16, w16, w9
+	eor w13, w13, w9, ror #13
+	eor w13, w13, w9, ror #22
 	sha256su0 v16.4s, v17.4s
-	stp w15, w16, [x29, #64]
+	orr w14, w10, w11
+	and w15, w10, w11
 	sha256su1 v4.4s, v2.4s, v3.4s
-	ror w17, w15, #17
-	eor w17, w17, w15, ror #19
+	and w14, w14, w9
+	orr w14, w14, w15
 	sha256su1 v10.4s, v8.4s, v9.4s
-	eor w17, w17, w15, lsr #10
+	add w8, w8, w13
 	add v21.4s, v5.4s, v19.4s
 	sha256su1 v16.4s, v14.4s, v15.4s
-	add w17, w17, w10
+	add w8, w8, w14
+	sub w8, w8, w12
 	mov v20.16b, v0.16b
 	add v22.4s, v11.4s, v19.4s
 	sha256h q0, q1, v21.4s
-	ror w8, w16, #17
-	eor w8, w8, w16, ror #19
+	ldp w9, w10, [sp, #144]
 	sha256h2 q1, q20, v21.4s
-	eor w8, w8, w16, lsr #10
+	ldp w11, w12, [sp, #152]
 	mov v20.16b, v6.16b
 	add v21.4s, v17.4s, v19.4s
 	sha256h q6, q7, v22.4s
-	add w8, w8, w11
-	stp w17, w8, [x29, #72]
+	ror w13, w9, #6
 	sha256h2 q7, q20, v22.4s
-	ror w27, w17, #17
+	eor w13, w13, w9, ror #11
 	mov v20.16b, v12.16b
 	ldp q18, q19, [x6, #192]
 	sha256h q12, q13, v21.4s
-	eor w27, w27, w17, ror #19
 	sha256h2 q13, q20, v21.4s
-	eor w27, w27, w17, lsr #10
-	add w12, w12, w27
+	eor w13, w13, w9, ror #25
 	add v21.4s, v2.4s, v18.4s
+	str q4, [sp, #32]
+	stp d5, d3, [sp, #48]
 	mov v20.16b, v0.16b
 	add v22.4s, v8.4s, v18.4s
 	sha256h q0, q1, v21.4s
-	ror w27, w8, #17
 	sha256h2 q1, q20, v21.4s
-	eor w27, w27, w8, ror #19
-	eor w27, w27, w8, lsr #10
+	and w14, w9, w10
 	mov v20.16b, v6.16b
 	add v21.4s, v14.4s, v18.4s
 	sha256h q6, q7, v22.4s
-	add w13, w13, w27
+	bic w15, w11, w9
 	sha256h2 q7, q20, v22.4s
-	stp w12, w13, [x29, #80]
 	mov v20.16b, v12.16b
 	sha256h q12, q13, v21.4s
-	ldp w27, w30, [x0, #56]
-	add w14, w14, w27
+	orr w14, w14, w15
 	sha256h2 q13, q20, v21.4s
-	ror w27, w12, #17
+	add w8, w8, w12, lsl #1
 	add v21.4s, v3.4s, v19.4s
 	mov v20.16b, v0.16b
 	add v22.4s, v9.4s, v19.4s
 	sha256h q0, q1, v21.4s
-	eor w27, w27, w12, ror #19
-	eor w27, w27, w12, lsr #10
+	add w8, w8, w13
 	sha256h2 q1, q20, v21.4s
-	add w14, w14, w27
+	add w8, w8, w14
 	mov v20.16b, v6.16b
 	add v21.4s, v15.4s, v19.4s
 	sha256h q6, q7, v22.4s
-	add w15, w15, w30
+	rev w8, w8
 	sha256h2 q7, q20, v22.4s
-	ror w27, w13, #17
-	eor w27, w27, w13, ror #19
+	cmp w8, w4
 	mov v20.16b, v12.16b
 	ldr q18, [x6, #224]
 	sha256h q12, q13, v21.4s
-	eor w27, w27, w13, lsr #10
+	cset w9, ls
 	sha256h2 q13, q20, v21.4s
-	add w15, w15, w27
-	stp w14, w15, [x29, #88]
+	orr w26, w26, w9, lsl #2
 	add v21.4s, v4.4s, v18.4s
+	str q10, [sp, #96]
+	stp d11, d9, [sp, #112]
 	add v22.4s, v10.4s, v18.4s
+	str q16, [sp, #160]
 	sha256h2 q1, q0, v21.4s
 	add v21.4s, v16.4s, v18.4s
+	stp d17, d15, [sp, #176]
 	cmp w7, w3
 	sha256h2 q7, q6, v22.4s
 	csel w26, wzr, w26, eq
 	stp q0, q1, [sp, #0]
-	str q4, [sp, #32]
-	stp d5, d3, [sp, #48]
 	sha256h2 q13, q12, v21.4s
 	stp q6, q7, [sp, #64]
-	str q10, [sp, #96]
-	stp d11, d9, [sp, #112]
 	stp q12, q13, [sp, #128]
-	str q16, [sp, #160]
-	stp d17, d15, [sp, #176]
 	cbnz w26, .Lsha256d_c3_s31_r60_chunk_aarch64_hit_prev
-	add w1, w1, w24
 	subs w7, w7, #1
 	b.ne .Lsha256d_c3_s31_r60_chunk_aarch64_loop
 	ldp w8, w9, [sp, #48]
@@ -3567,6 +3560,7 @@ sha256d_c3_s31_r60_chunk_aarch64:
 	cmp w8, w4
 	cset w9, ls
 	orr w26, w26, w9, lsl #2
+	ldr x5, [sp, #640]
 	cbz w26, 1f
 	sub w7, w3, #1
 	str w7, [x5]
@@ -3577,6 +3571,7 @@ sha256d_c3_s31_r60_chunk_aarch64:
 	mov w0, wzr
 	b .Lsha256d_c3_s31_r60_chunk_aarch64_done
 .Lsha256d_c3_s31_r60_chunk_aarch64_hit_prev:
+	ldr x5, [sp, #640]
 	sub w7, w3, w7
 	sub w7, w7, #1
 	str w7, [x5]
@@ -3593,7 +3588,7 @@ sha256d_c3_s31_r60_chunk_aarch64:
 	ldp x23, x24, [x9, #32]
 	ldp x21, x22, [x9, #16]
 	ldp x19, x20, [x9, #0]
-	add sp, sp, #640
+	add sp, sp, #656
 	.cfi_def_cfa_offset 0
 	ret
 .Lsha256d_c3_s31_r60_chunk_aarch64_empty:
@@ -3611,8 +3606,8 @@ sha256d_c3_s31_r60_chunk_aarch64:
 sha256d_c3_s35_r60_chunk_aarch64:
 	.cfi_startproc
 	cbz w3, .Lsha256d_c3_s35_r60_chunk_aarch64_empty
-	sub sp, sp, #688
-	.cfi_def_cfa_offset 688
+	sub sp, sp, #704
+	.cfi_def_cfa_offset 704
 	add x9, sp, #528
 	stp x19, x20, [x9, #0]
 	stp x21, x22, [x9, #16]
@@ -3624,14 +3619,17 @@ sha256d_c3_s35_r60_chunk_aarch64:
 	stp d10, d11, [x9, #112]
 	stp d12, d13, [x9, #128]
 	stp d14, d15, [x9, #144]
+	str x5, [x9, #160]
 	adrp x6, .Lcrypto_k
 	add x6, x6, :lo12:.Lcrypto_k
 	ldp w19, w20, [x0, #96]
 	ldp w21, w22, [x0, #104]
+	ldr w5, [x0, #112]
 	lsl w23, w2, #1
 	add w24, w23, w2
 	movz w25, #0xcd13
 	movk w25, #0xec9f, lsl #16
+	add x29, sp, #304
 	ldp q23, q24, [x0, #64]
 	ldp q25, q26, [x6, #304]
 	ldr q27, [x6, #336]
@@ -3657,19 +3655,17 @@ sha256d_c3_s35_r60_chunk_aarch64:
 	str q2, [sp, #336]
 	stp q0, q1, [sp, #416]
 	str q2, [sp, #448]
-	add x29, sp, #192
-	mov w8, w1
-	rev w8, w8
+	rev w8, w1
 	add w9, w8, w19
 	add w10, w8, w20
-	str w9, [x29, #0]
-	str w10, [x29, #16]
+	stur w9, [x29, #-112]
+	stur w10, [x29, #-96]
 	ror w9, w8, #7
 	eor w9, w9, w8, ror #18
 	eor w9, w9, w8, lsr #3
 	add w9, w9, w21
 	add w10, w8, w22
-	stp w9, w10, [x29, #40]
+	stp w9, w10, [x29, #-72]
 	ror w11, w9, #17
 	eor w11, w11, w9, ror #19
 	eor w11, w11, w9, lsr #10
@@ -3677,7 +3673,7 @@ sha256d_c3_s35_r60_chunk_aarch64:
 	ror w12, w10, #17
 	eor w12, w12, w10, ror #19
 	eor w12, w12, w10, lsr #10
-	stp w11, w12, [x29, #48]
+	stp w11, w12, [x29, #-64]
 	ror w13, w11, #17
 	eor w13, w13, w11, ror #19
 	eor w13, w13, w11, lsr #10
@@ -3687,7 +3683,7 @@ sha256d_c3_s35_r60_chunk_aarch64:
 	eor w14, w14, w12, ror #19
 	eor w14, w14, w12, lsr #10
 	add w14, w14, w27
-	stp w13, w14, [x29, #56]
+	stp w13, w14, [x29, #-56]
 	ror w15, w13, #17
 	eor w15, w15, w13, ror #19
 	eor w15, w15, w13, lsr #10
@@ -3696,7 +3692,7 @@ sha256d_c3_s35_r60_chunk_aarch64:
 	eor w16, w16, w14, ror #19
 	eor w16, w16, w14, lsr #10
 	add w16, w16, w9
-	stp w15, w16, [x29, #64]
+	stp w15, w16, [x29, #-48]
 	ror w17, w15, #17
 	eor w17, w17, w15, ror #19
 	eor w17, w17, w15, lsr #10
@@ -3705,7 +3701,7 @@ sha256d_c3_s35_r60_chunk_aarch64:
 	eor w8, w8, w16, ror #19
 	eor w8, w8, w16, lsr #10
 	add w8, w8, w11
-	stp w17, w8, [x29, #72]
+	stp w17, w8, [x29, #-40]
 	ror w27, w17, #17
 	eor w27, w27, w17, ror #19
 	eor w27, w27, w17, lsr #10
@@ -3714,7 +3710,7 @@ sha256d_c3_s35_r60_chunk_aarch64:
 	eor w27, w27, w8, ror #19
 	eor w27, w27, w8, lsr #10
 	add w13, w13, w27
-	stp w12, w13, [x29, #80]
+	stp w12, w13, [x29, #-32]
 	ldp w27, w30, [x0, #56]
 	add w14, w14, w27
 	ror w27, w12, #17
@@ -3726,9 +3722,8 @@ sha256d_c3_s35_r60_chunk_aarch64:
 	eor w27, w27, w13, ror #19
 	eor w27, w27, w13, lsr #10
 	add w15, w15, w27
-	stp w14, w15, [x29, #88]
-	ldr w30, [x0, #112]
-	add w16, w16, w30
+	stp w14, w15, [x29, #-24]
+	add w16, w16, w5
 	ror w27, w14, #17
 	eor w27, w27, w14, ror #19
 	eor w27, w27, w14, lsr #10
@@ -3742,7 +3737,7 @@ sha256d_c3_s35_r60_chunk_aarch64:
 	eor w30, w30, w15, ror #19
 	eor w30, w30, w15, lsr #10
 	add w17, w17, w30
-	stp w16, w17, [x29, #96]
+	stp w16, w17, [x29, #-16]
 	ror w27, w10, #7
 	eor w27, w27, w10, ror #18
 	eor w27, w27, w10, lsr #3
@@ -3761,8 +3756,7 @@ sha256d_c3_s35_r60_chunk_aarch64:
 	eor w30, w30, w17, ror #19
 	eor w30, w30, w17, lsr #10
 	add w12, w12, w30
-	stp w8, w12, [x29, #104]
-	add x29, sp, #304
+	stp w8, w12, [x29, #-8]
 	add w8, w1, w2
 	rev w8, w8
 	add w9, w8, w19
@@ -3832,8 +3826,7 @@ sha256d_c3_s35_r60_chunk_aarch64:
 	eor w27, w27, w13, lsr #10
 	add w15, w15, w27
 	stp w14, w15, [x29, #88]
-	ldr w30, [x0, #112]
-	add w16, w16, w30
+	add w16, w16, w5
 	ror w27, w14, #17
 	eor w27, w27, w14, ror #19
 	eor w27, w27, w14, lsr #10
@@ -3867,19 +3860,18 @@ sha256d_c3_s35_r60_chunk_aarch64:
 	eor w30, w30, w17, lsr #10
 	add w12, w12, w30
 	stp w8, w12, [x29, #104]
-	add x29, sp, #416
 	add w8, w1, w23
 	rev w8, w8
 	add w9, w8, w19
 	add w10, w8, w20
-	str w9, [x29, #0]
-	str w10, [x29, #16]
+	str w9, [x29, #112]
+	str w10, [x29, #128]
 	ror w9, w8, #7
 	eor w9, w9, w8, ror #18
 	eor w9, w9, w8, lsr #3
 	add w9, w9, w21
 	add w10, w8, w22
-	stp w9, w10, [x29, #40]
+	stp w9, w10, [x29, #152]
 	ror w11, w9, #17
 	eor w11, w11, w9, ror #19
 	eor w11, w11, w9, lsr #10
@@ -3887,7 +3879,7 @@ sha256d_c3_s35_r60_chunk_aarch64:
 	ror w12, w10, #17
 	eor w12, w12, w10, ror #19
 	eor w12, w12, w10, lsr #10
-	stp w11, w12, [x29, #48]
+	stp w11, w12, [x29, #160]
 	ror w13, w11, #17
 	eor w13, w13, w11, ror #19
 	eor w13, w13, w11, lsr #10
@@ -3897,7 +3889,7 @@ sha256d_c3_s35_r60_chunk_aarch64:
 	eor w14, w14, w12, ror #19
 	eor w14, w14, w12, lsr #10
 	add w14, w14, w27
-	stp w13, w14, [x29, #56]
+	stp w13, w14, [x29, #168]
 	ror w15, w13, #17
 	eor w15, w15, w13, ror #19
 	eor w15, w15, w13, lsr #10
@@ -3906,7 +3898,7 @@ sha256d_c3_s35_r60_chunk_aarch64:
 	eor w16, w16, w14, ror #19
 	eor w16, w16, w14, lsr #10
 	add w16, w16, w9
-	stp w15, w16, [x29, #64]
+	stp w15, w16, [x29, #176]
 	ror w17, w15, #17
 	eor w17, w17, w15, ror #19
 	eor w17, w17, w15, lsr #10
@@ -3915,7 +3907,7 @@ sha256d_c3_s35_r60_chunk_aarch64:
 	eor w8, w8, w16, ror #19
 	eor w8, w8, w16, lsr #10
 	add w8, w8, w11
-	stp w17, w8, [x29, #72]
+	stp w17, w8, [x29, #184]
 	ror w27, w17, #17
 	eor w27, w27, w17, ror #19
 	eor w27, w27, w17, lsr #10
@@ -3924,7 +3916,7 @@ sha256d_c3_s35_r60_chunk_aarch64:
 	eor w27, w27, w8, ror #19
 	eor w27, w27, w8, lsr #10
 	add w13, w13, w27
-	stp w12, w13, [x29, #80]
+	stp w12, w13, [x29, #192]
 	ldp w27, w30, [x0, #56]
 	add w14, w14, w27
 	ror w27, w12, #17
@@ -3936,9 +3928,8 @@ sha256d_c3_s35_r60_chunk_aarch64:
 	eor w27, w27, w13, ror #19
 	eor w27, w27, w13, lsr #10
 	add w15, w15, w27
-	stp w14, w15, [x29, #88]
-	ldr w30, [x0, #112]
-	add w16, w16, w30
+	stp w14, w15, [x29, #200]
+	add w16, w16, w5
 	ror w27, w14, #17
 	eor w27, w27, w14, ror #19
 	eor w27, w27, w14, lsr #10
@@ -3952,7 +3943,7 @@ sha256d_c3_s35_r60_chunk_aarch64:
 	eor w30, w30, w15, ror #19
 	eor w30, w30, w15, lsr #10
 	add w17, w17, w30
-	stp w16, w17, [x29, #96]
+	stp w16, w17, [x29, #208]
 	ror w27, w10, #7
 	eor w27, w27, w10, ror #18
 	eor w27, w27, w10, lsr #3
@@ -3971,7 +3962,7 @@ sha256d_c3_s35_r60_chunk_aarch64:
 	eor w30, w30, w17, ror #19
 	eor w30, w30, w17, lsr #10
 	add w12, w12, w30
-	stp w8, w12, [x29, #104]
+	stp w8, w12, [x29, #216]
 	mov w7, w3
 	.p2align 4
 .Lsha256d_c3_s35_r60_chunk_aarch64_loop:
@@ -3981,449 +3972,425 @@ sha256d_c3_s35_r60_chunk_aarch64:
 	mov v20.16b, v0.16b
 	ldp q2, q3, [sp, #224]
 	sha256h q0, q1, v28.4s
-	ldp w8, w9, [sp, #48]
 	sha256h2 q1, q20, v28.4s
-	ldr w10, [sp, #60]
-	ldr w11, [sp, #40]
 	mov v20.16b, v6.16b
 	ldp q8, q9, [sp, #336]
 	sha256h q6, q7, v28.4s
-	ror w12, w9, #7
-	eor w12, w12, w9, ror #18
 	sha256h2 q7, q20, v28.4s
-	eor w12, w12, w9, lsr #3
 	mov v20.16b, v12.16b
 	ldp q14, q15, [sp, #448]
 	sha256h q12, q13, v28.4s
-	add w8, w8, w10
-	ror w13, w11, #17
 	sha256h2 q13, q20, v28.4s
-	eor w13, w13, w11, ror #19
-	eor w13, w13, w11, lsr #10
 	mov v20.16b, v0.16b
 	ldp q4, q5, [sp, #256]
 	sha256h q0, q1, v30.4s
-	add w8, w8, w12
 	sha256h2 q1, q20, v30.4s
-	add w8, w8, w13
-	add w8, w8, w25
 	mov v20.16b, v6.16b
 	ldp q10, q11, [sp, #368]
 	sha256h q6, q7, v30.4s
-	ldp w9, w10, [sp, #0]
-	ldp w11, w12, [sp, #8]
 	sha256h2 q7, q20, v30.4s
-	ror w13, w9, #2
 	mov v20.16b, v12.16b
 	ldp q16, q17, [sp, #480]
 	sha256h q12, q13, v30.4s
-	eor w13, w13, w9, ror #13
-	eor w13, w13, w9, ror #22
 	ldr q18, [x6, #288]
 	sha256h2 q13, q20, v30.4s
-	orr w14, w10, w11
-	and w15, w10, w11
 	mov v20.16b, v0.16b
 	sha256h q0, q1, v18.4s
-	and w14, w14, w9
 	sha256h2 q1, q20, v18.4s
-	orr w14, w14, w15
-	add w8, w8, w13
 	mov v20.16b, v6.16b
 	sha256h q6, q7, v18.4s
-	add w8, w8, w14
-	sub w8, w8, w12
 	sha256h2 q7, q20, v18.4s
-	ldp w9, w10, [sp, #16]
 	mov v20.16b, v12.16b
 	sha256h q12, q13, v18.4s
-	ldp w11, w12, [sp, #24]
-	ror w13, w9, #6
 	sha256h2 q13, q20, v18.4s
-	eor w13, w13, w9, ror #11
-	eor w13, w13, w9, ror #25
 	ldp q18, q19, [x6, #64]
 	add v21.4s, v2.4s, v18.4s
 	mov v20.16b, v0.16b
 	add v22.4s, v8.4s, v18.4s
 	sha256h q0, q1, v21.4s
-	and w14, w9, w10
 	ldr q2, [sp, #288]
 	sha256h2 q1, q20, v21.4s
-	bic w15, w11, w9
-	orr w14, w14, w15
 	mov v20.16b, v6.16b
 	add v21.4s, v14.4s, v18.4s
 	sha256h q6, q7, v22.4s
-	add w8, w8, w12, lsl #1
-	add w8, w8, w13
 	ldr q8, [sp, #400]
+	ldr q14, [sp, #512]
 	sha256h2 q7, q20, v22.4s
-	add w8, w8, w14
 	mov v20.16b, v12.16b
 	sha256h q12, q13, v21.4s
-	rev w8, w8
-	cmp w8, w4
-	ldr q14, [sp, #512]
 	sha256h2 q13, q20, v21.4s
-	cset w26, ls
-	ldp w8, w9, [sp, #112]
 	add v21.4s, v3.4s, v19.4s
 	mov v20.16b, v0.16b
 	add v22.4s, v9.4s, v19.4s
 	sha256h q0, q1, v21.4s
-	ldr w10, [sp, #124]
+	add w1, w1, w24
 	sha256h2 q1, q20, v21.4s
-	ldr w11, [sp, #104]
-	ror w12, w9, #7
+	rev w8, w1
+	add w9, w8, w19
+	add w10, w8, w20
+	stur w9, [x29, #-112]
+	stur w10, [x29, #-96]
 	mov v20.16b, v6.16b
 	add v21.4s, v15.4s, v19.4s
 	sha256h q6, q7, v22.4s
-	eor w12, w12, w9, ror #18
-	eor w12, w12, w9, lsr #3
 	sha256h2 q7, q20, v22.4s
-	add w8, w8, w10
 	mov v20.16b, v12.16b
 	ldp q18, q19, [x6, #96]
 	sha256h q12, q13, v21.4s
-	ror w13, w11, #17
-	eor w13, w13, w11, ror #19
-	sha256h2 q13, q20, v21.4s
-	eor w13, w13, w11, lsr #10
-	add w8, w8, w12
-	sha256su0 v3.4s, v4.4s
-	add w8, w8, w13
-	sha256su0 v9.4s, v10.4s
-	add w8, w8, w25
-	ldp w9, w10, [sp, #64]
-	sha256su0 v15.4s, v16.4s
-	ldp w11, w12, [sp, #72]
-	ror w13, w9, #2
-	sha256su1 v3.4s, v5.4s, v2.4s
-	eor w13, w13, w9, ror #13
-	eor w13, w13, w9, ror #22
-	sha256su1 v9.4s, v11.4s, v8.4s
-	orr w14, w10, w11
-	add v21.4s, v4.4s, v18.4s
-	sha256su1 v15.4s, v17.4s, v14.4s
-	and w15, w10, w11
-	and w14, w14, w9
-	mov v20.16b, v0.16b
-	add v22.4s, v10.4s, v18.4s
-	sha256h q0, q1, v21.4s
-	orr w14, w14, w15
-	add w8, w8, w13
-	sha256h2 q1, q20, v21.4s
-	add w8, w8, w14
-	mov v20.16b, v6.16b
-	add v21.4s, v16.4s, v18.4s
-	sha256h q6, q7, v22.4s
-	sub w8, w8, w12
-	ldp w9, w10, [sp, #80]
-	sha256h2 q7, q20, v22.4s
-	ldp w11, w12, [sp, #88]
-	ror w13, w9, #6
-	mov v20.16b, v12.16b
-	sha256h q12, q13, v21.4s
-	eor w13, w13, w9, ror #11
-	sha256h2 q13, q20, v21.4s
-	eor w13, w13, w9, ror #25
-	and w14, w9, w10
-	sha256su0 v4.4s, v5.4s
-	bic w15, w11, w9
-	orr w14, w14, w15
-	sha256su0 v10.4s, v11.4s
-	add w8, w8, w12, lsl #1
-	add w8, w8, w13
-	sha256su0 v16.4s, v17.4s
-	add w8, w8, w14
-	sha256su1 v4.4s, v2.4s, v3.4s
-	rev w8, w8
-	cmp w8, w4
-	sha256su1 v10.4s, v8.4s, v9.4s
-	cset w9, ls
-	orr w26, w26, w9, lsl #1
-	add v21.4s, v5.4s, v19.4s
-	sha256su1 v16.4s, v14.4s, v15.4s
-	ldp w8, w9, [sp, #176]
-	mov v20.16b, v0.16b
-	add v22.4s, v11.4s, v19.4s
-	sha256h q0, q1, v21.4s
-	ldr w10, [sp, #188]
-	ldr w11, [sp, #168]
-	sha256h2 q1, q20, v21.4s
-	ror w12, w9, #7
-	eor w12, w12, w9, ror #18
-	mov v20.16b, v6.16b
-	add v21.4s, v17.4s, v19.4s
-	sha256h q6, q7, v22.4s
-	eor w12, w12, w9, lsr #3
-	add w8, w8, w10
-	sha256h2 q7, q20, v22.4s
-	ror w13, w11, #17
-	mov v20.16b, v12.16b
-	ldp q18, q19, [x6, #128]
-	sha256h q12, q13, v21.4s
-	eor w13, w13, w11, ror #19
-	eor w13, w13, w11, lsr #10
-	sha256h2 q13, q20, v21.4s
-	add w8, w8, w12
-	add w8, w8, w13
-	sha256su0 v5.4s, v2.4s
-	add w8, w8, w25
-	sha256su0 v11.4s, v8.4s
-	ldp w9, w10, [sp, #128]
-	ldp w11, w12, [sp, #136]
-	sha256su0 v17.4s, v14.4s
-	ror w13, w9, #2
-	eor w13, w13, w9, ror #13
-	sha256su1 v5.4s, v3.4s, v4.4s
-	eor w13, w13, w9, ror #22
-	sha256su1 v11.4s, v9.4s, v10.4s
-	orr w14, w10, w11
-	and w15, w10, w11
-	add v21.4s, v2.4s, v18.4s
-	sha256su1 v17.4s, v15.4s, v16.4s
-	and w14, w14, w9
-	orr w14, w14, w15
-	mov v20.16b, v0.16b
-	add v22.4s, v8.4s, v18.4s
-	sha256h q0, q1, v21.4s
-	add w8, w8, w13
-	add w8, w8, w14
-	sha256h2 q1, q20, v21.4s
-	sub w8, w8, w12
-	mov v20.16b, v6.16b
-	add v21.4s, v14.4s, v18.4s
-	sha256h q6, q7, v22.4s
-	ldp w9, w10, [sp, #144]
-	ldp w11, w12, [sp, #152]
-	sha256h2 q7, q20, v22.4s
-	ror w13, w9, #6
-	eor w13, w13, w9, ror #11
-	mov v20.16b, v12.16b
-	sha256h q12, q13, v21.4s
-	eor w13, w13, w9, ror #25
-	sha256h2 q13, q20, v21.4s
-	and w14, w9, w10
-	bic w15, w11, w9
-	sha256su0 v2.4s, v3.4s
-	orr w14, w14, w15
-	add w8, w8, w12, lsl #1
-	sha256su0 v8.4s, v9.4s
-	add w8, w8, w13
-	sha256su0 v14.4s, v15.4s
-	add w8, w8, w14
-	rev w8, w8
-	sha256su1 v2.4s, v4.4s, v5.4s
-	cmp w8, w4
-	cset w9, ls
-	sha256su1 v8.4s, v10.4s, v11.4s
-	orr w26, w26, w9, lsl #2
-	add x29, sp, #192
-	add v21.4s, v3.4s, v19.4s
-	sha256su1 v14.4s, v16.4s, v17.4s
-	add w8, w1, w24
-	mov v20.16b, v0.16b
-	add v22.4s, v9.4s, v19.4s
-	sha256h q0, q1, v21.4s
-	rev w8, w8
-	add w9, w8, w19
-	sha256h2 q1, q20, v21.4s
-	add w10, w8, w20
-	str w9, [x29, #0]
-	mov v20.16b, v6.16b
-	add v21.4s, v15.4s, v19.4s
-	sha256h q6, q7, v22.4s
-	str w10, [x29, #16]
-	sha256h2 q7, q20, v22.4s
 	ror w9, w8, #7
 	eor w9, w9, w8, ror #18
-	mov v20.16b, v12.16b
-	ldp q18, q19, [x6, #160]
-	sha256h q12, q13, v21.4s
 	eor w9, w9, w8, lsr #3
 	add w9, w9, w21
 	sha256h2 q13, q20, v21.4s
-	add w10, w8, w22
-	stp w9, w10, [x29, #40]
 	sha256su0 v3.4s, v4.4s
-	ror w11, w9, #17
+	add w10, w8, w22
+	stp w9, w10, [x29, #-72]
 	sha256su0 v9.4s, v10.4s
+	ror w11, w9, #17
 	eor w11, w11, w9, ror #19
 	eor w11, w11, w9, lsr #10
-	sha256su0 v15.4s, v16.4s
 	eor w11, w11, #0x80000000
-	ror w12, w10, #17
+	sha256su0 v15.4s, v16.4s
 	sha256su1 v3.4s, v5.4s, v2.4s
+	ror w12, w10, #17
 	eor w12, w12, w10, ror #19
-	sha256su1 v9.4s, v11.4s, v8.4s
 	eor w12, w12, w10, lsr #10
-	stp w11, w12, [x29, #48]
+	stp w11, w12, [x29, #-64]
+	sha256su1 v9.4s, v11.4s, v8.4s
 	add v21.4s, v4.4s, v18.4s
 	sha256su1 v15.4s, v17.4s, v14.4s
 	ror w13, w11, #17
 	eor w13, w13, w11, ror #19
+	eor w13, w13, w11, lsr #10
+	add w13, w13, #640
 	mov v20.16b, v0.16b
 	add v22.4s, v10.4s, v18.4s
 	sha256h q0, q1, v21.4s
-	eor w13, w13, w11, lsr #10
 	sha256h2 q1, q20, v21.4s
-	add w13, w13, #640
 	ldp w27, w28, [x0, #32]
+	ror w14, w12, #17
+	eor w14, w14, w12, ror #19
+	eor w14, w14, w12, lsr #10
+	add w14, w14, w27
+	stp w13, w14, [x29, #-56]
 	mov v20.16b, v6.16b
 	add v21.4s, v16.4s, v18.4s
 	sha256h q6, q7, v22.4s
-	ror w14, w12, #17
-	eor w14, w14, w12, ror #19
 	sha256h2 q7, q20, v22.4s
-	eor w14, w14, w12, lsr #10
-	add w14, w14, w27
 	mov v20.16b, v12.16b
 	sha256h q12, q13, v21.4s
-	stp w13, w14, [x29, #56]
-	sha256h2 q13, q20, v21.4s
 	ror w15, w13, #17
 	eor w15, w15, w13, ror #19
-	sha256su0 v4.4s, v5.4s
 	eor w15, w15, w13, lsr #10
 	add w15, w15, w28
-	sha256su0 v10.4s, v11.4s
+	sha256h2 q13, q20, v21.4s
+	sha256su0 v4.4s, v5.4s
 	ror w16, w14, #17
-	sha256su0 v16.4s, v17.4s
 	eor w16, w16, w14, ror #19
 	eor w16, w16, w14, lsr #10
-	sha256su1 v4.4s, v2.4s, v3.4s
 	add w16, w16, w9
-	stp w15, w16, [x29, #64]
-	sha256su1 v10.4s, v8.4s, v9.4s
+	stp w15, w16, [x29, #-48]
+	sha256su0 v10.4s, v11.4s
+	sha256su0 v16.4s, v17.4s
 	ror w17, w15, #17
-	add v21.4s, v5.4s, v19.4s
-	sha256su1 v16.4s, v14.4s, v15.4s
 	eor w17, w17, w15, ror #19
 	eor w17, w17, w15, lsr #10
+	add w17, w17, w10
+	sha256su1 v4.4s, v2.4s, v3.4s
+	sha256su1 v10.4s, v8.4s, v9.4s
+	ror w8, w16, #17
+	eor w8, w8, w16, ror #19
+	eor w8, w8, w16, lsr #10
+	add w8, w8, w11
+	stp w17, w8, [x29, #-40]
+	add v21.4s, v5.4s, v19.4s
+	sha256su1 v16.4s, v14.4s, v15.4s
 	mov v20.16b, v0.16b
 	add v22.4s, v11.4s, v19.4s
 	sha256h q0, q1, v21.4s
-	add w17, w17, w10
-	ror w8, w16, #17
 	sha256h2 q1, q20, v21.4s
-	eor w8, w8, w16, ror #19
-	eor w8, w8, w16, lsr #10
+	ror w27, w17, #17
+	eor w27, w27, w17, ror #19
+	eor w27, w27, w17, lsr #10
+	add w12, w12, w27
 	mov v20.16b, v6.16b
 	add v21.4s, v17.4s, v19.4s
 	sha256h q6, q7, v22.4s
-	add w8, w8, w11
 	sha256h2 q7, q20, v22.4s
-	stp w17, w8, [x29, #72]
-	ror w27, w17, #17
 	mov v20.16b, v12.16b
-	ldp q18, q19, [x6, #192]
+	ldp q18, q19, [x6, #128]
 	sha256h q12, q13, v21.4s
-	eor w27, w27, w17, ror #19
-	eor w27, w27, w17, lsr #10
-	sha256h2 q13, q20, v21.4s
-	add w12, w12, w27
-	sha256su0 v5.4s, v2.4s
 	ror w27, w8, #17
 	eor w27, w27, w8, ror #19
-	sha256su0 v11.4s, v8.4s
 	eor w27, w27, w8, lsr #10
 	add w13, w13, w27
-	sha256su0 v17.4s, v14.4s
-	stp w12, w13, [x29, #80]
+	stp w12, w13, [x29, #-32]
+	sha256h2 q13, q20, v21.4s
+	sha256su0 v5.4s, v2.4s
 	ldp w27, w30, [x0, #56]
-	sha256su1 v5.4s, v3.4s, v4.4s
 	add w14, w14, w27
-	sha256su1 v11.4s, v9.4s, v10.4s
 	ror w27, w12, #17
 	eor w27, w27, w12, ror #19
-	add v21.4s, v2.4s, v18.4s
-	sha256su1 v17.4s, v15.4s, v16.4s
 	eor w27, w27, w12, lsr #10
 	add w14, w14, w27
+	add w15, w15, w30
+	sha256su0 v11.4s, v8.4s
+	sha256su0 v17.4s, v14.4s
+	sha256su1 v5.4s, v3.4s, v4.4s
+	ror w27, w13, #17
+	eor w27, w27, w13, ror #19
+	eor w27, w27, w13, lsr #10
+	add w15, w15, w27
+	stp w14, w15, [x29, #-24]
+	sha256su1 v11.4s, v9.4s, v10.4s
+	add v21.4s, v2.4s, v18.4s
+	sha256su1 v17.4s, v15.4s, v16.4s
 	mov v20.16b, v0.16b
 	add v22.4s, v8.4s, v18.4s
 	sha256h q0, q1, v21.4s
-	add w15, w15, w30
+	add w16, w16, w5
+	ror w27, w14, #17
+	eor w27, w27, w14, ror #19
+	eor w27, w27, w14, lsr #10
+	add w16, w16, w27
 	sha256h2 q1, q20, v21.4s
-	ror w27, w13, #17
-	eor w27, w27, w13, ror #19
 	mov v20.16b, v6.16b
 	add v21.4s, v14.4s, v18.4s
 	sha256h q6, q7, v22.4s
-	eor w27, w27, w13, lsr #10
-	add w15, w15, w27
 	sha256h2 q7, q20, v22.4s
-	stp w14, w15, [x29, #88]
+	ror w27, w9, #7
+	eor w27, w27, w9, ror #18
+	eor w27, w27, w9, lsr #3
+	add w17, w17, w28
+	add w17, w17, w27
 	mov v20.16b, v12.16b
 	sha256h q12, q13, v21.4s
-	ldr w30, [x0, #112]
-	add w16, w16, w30
 	sha256h2 q13, q20, v21.4s
+	ror w30, w15, #17
+	eor w30, w30, w15, ror #19
+	eor w30, w30, w15, lsr #10
+	add w17, w17, w30
+	stp w16, w17, [x29, #-16]
+	sha256su0 v2.4s, v3.4s
+	sha256su0 v8.4s, v9.4s
+	sha256su0 v14.4s, v15.4s
+	ror w27, w10, #7
+	eor w27, w27, w10, ror #18
+	eor w27, w27, w10, lsr #3
+	add w8, w8, w9
+	add w8, w8, w27
+	sha256su1 v2.4s, v4.4s, v5.4s
+	sha256su1 v8.4s, v10.4s, v11.4s
+	ror w30, w16, #17
+	eor w30, w30, w16, ror #19
+	eor w30, w30, w16, lsr #10
+	add w8, w8, w30
+	add v21.4s, v3.4s, v19.4s
+	sha256su1 v14.4s, v16.4s, v17.4s
+	mov v20.16b, v0.16b
+	add v22.4s, v9.4s, v19.4s
+	sha256h q0, q1, v21.4s
+	ror w27, w11, #7
+	eor w27, w27, w11, ror #18
+	eor w27, w27, w11, lsr #3
+	add w12, w12, w10
+	add w12, w12, w27
+	sha256h2 q1, q20, v21.4s
+	mov v20.16b, v6.16b
+	add v21.4s, v15.4s, v19.4s
+	sha256h q6, q7, v22.4s
+	sha256h2 q7, q20, v22.4s
+	ror w30, w17, #17
+	eor w30, w30, w17, ror #19
+	eor w30, w30, w17, lsr #10
+	add w12, w12, w30
+	stp w8, w12, [x29, #-8]
+	mov v20.16b, v12.16b
+	ldp q18, q19, [x6, #160]
+	sha256h q12, q13, v21.4s
+	sha256h2 q13, q20, v21.4s
+	sha256su0 v3.4s, v4.4s
+	add w8, w1, w2
+	rev w8, w8
+	sha256su0 v9.4s, v10.4s
+	add w9, w8, w19
+	add w10, w8, w20
+	str w9, [x29, #0]
+	str w10, [x29, #16]
+	sha256su0 v15.4s, v16.4s
+	ror w9, w8, #7
+	eor w9, w9, w8, ror #18
+	eor w9, w9, w8, lsr #3
+	add w9, w9, w21
+	sha256su1 v3.4s, v5.4s, v2.4s
+	sha256su1 v9.4s, v11.4s, v8.4s
+	add w10, w8, w22
+	stp w9, w10, [x29, #40]
+	add v21.4s, v4.4s, v18.4s
+	sha256su1 v15.4s, v17.4s, v14.4s
+	ror w11, w9, #17
+	eor w11, w11, w9, ror #19
+	eor w11, w11, w9, lsr #10
+	eor w11, w11, #0x80000000
+	mov v20.16b, v0.16b
+	add v22.4s, v10.4s, v18.4s
+	sha256h q0, q1, v21.4s
+	sha256h2 q1, q20, v21.4s
+	ror w12, w10, #17
+	eor w12, w12, w10, ror #19
+	eor w12, w12, w10, lsr #10
+	stp w11, w12, [x29, #48]
+	mov v20.16b, v6.16b
+	add v21.4s, v16.4s, v18.4s
+	sha256h q6, q7, v22.4s
+	sha256h2 q7, q20, v22.4s
+	mov v20.16b, v12.16b
+	sha256h q12, q13, v21.4s
+	ror w13, w11, #17
+	eor w13, w13, w11, ror #19
+	eor w13, w13, w11, lsr #10
+	add w13, w13, #640
+	sha256h2 q13, q20, v21.4s
+	sha256su0 v4.4s, v5.4s
+	ldp w27, w28, [x0, #32]
+	ror w14, w12, #17
+	eor w14, w14, w12, ror #19
+	eor w14, w14, w12, lsr #10
+	add w14, w14, w27
+	stp w13, w14, [x29, #56]
+	sha256su0 v10.4s, v11.4s
+	sha256su0 v16.4s, v17.4s
+	ror w15, w13, #17
+	eor w15, w15, w13, ror #19
+	eor w15, w15, w13, lsr #10
+	add w15, w15, w28
+	sha256su1 v4.4s, v2.4s, v3.4s
+	sha256su1 v10.4s, v8.4s, v9.4s
+	ror w16, w14, #17
+	eor w16, w16, w14, ror #19
+	eor w16, w16, w14, lsr #10
+	add w16, w16, w9
+	stp w15, w16, [x29, #64]
+	add v21.4s, v5.4s, v19.4s
+	sha256su1 v16.4s, v14.4s, v15.4s
+	mov v20.16b, v0.16b
+	add v22.4s, v11.4s, v19.4s
+	sha256h q0, q1, v21.4s
+	sha256h2 q1, q20, v21.4s
+	ror w17, w15, #17
+	eor w17, w17, w15, ror #19
+	eor w17, w17, w15, lsr #10
+	add w17, w17, w10
+	mov v20.16b, v6.16b
+	add v21.4s, v17.4s, v19.4s
+	sha256h q6, q7, v22.4s
+	sha256h2 q7, q20, v22.4s
+	mov v20.16b, v12.16b
+	ldp q18, q19, [x6, #192]
+	sha256h q12, q13, v21.4s
+	ror w8, w16, #17
+	eor w8, w8, w16, ror #19
+	eor w8, w8, w16, lsr #10
+	add w8, w8, w11
+	stp w17, w8, [x29, #72]
+	sha256h2 q13, q20, v21.4s
+	sha256su0 v5.4s, v2.4s
+	ror w27, w17, #17
+	eor w27, w27, w17, ror #19
+	eor w27, w27, w17, lsr #10
+	add w12, w12, w27
+	sha256su0 v11.4s, v8.4s
+	sha256su0 v17.4s, v14.4s
+	ror w27, w8, #17
+	eor w27, w27, w8, ror #19
+	eor w27, w27, w8, lsr #10
+	add w13, w13, w27
+	stp w12, w13, [x29, #80]
+	sha256su1 v5.4s, v3.4s, v4.4s
+	sha256su1 v11.4s, v9.4s, v10.4s
+	ldp w27, w30, [x0, #56]
+	add w14, w14, w27
+	ror w27, w12, #17
+	eor w27, w27, w12, ror #19
+	eor w27, w27, w12, lsr #10
+	add w14, w14, w27
+	add w15, w15, w30
+	add v21.4s, v2.4s, v18.4s
+	sha256su1 v17.4s, v15.4s, v16.4s
+	mov v20.16b, v0.16b
+	add v22.4s, v8.4s, v18.4s
+	sha256h q0, q1, v21.4s
+	sha256h2 q1, q20, v21.4s
+	mov v20.16b, v6.16b
+	add v21.4s, v14.4s, v18.4s
+	sha256h q6, q7, v22.4s
+	ror w27, w13, #17
+	eor w27, w27, w13, ror #19
+	eor w27, w27, w13, lsr #10
+	add w15, w15, w27
+	stp w14, w15, [x29, #88]
+	sha256h2 q7, q20, v22.4s
+	mov v20.16b, v12.16b
+	sha256h q12, q13, v21.4s
+	sha256h2 q13, q20, v21.4s
+	add w16, w16, w5
 	ror w27, w14, #17
 	eor w27, w27, w14, ror #19
+	eor w27, w27, w14, lsr #10
+	add w16, w16, w27
 	add v21.4s, v3.4s, v19.4s
 	mov v20.16b, v0.16b
 	add v22.4s, v9.4s, v19.4s
 	sha256h q0, q1, v21.4s
-	eor w27, w27, w14, lsr #10
-	add w16, w16, w27
 	sha256h2 q1, q20, v21.4s
-	ror w27, w9, #7
 	mov v20.16b, v6.16b
 	add v21.4s, v15.4s, v19.4s
 	sha256h q6, q7, v22.4s
+	sha256h2 q7, q20, v22.4s
+	ror w27, w9, #7
 	eor w27, w27, w9, ror #18
 	eor w27, w27, w9, lsr #3
-	sha256h2 q7, q20, v22.4s
 	add w17, w17, w28
 	add w17, w17, w27
 	mov v20.16b, v12.16b
 	ldp q18, q19, [x6, #224]
 	sha256h q12, q13, v21.4s
-	ror w30, w15, #17
 	sha256h2 q13, q20, v21.4s
-	eor w30, w30, w15, ror #19
-	eor w30, w30, w15, lsr #10
 	add v21.4s, v4.4s, v18.4s
 	mov v20.16b, v0.16b
 	add v22.4s, v10.4s, v18.4s
 	sha256h q0, q1, v21.4s
+	sha256h2 q1, q20, v21.4s
+	ror w30, w15, #17
+	eor w30, w30, w15, ror #19
+	eor w30, w30, w15, lsr #10
 	add w17, w17, w30
 	stp w16, w17, [x29, #96]
-	sha256h2 q1, q20, v21.4s
-	ror w27, w10, #7
 	mov v20.16b, v6.16b
 	add v21.4s, v16.4s, v18.4s
 	sha256h q6, q7, v22.4s
-	eor w27, w27, w10, ror #18
-	eor w27, w27, w10, lsr #3
 	sha256h2 q7, q20, v22.4s
-	add w8, w8, w9
-	add w8, w8, w27
 	mov v20.16b, v12.16b
 	sha256h q12, q13, v21.4s
-	ror w30, w16, #17
-	eor w30, w30, w16, ror #19
+	ror w27, w10, #7
+	eor w27, w27, w10, ror #18
+	eor w27, w27, w10, lsr #3
+	add w8, w8, w9
+	add w8, w8, w27
 	sha256h2 q13, q20, v21.4s
-	eor w30, w30, w16, lsr #10
 	add v21.4s, v5.4s, v19.4s
 	mov v20.16b, v0.16b
 	add v22.4s, v11.4s, v19.4s
 	sha256h q0, q1, v21.4s
-	add w8, w8, w30
-	ror w27, w11, #7
 	sha256h2 q1, q20, v21.4s
-	eor w27, w27, w11, ror #18
-	eor w27, w27, w11, lsr #3
+	ror w30, w16, #17
+	eor w30, w30, w16, ror #19
+	eor w30, w30, w16, lsr #10
+	add w8, w8, w30
 	mov v20.16b, v6.16b
 	add v21.4s, v17.4s, v19.4s
 	sha256h q6, q7, v22.4s
-	add w12, w12, w10
 	sha256h2 q7, q20, v22.4s
-	add w12, w12, w27
-	ror w30, w17, #17
 	add v2.4s, v0.4s, v23.4s
 	add v3.4s, v1.4s, v24.4s
 	mov v0.16b, v25.16b
@@ -4431,11 +4398,7 @@ sha256d_c3_s35_r60_chunk_aarch64:
 	mov v20.16b, v12.16b
 	ldp q18, q19, [x6, #0]
 	sha256h q12, q13, v21.4s
-	eor w30, w30, w17, ror #19
-	eor w30, w30, w17, lsr #10
 	sha256h2 q13, q20, v21.4s
-	add w12, w12, w30
-	stp w8, w12, [x29, #104]
 	add v8.4s, v6.4s, v23.4s
 	add v9.4s, v7.4s, v24.4s
 	mov v6.16b, v25.16b
@@ -4456,478 +4419,497 @@ sha256d_c3_s35_r60_chunk_aarch64:
 	mov v20.16b, v12.16b
 	sha256h q12, q13, v21.4s
 	sha256h2 q13, q20, v21.4s
+	ror w27, w11, #7
+	eor w27, w27, w11, ror #18
+	eor w27, w27, w11, lsr #3
+	add w12, w12, w10
+	add w12, w12, w27
 	sha256su0 v2.4s, v3.4s
 	sha256su0 v8.4s, v9.4s
+	ror w30, w17, #17
+	eor w30, w30, w17, ror #19
+	eor w30, w30, w17, lsr #10
+	add w12, w12, w30
+	stp w8, w12, [x29, #104]
 	sha256su0 v14.4s, v15.4s
 	sha256su1 v2.4s, v27.4s, v29.4s
+	add w8, w1, w23
+	rev w8, w8
 	sha256su1 v8.4s, v27.4s, v29.4s
+	add w9, w8, w19
+	add w10, w8, w20
+	str w9, [x29, #112]
+	str w10, [x29, #128]
 	add v21.4s, v3.4s, v19.4s
 	sha256su1 v14.4s, v27.4s, v29.4s
 	mov v20.16b, v0.16b
 	add v22.4s, v9.4s, v19.4s
 	sha256h q0, q1, v21.4s
+	ror w9, w8, #7
+	eor w9, w9, w8, ror #18
+	eor w9, w9, w8, lsr #3
+	add w9, w9, w21
 	sha256h2 q1, q20, v21.4s
 	mov v20.16b, v6.16b
 	add v21.4s, v15.4s, v19.4s
 	sha256h q6, q7, v22.4s
 	sha256h2 q7, q20, v22.4s
+	add w10, w8, w22
+	stp w9, w10, [x29, #152]
 	mov v20.16b, v12.16b
 	ldp q18, q19, [x6, #32]
 	sha256h q12, q13, v21.4s
+	ror w11, w9, #17
+	eor w11, w11, w9, ror #19
+	eor w11, w11, w9, lsr #10
+	eor w11, w11, #0x80000000
 	sha256h2 q13, q20, v21.4s
-	fmov w8, s2
+	fmov w27, s2
 	sha256su0 v3.4s, v27.4s
-	fmov w9, s8
-	sha256su0 v9.4s, v27.4s
-	fmov w10, s14
-	sha256su0 v15.4s, v27.4s
 	mov v5.16b, v31.16b
-	ror w11, w8, #7
-	eor w11, w11, w8, ror #18
-	sha256su1 v3.4s, v29.4s, v2.4s
-	eor w11, w11, w8, lsr #3
-	add w11, w11, #256
-	mov v5.s[3], w11
-	sha256su1 v9.4s, v29.4s, v8.4s
+	sha256su0 v9.4s, v27.4s
 	mov v11.16b, v31.16b
-	ror w11, w9, #7
-	eor w11, w11, w9, ror #18
+	sha256su0 v15.4s, v27.4s
+	ror w30, w27, #7
+	eor w30, w30, w27, ror #18
+	sha256su1 v3.4s, v29.4s, v2.4s
+	eor w30, w30, w27, lsr #3
+	add w30, w30, #256
+	sha256su1 v9.4s, v29.4s, v8.4s
+	mov v5.s[3], w30
 	sha256su1 v15.4s, v29.4s, v14.4s
 	mov v20.16b, v0.16b
+	fmov w27, s8
 	sha256h q0, q1, v18.4s
-	eor w11, w11, w9, lsr #3
 	sha256h2 q1, q20, v18.4s
-	add w11, w11, #256
 	mov v20.16b, v6.16b
+	ror w30, w27, #7
+	eor w30, w30, w27, ror #18
 	sha256h q6, q7, v18.4s
-	mov v11.s[3], w11
+	eor w30, w30, w27, lsr #3
+	add w30, w30, #256
 	sha256h2 q7, q20, v18.4s
-	mov v17.16b, v31.16b
+	mov v11.s[3], w30
 	mov v20.16b, v12.16b
+	fmov w27, s14
+	mov v17.16b, v31.16b
 	sha256h q12, q13, v18.4s
-	ror w11, w10, #7
-	sha256h2 q13, q20, v18.4s
-	eor w11, w11, w10, ror #18
 	mov v4.16b, v27.16b
+	sha256h2 q13, q20, v18.4s
 	mov v10.16b, v27.16b
-	mov v16.16b, v27.16b
+	ror w30, w27, #7
+	eor w30, w30, w27, ror #18
 	sha256su1 v4.4s, v2.4s, v3.4s
-	eor w11, w11, w10, lsr #3
+	mov v16.16b, v27.16b
+	eor w30, w30, w27, lsr #3
+	add w30, w30, #256
 	sha256su1 v10.4s, v8.4s, v9.4s
-	add w11, w11, #256
+	mov v17.s[3], w30
 	sha256su1 v16.4s, v14.4s, v15.4s
-	mov v17.s[3], w11
+	ror w12, w10, #17
+	eor w12, w12, w10, ror #19
+	eor w12, w12, w10, lsr #10
+	stp w11, w12, [x29, #160]
 	mov v20.16b, v0.16b
 	sha256h q0, q1, v19.4s
 	sha256h2 q1, q20, v19.4s
 	mov v20.16b, v6.16b
 	sha256h q6, q7, v19.4s
+	ror w13, w11, #17
+	eor w13, w13, w11, ror #19
+	eor w13, w13, w11, lsr #10
+	add w13, w13, #640
 	sha256h2 q7, q20, v19.4s
 	mov v20.16b, v12.16b
 	sha256h q12, q13, v19.4s
+	ldp w27, w28, [x0, #32]
+	ror w14, w12, #17
+	eor w14, w14, w12, ror #19
+	eor w14, w14, w12, lsr #10
+	add w14, w14, w27
+	stp w13, w14, [x29, #168]
 	sha256h2 q13, q20, v19.4s
 	ldp q18, q19, [x6, #64]
 	sha256su1 v5.4s, v3.4s, v4.4s
 	sha256su1 v11.4s, v9.4s, v10.4s
+	ror w15, w13, #17
+	eor w15, w15, w13, ror #19
+	eor w15, w15, w13, lsr #10
+	add w15, w15, w28
 	add v21.4s, v2.4s, v18.4s
 	sha256su1 v17.4s, v15.4s, v16.4s
 	mov v20.16b, v0.16b
 	add v22.4s, v8.4s, v18.4s
 	sha256h q0, q1, v21.4s
-	add x29, sp, #304
-	add w8, w1, w24
 	sha256h2 q1, q20, v21.4s
-	add w8, w8, w2
-	rev w8, w8
+	ror w16, w14, #17
+	eor w16, w16, w14, ror #19
+	eor w16, w16, w14, lsr #10
+	add w16, w16, w9
+	stp w15, w16, [x29, #176]
 	mov v20.16b, v6.16b
 	add v21.4s, v14.4s, v18.4s
 	sha256h q6, q7, v22.4s
-	add w9, w8, w19
-	add w10, w8, w20
 	sha256h2 q7, q20, v22.4s
-	str w9, [x29, #0]
-	str w10, [x29, #16]
 	mov v20.16b, v12.16b
 	sha256h q12, q13, v21.4s
-	ror w9, w8, #7
-	eor w9, w9, w8, ror #18
+	ror w17, w15, #17
+	eor w17, w17, w15, ror #19
+	eor w17, w17, w15, lsr #10
+	add w17, w17, w10
 	sha256h2 q13, q20, v21.4s
-	eor w9, w9, w8, lsr #3
-	add w9, w9, w21
 	sha256su0 v2.4s, v3.4s
-	add w10, w8, w22
-	stp w9, w10, [x29, #40]
+	ror w8, w16, #17
+	eor w8, w8, w16, ror #19
+	eor w8, w8, w16, lsr #10
+	add w8, w8, w11
+	stp w17, w8, [x29, #184]
 	sha256su0 v8.4s, v9.4s
-	ror w11, w9, #17
-	eor w11, w11, w9, ror #19
 	sha256su0 v14.4s, v15.4s
-	eor w11, w11, w9, lsr #10
-	eor w11, w11, #0x80000000
+	ror w27, w17, #17
+	eor w27, w27, w17, ror #19
+	eor w27, w27, w17, lsr #10
+	add w12, w12, w27
 	sha256su1 v2.4s, v4.4s, v5.4s
-	ror w12, w10, #17
-	eor w12, w12, w10, ror #19
+	ror w27, w8, #17
+	eor w27, w27, w8, ror #19
+	eor w27, w27, w8, lsr #10
+	add w13, w13, w27
+	stp w12, w13, [x29, #192]
 	sha256su1 v8.4s, v10.4s, v11.4s
-	eor w12, w12, w10, lsr #10
-	stp w11, w12, [x29, #48]
 	add v21.4s, v3.4s, v19.4s
 	sha256su1 v14.4s, v16.4s, v17.4s
-	ror w13, w11, #17
-	eor w13, w13, w11, ror #19
 	mov v20.16b, v0.16b
 	add v22.4s, v9.4s, v19.4s
 	sha256h q0, q1, v21.4s
-	eor w13, w13, w11, lsr #10
-	add w13, w13, #640
-	ldp w27, w28, [x0, #32]
+	ldp w27, w30, [x0, #56]
+	add w14, w14, w27
+	ror w27, w12, #17
+	eor w27, w27, w12, ror #19
+	eor w27, w27, w12, lsr #10
+	add w14, w14, w27
+	add w15, w15, w30
 	sha256h2 q1, q20, v21.4s
-	ror w14, w12, #17
-	eor w14, w14, w12, ror #19
 	mov v20.16b, v6.16b
 	add v21.4s, v15.4s, v19.4s
 	sha256h q6, q7, v22.4s
-	eor w14, w14, w12, lsr #10
-	add w14, w14, w27
 	sha256h2 q7, q20, v22.4s
-	stp w13, w14, [x29, #56]
-	ror w15, w13, #17
 	mov v20.16b, v12.16b
 	ldp q18, q19, [x6, #96]
 	sha256h q12, q13, v21.4s
-	eor w15, w15, w13, ror #19
-	eor w15, w15, w13, lsr #10
-	sha256h2 q13, q20, v21.4s
-	add w15, w15, w28
-	ror w16, w14, #17
-	sha256su0 v3.4s, v4.4s
-	eor w16, w16, w14, ror #19
-	eor w16, w16, w14, lsr #10
-	sha256su0 v9.4s, v10.4s
-	add w16, w16, w9
-	stp w15, w16, [x29, #64]
-	sha256su0 v15.4s, v16.4s
-	ror w17, w15, #17
-	eor w17, w17, w15, ror #19
-	sha256su1 v3.4s, v5.4s, v2.4s
-	eor w17, w17, w15, lsr #10
-	add w17, w17, w10
-	sha256su1 v9.4s, v11.4s, v8.4s
-	ror w8, w16, #17
-	eor w8, w8, w16, ror #19
-	add v21.4s, v4.4s, v18.4s
-	sha256su1 v15.4s, v17.4s, v14.4s
-	eor w8, w8, w16, lsr #10
-	add w8, w8, w11
-	mov v20.16b, v0.16b
-	add v22.4s, v10.4s, v18.4s
-	sha256h q0, q1, v21.4s
-	stp w17, w8, [x29, #72]
-	ror w27, w17, #17
-	sha256h2 q1, q20, v21.4s
-	eor w27, w27, w17, ror #19
-	eor w27, w27, w17, lsr #10
-	add w12, w12, w27
-	mov v20.16b, v6.16b
-	add v21.4s, v16.4s, v18.4s
-	sha256h q6, q7, v22.4s
-	ror w27, w8, #17
-	eor w27, w27, w8, ror #19
-	sha256h2 q7, q20, v22.4s
-	eor w27, w27, w8, lsr #10
-	add w13, w13, w27
-	mov v20.16b, v12.16b
-	sha256h q12, q13, v21.4s
-	stp w12, w13, [x29, #80]
-	ldp w27, w30, [x0, #56]
-	sha256h2 q13, q20, v21.4s
-	add w14, w14, w27
-	ror w27, w12, #17
-	sha256su0 v4.4s, v5.4s
-	eor w27, w27, w12, ror #19
-	eor w27, w27, w12, lsr #10
-	sha256su0 v10.4s, v11.4s
-	add w14, w14, w27
-	add w15, w15, w30
-	sha256su0 v16.4s, v17.4s
 	ror w27, w13, #17
 	eor w27, w27, w13, ror #19
-	sha256su1 v4.4s, v2.4s, v3.4s
 	eor w27, w27, w13, lsr #10
 	add w15, w15, w27
-	sha256su1 v10.4s, v8.4s, v9.4s
-	stp w14, w15, [x29, #88]
-	ldr w30, [x0, #112]
-	add v21.4s, v5.4s, v19.4s
-	sha256su1 v16.4s, v14.4s, v15.4s
-	add w16, w16, w30
+	stp w14, w15, [x29, #200]
+	sha256h2 q13, q20, v21.4s
+	sha256su0 v3.4s, v4.4s
+	sha256su0 v9.4s, v10.4s
+	add w16, w16, w5
 	ror w27, w14, #17
-	mov v20.16b, v0.16b
-	add v22.4s, v11.4s, v19.4s
-	sha256h q0, q1, v21.4s
 	eor w27, w27, w14, ror #19
 	eor w27, w27, w14, lsr #10
-	sha256h2 q1, q20, v21.4s
 	add w16, w16, w27
+	sha256su0 v15.4s, v16.4s
+	sha256su1 v3.4s, v5.4s, v2.4s
 	ror w27, w9, #7
-	mov v20.16b, v6.16b
-	add v21.4s, v17.4s, v19.4s
-	sha256h q6, q7, v22.4s
 	eor w27, w27, w9, ror #18
 	eor w27, w27, w9, lsr #3
 	add w17, w17, w28
-	sha256h2 q7, q20, v22.4s
 	add w17, w17, w27
+	sha256su1 v9.4s, v11.4s, v8.4s
+	add v21.4s, v4.4s, v18.4s
+	sha256su1 v15.4s, v17.4s, v14.4s
 	ror w30, w15, #17
+	eor w30, w30, w15, ror #19
+	eor w30, w30, w15, lsr #10
+	add w17, w17, w30
+	stp w16, w17, [x29, #208]
+	mov v20.16b, v0.16b
+	add v22.4s, v10.4s, v18.4s
+	sha256h q0, q1, v21.4s
+	sha256h2 q1, q20, v21.4s
+	mov v20.16b, v6.16b
+	add v21.4s, v16.4s, v18.4s
+	sha256h q6, q7, v22.4s
+	ror w27, w10, #7
+	eor w27, w27, w10, ror #18
+	eor w27, w27, w10, lsr #3
+	add w8, w8, w9
+	add w8, w8, w27
+	sha256h2 q7, q20, v22.4s
+	mov v20.16b, v12.16b
+	sha256h q12, q13, v21.4s
+	sha256h2 q13, q20, v21.4s
+	ror w30, w16, #17
+	eor w30, w30, w16, ror #19
+	eor w30, w30, w16, lsr #10
+	add w8, w8, w30
+	sha256su0 v4.4s, v5.4s
+	sha256su0 v10.4s, v11.4s
+	ror w27, w11, #7
+	eor w27, w27, w11, ror #18
+	eor w27, w27, w11, lsr #3
+	add w12, w12, w10
+	add w12, w12, w27
+	sha256su0 v16.4s, v17.4s
+	sha256su1 v4.4s, v2.4s, v3.4s
+	ror w30, w17, #17
+	eor w30, w30, w17, ror #19
+	eor w30, w30, w17, lsr #10
+	add w12, w12, w30
+	stp w8, w12, [x29, #216]
+	sha256su1 v10.4s, v8.4s, v9.4s
+	add v21.4s, v5.4s, v19.4s
+	sha256su1 v16.4s, v14.4s, v15.4s
+	ldp w8, w9, [sp, #48]
+	mov v20.16b, v0.16b
+	add v22.4s, v11.4s, v19.4s
+	sha256h q0, q1, v21.4s
+	ldr w10, [sp, #60]
+	sha256h2 q1, q20, v21.4s
+	ldr w11, [sp, #40]
+	ror w12, w9, #7
+	mov v20.16b, v6.16b
+	add v21.4s, v17.4s, v19.4s
+	sha256h q6, q7, v22.4s
+	eor w12, w12, w9, ror #18
+	sha256h2 q7, q20, v22.4s
+	eor w12, w12, w9, lsr #3
+	add w8, w8, w10
 	mov v20.16b, v12.16b
 	ldp q18, q19, [x6, #128]
 	sha256h q12, q13, v21.4s
-	eor w30, w30, w15, ror #19
-	eor w30, w30, w15, lsr #10
+	ror w13, w11, #17
+	eor w13, w13, w11, ror #19
 	sha256h2 q13, q20, v21.4s
-	add w17, w17, w30
-	stp w16, w17, [x29, #96]
+	eor w13, w13, w11, lsr #10
+	add w8, w8, w12
 	sha256su0 v5.4s, v2.4s
-	ror w27, w10, #7
-	eor w27, w27, w10, ror #18
+	add w8, w8, w13
+	add w8, w8, w25
 	sha256su0 v11.4s, v8.4s
-	eor w27, w27, w10, lsr #3
-	add w8, w8, w9
+	ldp w9, w10, [sp, #0]
+	ldp w11, w12, [sp, #8]
 	sha256su0 v17.4s, v14.4s
-	add w8, w8, w27
-	ror w30, w16, #17
+	ror w13, w9, #2
+	eor w13, w13, w9, ror #13
 	sha256su1 v5.4s, v3.4s, v4.4s
-	eor w30, w30, w16, ror #19
-	eor w30, w30, w16, lsr #10
+	eor w13, w13, w9, ror #22
+	orr w14, w10, w11
+	and w15, w10, w11
 	sha256su1 v11.4s, v9.4s, v10.4s
-	add w8, w8, w30
-	ror w27, w11, #7
+	and w14, w14, w9
+	orr w14, w14, w15
 	add v21.4s, v2.4s, v18.4s
 	sha256su1 v17.4s, v15.4s, v16.4s
-	eor w27, w27, w11, ror #18
-	eor w27, w27, w11, lsr #3
+	add w8, w8, w13
+	add w8, w8, w14
 	mov v20.16b, v0.16b
 	add v22.4s, v8.4s, v18.4s
 	sha256h q0, q1, v21.4s
-	add w12, w12, w10
-	add w12, w12, w27
+	sub w8, w8, w12
 	sha256h2 q1, q20, v21.4s
-	ror w30, w17, #17
-	eor w30, w30, w17, ror #19
+	ldp w9, w10, [sp, #16]
+	ldp w11, w12, [sp, #24]
 	mov v20.16b, v6.16b
 	add v21.4s, v14.4s, v18.4s
 	sha256h q6, q7, v22.4s
-	eor w30, w30, w17, lsr #10
-	add w12, w12, w30
-	stp w8, w12, [x29, #104]
+	ror w13, w9, #6
+	eor w13, w13, w9, ror #11
 	sha256h2 q7, q20, v22.4s
-	add x29, sp, #416
-	add w8, w1, w24
+	eor w13, w13, w9, ror #25
 	mov v20.16b, v12.16b
 	sha256h q12, q13, v21.4s
-	add w8, w8, w23
-	rev w8, w8
+	and w14, w9, w10
+	bic w15, w11, w9
 	sha256h2 q13, q20, v21.4s
-	add w9, w8, w19
-	add w10, w8, w20
+	orr w14, w14, w15
+	add w8, w8, w12, lsl #1
 	sha256su0 v2.4s, v3.4s
-	str w9, [x29, #0]
-	str w10, [x29, #16]
+	add w8, w8, w13
+	add w8, w8, w14
+	rev w8, w8
 	sha256su0 v8.4s, v9.4s
-	ror w9, w8, #7
-	eor w9, w9, w8, ror #18
+	cmp w8, w4
+	cset w26, ls
 	sha256su0 v14.4s, v15.4s
-	eor w9, w9, w8, lsr #3
-	add w9, w9, w21
+	ldp w8, w9, [sp, #112]
+	ldr w10, [sp, #124]
 	sha256su1 v2.4s, v4.4s, v5.4s
-	add w10, w8, w22
-	stp w9, w10, [x29, #40]
+	ldr w11, [sp, #104]
+	ror w12, w9, #7
+	eor w12, w12, w9, ror #18
 	sha256su1 v8.4s, v10.4s, v11.4s
-	ror w11, w9, #17
-	eor w11, w11, w9, ror #19
+	eor w12, w12, w9, lsr #3
+	add w8, w8, w10
 	add v21.4s, v3.4s, v19.4s
 	sha256su1 v14.4s, v16.4s, v17.4s
-	eor w11, w11, w9, lsr #10
-	eor w11, w11, #0x80000000
+	ror w13, w11, #17
+	eor w13, w13, w11, ror #19
 	mov v20.16b, v0.16b
 	add v22.4s, v9.4s, v19.4s
 	sha256h q0, q1, v21.4s
-	ror w12, w10, #17
-	eor w12, w12, w10, ror #19
+	eor w13, w13, w11, lsr #10
 	sha256h2 q1, q20, v21.4s
-	eor w12, w12, w10, lsr #10
-	stp w11, w12, [x29, #48]
+	add w8, w8, w12
+	add w8, w8, w13
 	mov v20.16b, v6.16b
 	add v21.4s, v15.4s, v19.4s
 	sha256h q6, q7, v22.4s
-	ror w13, w11, #17
-	eor w13, w13, w11, ror #19
+	add w8, w8, w25
 	sha256h2 q7, q20, v22.4s
-	eor w13, w13, w11, lsr #10
-	add w13, w13, #640
-	ldp w27, w28, [x0, #32]
+	ldp w9, w10, [sp, #64]
+	ldp w11, w12, [sp, #72]
 	mov v20.16b, v12.16b
 	ldp q18, q19, [x6, #160]
 	sha256h q12, q13, v21.4s
-	ror w14, w12, #17
-	eor w14, w14, w12, ror #19
+	ror w13, w9, #2
+	eor w13, w13, w9, ror #13
 	sha256h2 q13, q20, v21.4s
-	eor w14, w14, w12, lsr #10
-	add w14, w14, w27
+	eor w13, w13, w9, ror #22
+	orr w14, w10, w11
 	sha256su0 v3.4s, v4.4s
-	stp w13, w14, [x29, #56]
-	ror w15, w13, #17
+	and w15, w10, w11
+	and w14, w14, w9
 	sha256su0 v9.4s, v10.4s
-	eor w15, w15, w13, ror #19
-	eor w15, w15, w13, lsr #10
+	orr w14, w14, w15
+	add w8, w8, w13
 	sha256su0 v15.4s, v16.4s
-	add w15, w15, w28
-	ror w16, w14, #17
+	add w8, w8, w14
+	sub w8, w8, w12
 	sha256su1 v3.4s, v5.4s, v2.4s
-	eor w16, w16, w14, ror #19
-	eor w16, w16, w14, lsr #10
+	ldp w9, w10, [sp, #80]
+	ldp w11, w12, [sp, #88]
+	ror w13, w9, #6
 	sha256su1 v9.4s, v11.4s, v8.4s
-	add w16, w16, w9
-	stp w15, w16, [x29, #64]
+	eor w13, w13, w9, ror #11
+	eor w13, w13, w9, ror #25
 	add v21.4s, v4.4s, v18.4s
 	sha256su1 v15.4s, v17.4s, v14.4s
-	ror w17, w15, #17
-	eor w17, w17, w15, ror #19
+	and w14, w9, w10
+	bic w15, w11, w9
 	mov v20.16b, v0.16b
 	add v22.4s, v10.4s, v18.4s
 	sha256h q0, q1, v21.4s
-	eor w17, w17, w15, lsr #10
-	add w17, w17, w10
+	orr w14, w14, w15
 	sha256h2 q1, q20, v21.4s
-	ror w8, w16, #17
-	eor w8, w8, w16, ror #19
+	add w8, w8, w12, lsl #1
+	add w8, w8, w13
 	mov v20.16b, v6.16b
 	add v21.4s, v16.4s, v18.4s
 	sha256h q6, q7, v22.4s
-	eor w8, w8, w16, lsr #10
-	add w8, w8, w11
+	add w8, w8, w14
+	rev w8, w8
 	sha256h2 q7, q20, v22.4s
-	stp w17, w8, [x29, #72]
-	ror w27, w17, #17
+	cmp w8, w4
 	mov v20.16b, v12.16b
 	sha256h q12, q13, v21.4s
-	eor w27, w27, w17, ror #19
-	eor w27, w27, w17, lsr #10
-	add w12, w12, w27
+	cset w9, ls
+	orr w26, w26, w9, lsl #1
 	sha256h2 q13, q20, v21.4s
-	ror w27, w8, #17
-	eor w27, w27, w8, ror #19
+	ldp w8, w9, [sp, #176]
+	ldr w10, [sp, #188]
 	sha256su0 v4.4s, v5.4s
-	eor w27, w27, w8, lsr #10
-	add w13, w13, w27
+	ldr w11, [sp, #168]
+	ror w12, w9, #7
+	eor w12, w12, w9, ror #18
 	sha256su0 v10.4s, v11.4s
-	stp w12, w13, [x29, #80]
-	ldp w27, w30, [x0, #56]
+	eor w12, w12, w9, lsr #3
+	add w8, w8, w10
 	sha256su0 v16.4s, v17.4s
-	add w14, w14, w27
-	ror w27, w12, #17
+	ror w13, w11, #17
+	eor w13, w13, w11, ror #19
 	sha256su1 v4.4s, v2.4s, v3.4s
-	eor w27, w27, w12, ror #19
-	eor w27, w27, w12, lsr #10
+	eor w13, w13, w11, lsr #10
+	add w8, w8, w12
+	add w8, w8, w13
 	sha256su1 v10.4s, v8.4s, v9.4s
-	add w14, w14, w27
-	add w15, w15, w30
+	add w8, w8, w25
+	ldp w9, w10, [sp, #128]
 	add v21.4s, v5.4s, v19.4s
 	sha256su1 v16.4s, v14.4s, v15.4s
-	ror w27, w13, #17
-	eor w27, w27, w13, ror #19
+	ldp w11, w12, [sp, #136]
+	ror w13, w9, #2
 	mov v20.16b, v0.16b
 	add v22.4s, v11.4s, v19.4s
 	sha256h q0, q1, v21.4s
-	eor w27, w27, w13, lsr #10
-	add w15, w15, w27
+	eor w13, w13, w9, ror #13
 	sha256h2 q1, q20, v21.4s
-	stp w14, w15, [x29, #88]
-	ldr w30, [x0, #112]
+	eor w13, w13, w9, ror #22
+	orr w14, w10, w11
 	mov v20.16b, v6.16b
 	add v21.4s, v17.4s, v19.4s
 	sha256h q6, q7, v22.4s
-	add w16, w16, w30
-	ror w27, w14, #17
+	and w15, w10, w11
 	sha256h2 q7, q20, v22.4s
-	eor w27, w27, w14, ror #19
-	eor w27, w27, w14, lsr #10
+	and w14, w14, w9
+	orr w14, w14, w15
 	mov v20.16b, v12.16b
 	ldp q18, q19, [x6, #192]
 	sha256h q12, q13, v21.4s
-	add w16, w16, w27
-	ror w27, w9, #7
+	add w8, w8, w13
 	sha256h2 q13, q20, v21.4s
-	eor w27, w27, w9, ror #18
-	eor w27, w27, w9, lsr #3
-	add w17, w17, w28
+	add w8, w8, w14
 	add v21.4s, v2.4s, v18.4s
+	str q4, [sp, #32]
+	stp d5, d3, [sp, #48]
 	mov v20.16b, v0.16b
 	add v22.4s, v8.4s, v18.4s
 	sha256h q0, q1, v21.4s
-	add w17, w17, w27
-	ror w30, w15, #17
+	sub w8, w8, w12
 	sha256h2 q1, q20, v21.4s
-	eor w30, w30, w15, ror #19
-	eor w30, w30, w15, lsr #10
+	ldp w9, w10, [sp, #144]
 	mov v20.16b, v6.16b
 	add v21.4s, v14.4s, v18.4s
 	sha256h q6, q7, v22.4s
-	add w17, w17, w30
-	stp w16, w17, [x29, #96]
+	ldp w11, w12, [sp, #152]
 	sha256h2 q7, q20, v22.4s
-	ror w27, w10, #7
-	eor w27, w27, w10, ror #18
+	ror w13, w9, #6
 	mov v20.16b, v12.16b
 	sha256h q12, q13, v21.4s
-	eor w27, w27, w10, lsr #3
-	add w8, w8, w9
+	eor w13, w13, w9, ror #11
+	eor w13, w13, w9, ror #25
 	sha256h2 q13, q20, v21.4s
-	add w8, w8, w27
-	ror w30, w16, #17
+	and w14, w9, w10
 	add v21.4s, v3.4s, v19.4s
 	mov v20.16b, v0.16b
 	add v22.4s, v9.4s, v19.4s
 	sha256h q0, q1, v21.4s
-	eor w30, w30, w16, ror #19
-	eor w30, w30, w16, lsr #10
+	bic w15, w11, w9
+	orr w14, w14, w15
 	sha256h2 q1, q20, v21.4s
-	add w8, w8, w30
-	ror w27, w11, #7
+	add w8, w8, w12, lsl #1
 	mov v20.16b, v6.16b
 	add v21.4s, v15.4s, v19.4s
 	sha256h q6, q7, v22.4s
-	eor w27, w27, w11, ror #18
-	eor w27, w27, w11, lsr #3
+	add w8, w8, w13
 	sha256h2 q7, q20, v22.4s
-	add w12, w12, w10
-	add w12, w12, w27
+	add w8, w8, w14
+	rev w8, w8
 	mov v20.16b, v12.16b
 	ldr q18, [x6, #224]
 	sha256h q12, q13, v21.4s
-	ror w30, w17, #17
-	eor w30, w30, w17, ror #19
+	cmp w8, w4
+	cset w9, ls
 	sha256h2 q13, q20, v21.4s
-	eor w30, w30, w17, lsr #10
-	add w12, w12, w30
-	stp w8, w12, [x29, #104]
+	orr w26, w26, w9, lsl #2
 	add v21.4s, v4.4s, v18.4s
+	str q10, [sp, #96]
+	stp d11, d9, [sp, #112]
 	add v22.4s, v10.4s, v18.4s
+	str q16, [sp, #160]
 	sha256h2 q1, q0, v21.4s
 	add v21.4s, v16.4s, v18.4s
+	stp d17, d15, [sp, #176]
 	cmp w7, w3
 	sha256h2 q7, q6, v22.4s
 	csel w26, wzr, w26, eq
 	stp q0, q1, [sp, #0]
-	str q4, [sp, #32]
-	stp d5, d3, [sp, #48]
 	sha256h2 q13, q12, v21.4s
 	stp q6, q7, [sp, #64]
-	str q10, [sp, #96]
-	stp d11, d9, [sp, #112]
 	stp q12, q13, [sp, #128]
-	str q16, [sp, #160]
-	stp d17, d15, [sp, #176]
 	cbnz w26, .Lsha256d_c3_s35_r60_chunk_aarch64_hit_prev
-	add w1, w1, w24
 	subs w7, w7, #1
 	b.ne .Lsha256d_c3_s35_r60_chunk_aarch64_loop
 	ldp w8, w9, [sp, #48]
@@ -5049,6 +5031,7 @@ sha256d_c3_s35_r60_chunk_aarch64:
 	cmp w8, w4
 	cset w9, ls
 	orr w26, w26, w9, lsl #2
+	ldr x5, [sp, #688]
 	cbz w26, 1f
 	sub w7, w3, #1
 	str w7, [x5]
@@ -5059,6 +5042,7 @@ sha256d_c3_s35_r60_chunk_aarch64:
 	mov w0, wzr
 	b .Lsha256d_c3_s35_r60_chunk_aarch64_done
 .Lsha256d_c3_s35_r60_chunk_aarch64_hit_prev:
+	ldr x5, [sp, #688]
 	sub w7, w3, w7
 	sub w7, w7, #1
 	str w7, [x5]
@@ -5075,7 +5059,7 @@ sha256d_c3_s35_r60_chunk_aarch64:
 	ldp x23, x24, [x9, #32]
 	ldp x21, x22, [x9, #16]
 	ldp x19, x20, [x9, #0]
-	add sp, sp, #688
+	add sp, sp, #704
 	.cfi_def_cfa_offset 0
 	ret
 .Lsha256d_c3_s35_r60_chunk_aarch64_empty:
@@ -5084,6 +5068,3272 @@ sha256d_c3_s35_r60_chunk_aarch64:
 	ret
 	.cfi_endproc
 	.size sha256d_c3_s35_r60_chunk_aarch64, .-sha256d_c3_s35_r60_chunk_aarch64
+
+	.text
+	.hidden sha256d_c3_s36_r60_chunk_aarch64
+	.globl sha256d_c3_s36_r60_chunk_aarch64
+	.p2align 5
+	.type sha256d_c3_s36_r60_chunk_aarch64, %function
+sha256d_c3_s36_r60_chunk_aarch64:
+	.cfi_startproc
+	cbz w3, .Lsha256d_c3_s36_r60_chunk_aarch64_empty
+	sub sp, sp, #752
+	.cfi_def_cfa_offset 752
+	add x9, sp, #576
+	stp x19, x20, [x9, #0]
+	stp x21, x22, [x9, #16]
+	stp x23, x24, [x9, #32]
+	stp x25, x26, [x9, #48]
+	stp x27, x28, [x9, #64]
+	stp x29, x30, [x9, #80]
+	stp d8, d9, [x9, #96]
+	stp d10, d11, [x9, #112]
+	stp d12, d13, [x9, #128]
+	stp d14, d15, [x9, #144]
+	str x5, [x9, #160]
+	adrp x6, .Lcrypto_k
+	add x6, x6, :lo12:.Lcrypto_k
+	ldp w19, w20, [x0, #96]
+	ldp w21, w22, [x0, #104]
+	ldr w5, [x0, #112]
+	lsl w23, w2, #1
+	add w24, w23, w2
+	movz w25, #0xcd13
+	movk w25, #0xec9f, lsl #16
+	add x29, sp, #320
+	ldp q23, q24, [x0, #64]
+	ldp q25, q26, [x6, #304]
+	ldr q27, [x6, #336]
+	ldp q28, q30, [x6, #256]
+	ldp q29, q31, [x6, #368]
+	stp xzr, xzr, [sp, #0]
+	stp xzr, xzr, [sp, #16]
+	stp xzr, xzr, [sp, #32]
+	stp xzr, xzr, [sp, #48]
+	stp xzr, xzr, [sp, #64]
+	stp xzr, xzr, [sp, #80]
+	stp xzr, xzr, [sp, #96]
+	stp xzr, xzr, [sp, #112]
+	stp xzr, xzr, [sp, #128]
+	stp xzr, xzr, [sp, #144]
+	stp xzr, xzr, [sp, #160]
+	stp xzr, xzr, [sp, #176]
+	ldp q0, q1, [x0]
+	ldr q2, [x0, #32]
+	stp q0, q1, [sp, #192]
+	str q2, [sp, #224]
+	stp q0, q1, [sp, #320]
+	str q2, [sp, #352]
+	stp q0, q1, [sp, #448]
+	str q2, [sp, #480]
+	rev w8, w1
+	add w9, w8, w19
+	add w10, w8, w20
+	stur w9, [x29, #-128]
+	stur w10, [x29, #-112]
+	ror w9, w8, #7
+	eor w9, w9, w8, ror #18
+	eor w9, w9, w8, lsr #3
+	add w9, w9, w21
+	add w10, w8, w22
+	stp w9, w10, [x29, #-88]
+	ror w11, w9, #17
+	eor w11, w11, w9, ror #19
+	eor w11, w11, w9, lsr #10
+	eor w11, w11, #0x80000000
+	ror w12, w10, #17
+	eor w12, w12, w10, ror #19
+	eor w12, w12, w10, lsr #10
+	stp w11, w12, [x29, #-80]
+	ror w13, w11, #17
+	eor w13, w13, w11, ror #19
+	eor w13, w13, w11, lsr #10
+	add w13, w13, #640
+	ldp w27, w28, [x0, #32]
+	ror w14, w12, #17
+	eor w14, w14, w12, ror #19
+	eor w14, w14, w12, lsr #10
+	add w14, w14, w27
+	stp w13, w14, [x29, #-72]
+	ror w15, w13, #17
+	eor w15, w15, w13, ror #19
+	eor w15, w15, w13, lsr #10
+	add w15, w15, w28
+	ror w27, w12, #7
+	eor w27, w27, w12, ror #18
+	eor w27, w27, w12, lsr #3
+	add w16, w11, w27
+	ror w27, w13, #7
+	eor w27, w27, w13, ror #18
+	eor w27, w27, w13, lsr #3
+	add w17, w12, w27
+	stp w16, w17, [x29, #-16]
+	ror w27, w14, #7
+	eor w27, w27, w14, ror #18
+	eor w27, w27, w14, lsr #3
+	add w16, w13, w27
+	ror w27, w15, #7
+	eor w27, w27, w15, ror #18
+	eor w27, w27, w15, lsr #3
+	add w17, w14, w27
+	stp w16, w17, [x29, #-8]
+	ror w16, w14, #17
+	eor w16, w16, w14, ror #19
+	eor w16, w16, w14, lsr #10
+	add w16, w16, w9
+	stp w15, w16, [x29, #-64]
+	ror w17, w15, #17
+	eor w17, w17, w15, ror #19
+	eor w17, w17, w15, lsr #10
+	add w17, w17, w10
+	ror w8, w16, #17
+	eor w8, w8, w16, ror #19
+	eor w8, w8, w16, lsr #10
+	add w8, w8, w11
+	stp w17, w8, [x29, #-56]
+	ror w27, w17, #17
+	eor w27, w27, w17, ror #19
+	eor w27, w27, w17, lsr #10
+	add w12, w12, w27
+	ror w27, w8, #17
+	eor w27, w27, w8, ror #19
+	eor w27, w27, w8, lsr #10
+	add w13, w13, w27
+	stp w12, w13, [x29, #-48]
+	ldp w27, w30, [x0, #56]
+	add w14, w14, w27
+	ror w27, w12, #17
+	eor w27, w27, w12, ror #19
+	eor w27, w27, w12, lsr #10
+	add w14, w14, w27
+	add w15, w15, w30
+	ror w27, w13, #17
+	eor w27, w27, w13, ror #19
+	eor w27, w27, w13, lsr #10
+	add w15, w15, w27
+	stp w14, w15, [x29, #-40]
+	add w16, w16, w5
+	ror w27, w14, #17
+	eor w27, w27, w14, ror #19
+	eor w27, w27, w14, lsr #10
+	add w16, w16, w27
+	ror w27, w9, #7
+	eor w27, w27, w9, ror #18
+	eor w27, w27, w9, lsr #3
+	add w17, w17, w28
+	add w17, w17, w27
+	ror w30, w15, #17
+	eor w30, w30, w15, ror #19
+	eor w30, w30, w15, lsr #10
+	add w17, w17, w30
+	stp w16, w17, [x29, #-32]
+	ror w27, w10, #7
+	eor w27, w27, w10, ror #18
+	eor w27, w27, w10, lsr #3
+	add w8, w8, w9
+	add w8, w8, w27
+	ror w30, w16, #17
+	eor w30, w30, w16, ror #19
+	eor w30, w30, w16, lsr #10
+	add w8, w8, w30
+	ror w27, w11, #7
+	eor w27, w27, w11, ror #18
+	eor w27, w27, w11, lsr #3
+	add w12, w12, w10
+	add w12, w12, w27
+	ror w30, w17, #17
+	eor w30, w30, w17, ror #19
+	eor w30, w30, w17, lsr #10
+	add w12, w12, w30
+	stp w8, w12, [x29, #-24]
+	add w8, w1, w2
+	rev w8, w8
+	add w9, w8, w19
+	add w10, w8, w20
+	str w9, [x29, #0]
+	str w10, [x29, #16]
+	ror w9, w8, #7
+	eor w9, w9, w8, ror #18
+	eor w9, w9, w8, lsr #3
+	add w9, w9, w21
+	add w10, w8, w22
+	stp w9, w10, [x29, #40]
+	ror w11, w9, #17
+	eor w11, w11, w9, ror #19
+	eor w11, w11, w9, lsr #10
+	eor w11, w11, #0x80000000
+	ror w12, w10, #17
+	eor w12, w12, w10, ror #19
+	eor w12, w12, w10, lsr #10
+	stp w11, w12, [x29, #48]
+	ror w13, w11, #17
+	eor w13, w13, w11, ror #19
+	eor w13, w13, w11, lsr #10
+	add w13, w13, #640
+	ldp w27, w28, [x0, #32]
+	ror w14, w12, #17
+	eor w14, w14, w12, ror #19
+	eor w14, w14, w12, lsr #10
+	add w14, w14, w27
+	stp w13, w14, [x29, #56]
+	ror w15, w13, #17
+	eor w15, w15, w13, ror #19
+	eor w15, w15, w13, lsr #10
+	add w15, w15, w28
+	ror w27, w12, #7
+	eor w27, w27, w12, ror #18
+	eor w27, w27, w12, lsr #3
+	add w16, w11, w27
+	ror w27, w13, #7
+	eor w27, w27, w13, ror #18
+	eor w27, w27, w13, lsr #3
+	add w17, w12, w27
+	stp w16, w17, [x29, #112]
+	ror w27, w14, #7
+	eor w27, w27, w14, ror #18
+	eor w27, w27, w14, lsr #3
+	add w16, w13, w27
+	ror w27, w15, #7
+	eor w27, w27, w15, ror #18
+	eor w27, w27, w15, lsr #3
+	add w17, w14, w27
+	stp w16, w17, [x29, #120]
+	ror w16, w14, #17
+	eor w16, w16, w14, ror #19
+	eor w16, w16, w14, lsr #10
+	add w16, w16, w9
+	stp w15, w16, [x29, #64]
+	ror w17, w15, #17
+	eor w17, w17, w15, ror #19
+	eor w17, w17, w15, lsr #10
+	add w17, w17, w10
+	ror w8, w16, #17
+	eor w8, w8, w16, ror #19
+	eor w8, w8, w16, lsr #10
+	add w8, w8, w11
+	stp w17, w8, [x29, #72]
+	ror w27, w17, #17
+	eor w27, w27, w17, ror #19
+	eor w27, w27, w17, lsr #10
+	add w12, w12, w27
+	ror w27, w8, #17
+	eor w27, w27, w8, ror #19
+	eor w27, w27, w8, lsr #10
+	add w13, w13, w27
+	stp w12, w13, [x29, #80]
+	ldp w27, w30, [x0, #56]
+	add w14, w14, w27
+	ror w27, w12, #17
+	eor w27, w27, w12, ror #19
+	eor w27, w27, w12, lsr #10
+	add w14, w14, w27
+	add w15, w15, w30
+	ror w27, w13, #17
+	eor w27, w27, w13, ror #19
+	eor w27, w27, w13, lsr #10
+	add w15, w15, w27
+	stp w14, w15, [x29, #88]
+	add w16, w16, w5
+	ror w27, w14, #17
+	eor w27, w27, w14, ror #19
+	eor w27, w27, w14, lsr #10
+	add w16, w16, w27
+	ror w27, w9, #7
+	eor w27, w27, w9, ror #18
+	eor w27, w27, w9, lsr #3
+	add w17, w17, w28
+	add w17, w17, w27
+	ror w30, w15, #17
+	eor w30, w30, w15, ror #19
+	eor w30, w30, w15, lsr #10
+	add w17, w17, w30
+	stp w16, w17, [x29, #96]
+	ror w27, w10, #7
+	eor w27, w27, w10, ror #18
+	eor w27, w27, w10, lsr #3
+	add w8, w8, w9
+	add w8, w8, w27
+	ror w30, w16, #17
+	eor w30, w30, w16, ror #19
+	eor w30, w30, w16, lsr #10
+	add w8, w8, w30
+	ror w27, w11, #7
+	eor w27, w27, w11, ror #18
+	eor w27, w27, w11, lsr #3
+	add w12, w12, w10
+	add w12, w12, w27
+	ror w30, w17, #17
+	eor w30, w30, w17, ror #19
+	eor w30, w30, w17, lsr #10
+	add w12, w12, w30
+	stp w8, w12, [x29, #104]
+	add w8, w1, w23
+	rev w8, w8
+	add w9, w8, w19
+	add w10, w8, w20
+	str w9, [x29, #128]
+	str w10, [x29, #144]
+	ror w9, w8, #7
+	eor w9, w9, w8, ror #18
+	eor w9, w9, w8, lsr #3
+	add w9, w9, w21
+	add w10, w8, w22
+	stp w9, w10, [x29, #168]
+	ror w11, w9, #17
+	eor w11, w11, w9, ror #19
+	eor w11, w11, w9, lsr #10
+	eor w11, w11, #0x80000000
+	ror w12, w10, #17
+	eor w12, w12, w10, ror #19
+	eor w12, w12, w10, lsr #10
+	stp w11, w12, [x29, #176]
+	ror w13, w11, #17
+	eor w13, w13, w11, ror #19
+	eor w13, w13, w11, lsr #10
+	add w13, w13, #640
+	ldp w27, w28, [x0, #32]
+	ror w14, w12, #17
+	eor w14, w14, w12, ror #19
+	eor w14, w14, w12, lsr #10
+	add w14, w14, w27
+	stp w13, w14, [x29, #184]
+	ror w15, w13, #17
+	eor w15, w15, w13, ror #19
+	eor w15, w15, w13, lsr #10
+	add w15, w15, w28
+	ror w27, w12, #7
+	eor w27, w27, w12, ror #18
+	eor w27, w27, w12, lsr #3
+	add w16, w11, w27
+	ror w27, w13, #7
+	eor w27, w27, w13, ror #18
+	eor w27, w27, w13, lsr #3
+	add w17, w12, w27
+	stp w16, w17, [x29, #240]
+	ror w27, w14, #7
+	eor w27, w27, w14, ror #18
+	eor w27, w27, w14, lsr #3
+	add w16, w13, w27
+	ror w27, w15, #7
+	eor w27, w27, w15, ror #18
+	eor w27, w27, w15, lsr #3
+	add w17, w14, w27
+	stp w16, w17, [x29, #248]
+	ror w16, w14, #17
+	eor w16, w16, w14, ror #19
+	eor w16, w16, w14, lsr #10
+	add w16, w16, w9
+	stp w15, w16, [x29, #192]
+	ror w17, w15, #17
+	eor w17, w17, w15, ror #19
+	eor w17, w17, w15, lsr #10
+	add w17, w17, w10
+	ror w8, w16, #17
+	eor w8, w8, w16, ror #19
+	eor w8, w8, w16, lsr #10
+	add w8, w8, w11
+	stp w17, w8, [x29, #200]
+	ror w27, w17, #17
+	eor w27, w27, w17, ror #19
+	eor w27, w27, w17, lsr #10
+	add w12, w12, w27
+	ror w27, w8, #17
+	eor w27, w27, w8, ror #19
+	eor w27, w27, w8, lsr #10
+	add w13, w13, w27
+	stp w12, w13, [x29, #208]
+	ldp w27, w30, [x0, #56]
+	add w14, w14, w27
+	ror w27, w12, #17
+	eor w27, w27, w12, ror #19
+	eor w27, w27, w12, lsr #10
+	add w14, w14, w27
+	add w15, w15, w30
+	ror w27, w13, #17
+	eor w27, w27, w13, ror #19
+	eor w27, w27, w13, lsr #10
+	add w15, w15, w27
+	stp w14, w15, [x29, #216]
+	add w16, w16, w5
+	ror w27, w14, #17
+	eor w27, w27, w14, ror #19
+	eor w27, w27, w14, lsr #10
+	add w16, w16, w27
+	ror w27, w9, #7
+	eor w27, w27, w9, ror #18
+	eor w27, w27, w9, lsr #3
+	add w17, w17, w28
+	add w17, w17, w27
+	ror w30, w15, #17
+	eor w30, w30, w15, ror #19
+	eor w30, w30, w15, lsr #10
+	add w17, w17, w30
+	stp w16, w17, [x29, #224]
+	ror w27, w10, #7
+	eor w27, w27, w10, ror #18
+	eor w27, w27, w10, lsr #3
+	add w8, w8, w9
+	add w8, w8, w27
+	ror w30, w16, #17
+	eor w30, w30, w16, ror #19
+	eor w30, w30, w16, lsr #10
+	add w8, w8, w30
+	ror w27, w11, #7
+	eor w27, w27, w11, ror #18
+	eor w27, w27, w11, lsr #3
+	add w12, w12, w10
+	add w12, w12, w27
+	ror w30, w17, #17
+	eor w30, w30, w17, ror #19
+	eor w30, w30, w17, lsr #10
+	add w12, w12, w30
+	stp w8, w12, [x29, #232]
+	mov w7, w3
+	.p2align 4
+.Lsha256d_c3_s36_r60_chunk_aarch64_loop:
+	ldp q0, q1, [sp, #192]
+	ldp q6, q7, [sp, #320]
+	ldp q12, q13, [sp, #448]
+	mov v20.16b, v0.16b
+	ldp q2, q3, [sp, #224]
+	sha256h q0, q1, v28.4s
+	sha256h2 q1, q20, v28.4s
+	mov v20.16b, v6.16b
+	ldp q8, q9, [sp, #352]
+	sha256h q6, q7, v28.4s
+	sha256h2 q7, q20, v28.4s
+	mov v20.16b, v12.16b
+	ldp q14, q15, [sp, #480]
+	sha256h q12, q13, v28.4s
+	sha256h2 q13, q20, v28.4s
+	mov v20.16b, v0.16b
+	ldp q4, q5, [sp, #256]
+	sha256h q0, q1, v30.4s
+	sha256h2 q1, q20, v30.4s
+	mov v20.16b, v6.16b
+	ldp q10, q11, [sp, #384]
+	sha256h q6, q7, v30.4s
+	sha256h2 q7, q20, v30.4s
+	mov v20.16b, v12.16b
+	ldp q16, q17, [sp, #512]
+	sha256h q12, q13, v30.4s
+	ldr q18, [x6, #288]
+	sha256h2 q13, q20, v30.4s
+	mov v20.16b, v0.16b
+	sha256h q0, q1, v18.4s
+	sha256h2 q1, q20, v18.4s
+	mov v20.16b, v6.16b
+	sha256h q6, q7, v18.4s
+	sha256h2 q7, q20, v18.4s
+	mov v20.16b, v12.16b
+	sha256h q12, q13, v18.4s
+	sha256h2 q13, q20, v18.4s
+	ldp q18, q19, [x6, #64]
+	add v21.4s, v2.4s, v18.4s
+	mov v20.16b, v0.16b
+	add v22.4s, v8.4s, v18.4s
+	sha256h q0, q1, v21.4s
+	ldr q2, [sp, #288]
+	sha256h2 q1, q20, v21.4s
+	mov v20.16b, v6.16b
+	add v21.4s, v14.4s, v18.4s
+	sha256h q6, q7, v22.4s
+	ldr q8, [sp, #416]
+	ldr q14, [sp, #544]
+	sha256h2 q7, q20, v22.4s
+	mov v20.16b, v12.16b
+	sha256h q12, q13, v21.4s
+	sha256h2 q13, q20, v21.4s
+	add v21.4s, v3.4s, v19.4s
+	mov v20.16b, v0.16b
+	add v22.4s, v9.4s, v19.4s
+	sha256h q0, q1, v21.4s
+	ldr q3, [sp, #304]
+	sha256h2 q1, q20, v21.4s
+	mov v20.16b, v6.16b
+	add v21.4s, v15.4s, v19.4s
+	sha256h q6, q7, v22.4s
+	ldr q9, [sp, #432]
+	ldr q15, [sp, #560]
+	sha256h2 q7, q20, v22.4s
+	mov v20.16b, v12.16b
+	ldp q18, q19, [x6, #96]
+	sha256h q12, q13, v21.4s
+	sha256h2 q13, q20, v21.4s
+	sha256su1 v3.4s, v5.4s, v2.4s
+	add w1, w1, w24
+	rev w8, w1
+	sha256su1 v9.4s, v11.4s, v8.4s
+	add w9, w8, w19
+	add w10, w8, w20
+	stur w9, [x29, #-128]
+	stur w10, [x29, #-112]
+	add v21.4s, v4.4s, v18.4s
+	sha256su1 v15.4s, v17.4s, v14.4s
+	ror w9, w8, #7
+	eor w9, w9, w8, ror #18
+	eor w9, w9, w8, lsr #3
+	add w9, w9, w21
+	mov v20.16b, v0.16b
+	add v22.4s, v10.4s, v18.4s
+	sha256h q0, q1, v21.4s
+	sha256h2 q1, q20, v21.4s
+	add w10, w8, w22
+	stp w9, w10, [x29, #-88]
+	mov v20.16b, v6.16b
+	add v21.4s, v16.4s, v18.4s
+	sha256h q6, q7, v22.4s
+	ror w11, w9, #17
+	eor w11, w11, w9, ror #19
+	eor w11, w11, w9, lsr #10
+	eor w11, w11, #0x80000000
+	sha256h2 q7, q20, v22.4s
+	mov v20.16b, v12.16b
+	sha256h q12, q13, v21.4s
+	ror w12, w10, #17
+	eor w12, w12, w10, ror #19
+	eor w12, w12, w10, lsr #10
+	stp w11, w12, [x29, #-80]
+	sha256h2 q13, q20, v21.4s
+	sha256su0 v4.4s, v5.4s
+	ror w13, w11, #17
+	eor w13, w13, w11, ror #19
+	eor w13, w13, w11, lsr #10
+	add w13, w13, #640
+	sha256su0 v10.4s, v11.4s
+	sha256su0 v16.4s, v17.4s
+	ldp w27, w28, [x0, #32]
+	ror w14, w12, #17
+	eor w14, w14, w12, ror #19
+	eor w14, w14, w12, lsr #10
+	add w14, w14, w27
+	stp w13, w14, [x29, #-72]
+	sha256su1 v4.4s, v2.4s, v3.4s
+	sha256su1 v10.4s, v8.4s, v9.4s
+	ror w15, w13, #17
+	eor w15, w15, w13, ror #19
+	eor w15, w15, w13, lsr #10
+	add w15, w15, w28
+	add v21.4s, v5.4s, v19.4s
+	sha256su1 v16.4s, v14.4s, v15.4s
+	ror w27, w12, #7
+	eor w27, w27, w12, ror #18
+	eor w27, w27, w12, lsr #3
+	add w16, w11, w27
+	mov v20.16b, v0.16b
+	add v22.4s, v11.4s, v19.4s
+	sha256h q0, q1, v21.4s
+	sha256h2 q1, q20, v21.4s
+	mov v20.16b, v6.16b
+	add v21.4s, v17.4s, v19.4s
+	sha256h q6, q7, v22.4s
+	ror w27, w13, #7
+	eor w27, w27, w13, ror #18
+	eor w27, w27, w13, lsr #3
+	add w17, w12, w27
+	stp w16, w17, [x29, #-16]
+	sha256h2 q7, q20, v22.4s
+	mov v20.16b, v12.16b
+	ldp q18, q19, [x6, #128]
+	sha256h q12, q13, v21.4s
+	ror w27, w14, #7
+	eor w27, w27, w14, ror #18
+	eor w27, w27, w14, lsr #3
+	add w16, w13, w27
+	sha256h2 q13, q20, v21.4s
+	sha256su0 v5.4s, v2.4s
+	ror w27, w15, #7
+	eor w27, w27, w15, ror #18
+	eor w27, w27, w15, lsr #3
+	add w17, w14, w27
+	stp w16, w17, [x29, #-8]
+	sha256su0 v11.4s, v8.4s
+	sha256su0 v17.4s, v14.4s
+	ror w16, w14, #17
+	eor w16, w16, w14, ror #19
+	eor w16, w16, w14, lsr #10
+	add w16, w16, w9
+	stp w15, w16, [x29, #-64]
+	sha256su1 v5.4s, v3.4s, v4.4s
+	sha256su1 v11.4s, v9.4s, v10.4s
+	ror w17, w15, #17
+	eor w17, w17, w15, ror #19
+	eor w17, w17, w15, lsr #10
+	add w17, w17, w10
+	add v21.4s, v2.4s, v18.4s
+	sha256su1 v17.4s, v15.4s, v16.4s
+	mov v20.16b, v0.16b
+	add v22.4s, v8.4s, v18.4s
+	sha256h q0, q1, v21.4s
+	ror w8, w16, #17
+	eor w8, w8, w16, ror #19
+	eor w8, w8, w16, lsr #10
+	add w8, w8, w11
+	stp w17, w8, [x29, #-56]
+	sha256h2 q1, q20, v21.4s
+	mov v20.16b, v6.16b
+	add v21.4s, v14.4s, v18.4s
+	sha256h q6, q7, v22.4s
+	ror w27, w17, #17
+	eor w27, w27, w17, ror #19
+	eor w27, w27, w17, lsr #10
+	add w12, w12, w27
+	sha256h2 q7, q20, v22.4s
+	mov v20.16b, v12.16b
+	sha256h q12, q13, v21.4s
+	ror w27, w8, #17
+	eor w27, w27, w8, ror #19
+	eor w27, w27, w8, lsr #10
+	add w13, w13, w27
+	stp w12, w13, [x29, #-48]
+	sha256h2 q13, q20, v21.4s
+	sha256su0 v2.4s, v3.4s
+	ldp w27, w30, [x0, #56]
+	add w14, w14, w27
+	ror w27, w12, #17
+	eor w27, w27, w12, ror #19
+	eor w27, w27, w12, lsr #10
+	add w14, w14, w27
+	add w15, w15, w30
+	sha256su0 v8.4s, v9.4s
+	sha256su0 v14.4s, v15.4s
+	sha256su1 v2.4s, v4.4s, v5.4s
+	ror w27, w13, #17
+	eor w27, w27, w13, ror #19
+	eor w27, w27, w13, lsr #10
+	add w15, w15, w27
+	stp w14, w15, [x29, #-40]
+	sha256su1 v8.4s, v10.4s, v11.4s
+	add v21.4s, v3.4s, v19.4s
+	sha256su1 v14.4s, v16.4s, v17.4s
+	add w16, w16, w5
+	ror w27, w14, #17
+	eor w27, w27, w14, ror #19
+	eor w27, w27, w14, lsr #10
+	add w16, w16, w27
+	mov v20.16b, v0.16b
+	add v22.4s, v9.4s, v19.4s
+	sha256h q0, q1, v21.4s
+	sha256h2 q1, q20, v21.4s
+	ror w27, w9, #7
+	eor w27, w27, w9, ror #18
+	eor w27, w27, w9, lsr #3
+	add w17, w17, w28
+	add w17, w17, w27
+	mov v20.16b, v6.16b
+	add v21.4s, v15.4s, v19.4s
+	sha256h q6, q7, v22.4s
+	sha256h2 q7, q20, v22.4s
+	mov v20.16b, v12.16b
+	ldp q18, q19, [x6, #160]
+	sha256h q12, q13, v21.4s
+	ror w30, w15, #17
+	eor w30, w30, w15, ror #19
+	eor w30, w30, w15, lsr #10
+	add w17, w17, w30
+	stp w16, w17, [x29, #-32]
+	sha256h2 q13, q20, v21.4s
+	sha256su0 v3.4s, v4.4s
+	ror w27, w10, #7
+	eor w27, w27, w10, ror #18
+	eor w27, w27, w10, lsr #3
+	add w8, w8, w9
+	add w8, w8, w27
+	sha256su0 v9.4s, v10.4s
+	sha256su0 v15.4s, v16.4s
+	ror w30, w16, #17
+	eor w30, w30, w16, ror #19
+	eor w30, w30, w16, lsr #10
+	add w8, w8, w30
+	sha256su1 v3.4s, v5.4s, v2.4s
+	sha256su1 v9.4s, v11.4s, v8.4s
+	ror w27, w11, #7
+	eor w27, w27, w11, ror #18
+	eor w27, w27, w11, lsr #3
+	add w12, w12, w10
+	add w12, w12, w27
+	add v21.4s, v4.4s, v18.4s
+	sha256su1 v15.4s, v17.4s, v14.4s
+	mov v20.16b, v0.16b
+	add v22.4s, v10.4s, v18.4s
+	sha256h q0, q1, v21.4s
+	ror w30, w17, #17
+	eor w30, w30, w17, ror #19
+	eor w30, w30, w17, lsr #10
+	add w12, w12, w30
+	stp w8, w12, [x29, #-24]
+	sha256h2 q1, q20, v21.4s
+	mov v20.16b, v6.16b
+	add v21.4s, v16.4s, v18.4s
+	sha256h q6, q7, v22.4s
+	sha256h2 q7, q20, v22.4s
+	add w8, w1, w2
+	rev w8, w8
+	mov v20.16b, v12.16b
+	sha256h q12, q13, v21.4s
+	add w9, w8, w19
+	add w10, w8, w20
+	str w9, [x29, #0]
+	str w10, [x29, #16]
+	sha256h2 q13, q20, v21.4s
+	ror w9, w8, #7
+	eor w9, w9, w8, ror #18
+	eor w9, w9, w8, lsr #3
+	add w9, w9, w21
+	sha256su0 v4.4s, v5.4s
+	sha256su0 v10.4s, v11.4s
+	add w10, w8, w22
+	stp w9, w10, [x29, #40]
+	sha256su0 v16.4s, v17.4s
+	ror w11, w9, #17
+	eor w11, w11, w9, ror #19
+	eor w11, w11, w9, lsr #10
+	eor w11, w11, #0x80000000
+	sha256su1 v4.4s, v2.4s, v3.4s
+	ror w12, w10, #17
+	eor w12, w12, w10, ror #19
+	eor w12, w12, w10, lsr #10
+	stp w11, w12, [x29, #48]
+	sha256su1 v10.4s, v8.4s, v9.4s
+	add v21.4s, v5.4s, v19.4s
+	sha256su1 v16.4s, v14.4s, v15.4s
+	ror w13, w11, #17
+	eor w13, w13, w11, ror #19
+	eor w13, w13, w11, lsr #10
+	add w13, w13, #640
+	mov v20.16b, v0.16b
+	add v22.4s, v11.4s, v19.4s
+	sha256h q0, q1, v21.4s
+	sha256h2 q1, q20, v21.4s
+	ldp w27, w28, [x0, #32]
+	ror w14, w12, #17
+	eor w14, w14, w12, ror #19
+	eor w14, w14, w12, lsr #10
+	add w14, w14, w27
+	stp w13, w14, [x29, #56]
+	mov v20.16b, v6.16b
+	add v21.4s, v17.4s, v19.4s
+	sha256h q6, q7, v22.4s
+	sha256h2 q7, q20, v22.4s
+	mov v20.16b, v12.16b
+	ldp q18, q19, [x6, #192]
+	sha256h q12, q13, v21.4s
+	ror w15, w13, #17
+	eor w15, w15, w13, ror #19
+	eor w15, w15, w13, lsr #10
+	add w15, w15, w28
+	sha256h2 q13, q20, v21.4s
+	sha256su0 v5.4s, v2.4s
+	ror w27, w12, #7
+	eor w27, w27, w12, ror #18
+	eor w27, w27, w12, lsr #3
+	add w16, w11, w27
+	sha256su0 v11.4s, v8.4s
+	ror w27, w13, #7
+	eor w27, w27, w13, ror #18
+	eor w27, w27, w13, lsr #3
+	add w17, w12, w27
+	stp w16, w17, [x29, #112]
+	sha256su0 v17.4s, v14.4s
+	sha256su1 v5.4s, v3.4s, v4.4s
+	ror w27, w14, #7
+	eor w27, w27, w14, ror #18
+	eor w27, w27, w14, lsr #3
+	add w16, w13, w27
+	sha256su1 v11.4s, v9.4s, v10.4s
+	add v21.4s, v2.4s, v18.4s
+	sha256su1 v17.4s, v15.4s, v16.4s
+	ror w27, w15, #7
+	eor w27, w27, w15, ror #18
+	eor w27, w27, w15, lsr #3
+	add w17, w14, w27
+	stp w16, w17, [x29, #120]
+	mov v20.16b, v0.16b
+	add v22.4s, v8.4s, v18.4s
+	sha256h q0, q1, v21.4s
+	sha256h2 q1, q20, v21.4s
+	ror w16, w14, #17
+	eor w16, w16, w14, ror #19
+	eor w16, w16, w14, lsr #10
+	add w16, w16, w9
+	stp w15, w16, [x29, #64]
+	mov v20.16b, v6.16b
+	add v21.4s, v14.4s, v18.4s
+	sha256h q6, q7, v22.4s
+	sha256h2 q7, q20, v22.4s
+	mov v20.16b, v12.16b
+	sha256h q12, q13, v21.4s
+	ror w17, w15, #17
+	eor w17, w17, w15, ror #19
+	eor w17, w17, w15, lsr #10
+	add w17, w17, w10
+	sha256h2 q13, q20, v21.4s
+	add v21.4s, v3.4s, v19.4s
+	mov v20.16b, v0.16b
+	add v22.4s, v9.4s, v19.4s
+	sha256h q0, q1, v21.4s
+	ror w8, w16, #17
+	eor w8, w8, w16, ror #19
+	eor w8, w8, w16, lsr #10
+	add w8, w8, w11
+	stp w17, w8, [x29, #72]
+	sha256h2 q1, q20, v21.4s
+	mov v20.16b, v6.16b
+	add v21.4s, v15.4s, v19.4s
+	sha256h q6, q7, v22.4s
+	sha256h2 q7, q20, v22.4s
+	ror w27, w17, #17
+	eor w27, w27, w17, ror #19
+	eor w27, w27, w17, lsr #10
+	add w12, w12, w27
+	mov v20.16b, v12.16b
+	ldp q18, q19, [x6, #224]
+	sha256h q12, q13, v21.4s
+	sha256h2 q13, q20, v21.4s
+	ror w27, w8, #17
+	eor w27, w27, w8, ror #19
+	eor w27, w27, w8, lsr #10
+	add w13, w13, w27
+	stp w12, w13, [x29, #80]
+	add v21.4s, v4.4s, v18.4s
+	mov v20.16b, v0.16b
+	add v22.4s, v10.4s, v18.4s
+	sha256h q0, q1, v21.4s
+	sha256h2 q1, q20, v21.4s
+	mov v20.16b, v6.16b
+	add v21.4s, v16.4s, v18.4s
+	sha256h q6, q7, v22.4s
+	ldp w27, w30, [x0, #56]
+	add w14, w14, w27
+	ror w27, w12, #17
+	eor w27, w27, w12, ror #19
+	eor w27, w27, w12, lsr #10
+	add w14, w14, w27
+	add w15, w15, w30
+	sha256h2 q7, q20, v22.4s
+	mov v20.16b, v12.16b
+	sha256h q12, q13, v21.4s
+	sha256h2 q13, q20, v21.4s
+	add v21.4s, v5.4s, v19.4s
+	mov v20.16b, v0.16b
+	add v22.4s, v11.4s, v19.4s
+	sha256h q0, q1, v21.4s
+	ror w27, w13, #17
+	eor w27, w27, w13, ror #19
+	eor w27, w27, w13, lsr #10
+	add w15, w15, w27
+	stp w14, w15, [x29, #88]
+	sha256h2 q1, q20, v21.4s
+	mov v20.16b, v6.16b
+	add v21.4s, v17.4s, v19.4s
+	sha256h q6, q7, v22.4s
+	sha256h2 q7, q20, v22.4s
+	add v2.4s, v0.4s, v23.4s
+	add v3.4s, v1.4s, v24.4s
+	mov v0.16b, v25.16b
+	mov v1.16b, v26.16b
+	mov v20.16b, v12.16b
+	ldp q18, q19, [x6, #0]
+	sha256h q12, q13, v21.4s
+	sha256h2 q13, q20, v21.4s
+	add v8.4s, v6.4s, v23.4s
+	add v9.4s, v7.4s, v24.4s
+	mov v6.16b, v25.16b
+	mov v7.16b, v26.16b
+	add v14.4s, v12.4s, v23.4s
+	add v15.4s, v13.4s, v24.4s
+	mov v12.16b, v25.16b
+	mov v13.16b, v26.16b
+	add v21.4s, v2.4s, v18.4s
+	mov v20.16b, v0.16b
+	add v22.4s, v8.4s, v18.4s
+	sha256h q0, q1, v21.4s
+	sha256h2 q1, q20, v21.4s
+	mov v20.16b, v6.16b
+	add v21.4s, v14.4s, v18.4s
+	sha256h q6, q7, v22.4s
+	sha256h2 q7, q20, v22.4s
+	add w16, w16, w5
+	ror w27, w14, #17
+	eor w27, w27, w14, ror #19
+	eor w27, w27, w14, lsr #10
+	add w16, w16, w27
+	mov v20.16b, v12.16b
+	sha256h q12, q13, v21.4s
+	sha256h2 q13, q20, v21.4s
+	sha256su0 v2.4s, v3.4s
+	ror w27, w9, #7
+	eor w27, w27, w9, ror #18
+	eor w27, w27, w9, lsr #3
+	add w17, w17, w28
+	add w17, w17, w27
+	sha256su0 v8.4s, v9.4s
+	ror w30, w15, #17
+	eor w30, w30, w15, ror #19
+	eor w30, w30, w15, lsr #10
+	add w17, w17, w30
+	stp w16, w17, [x29, #96]
+	sha256su0 v14.4s, v15.4s
+	sha256su1 v2.4s, v27.4s, v29.4s
+	ror w27, w10, #7
+	eor w27, w27, w10, ror #18
+	eor w27, w27, w10, lsr #3
+	add w8, w8, w9
+	add w8, w8, w27
+	sha256su1 v8.4s, v27.4s, v29.4s
+	add v21.4s, v3.4s, v19.4s
+	sha256su1 v14.4s, v27.4s, v29.4s
+	ror w30, w16, #17
+	eor w30, w30, w16, ror #19
+	eor w30, w30, w16, lsr #10
+	add w8, w8, w30
+	mov v20.16b, v0.16b
+	add v22.4s, v9.4s, v19.4s
+	sha256h q0, q1, v21.4s
+	sha256h2 q1, q20, v21.4s
+	ror w27, w11, #7
+	eor w27, w27, w11, ror #18
+	eor w27, w27, w11, lsr #3
+	add w12, w12, w10
+	add w12, w12, w27
+	mov v20.16b, v6.16b
+	add v21.4s, v15.4s, v19.4s
+	sha256h q6, q7, v22.4s
+	sha256h2 q7, q20, v22.4s
+	mov v20.16b, v12.16b
+	ldp q18, q19, [x6, #32]
+	sha256h q12, q13, v21.4s
+	ror w30, w17, #17
+	eor w30, w30, w17, ror #19
+	eor w30, w30, w17, lsr #10
+	add w12, w12, w30
+	stp w8, w12, [x29, #104]
+	sha256h2 q13, q20, v21.4s
+	fmov w27, s2
+	sha256su0 v3.4s, v27.4s
+	mov v5.16b, v31.16b
+	sha256su0 v9.4s, v27.4s
+	mov v11.16b, v31.16b
+	sha256su0 v15.4s, v27.4s
+	ror w30, w27, #7
+	eor w30, w30, w27, ror #18
+	sha256su1 v3.4s, v29.4s, v2.4s
+	eor w30, w30, w27, lsr #3
+	add w30, w30, #256
+	sha256su1 v9.4s, v29.4s, v8.4s
+	mov v5.s[3], w30
+	sha256su1 v15.4s, v29.4s, v14.4s
+	mov v20.16b, v0.16b
+	fmov w27, s8
+	sha256h q0, q1, v18.4s
+	sha256h2 q1, q20, v18.4s
+	mov v20.16b, v6.16b
+	ror w30, w27, #7
+	eor w30, w30, w27, ror #18
+	sha256h q6, q7, v18.4s
+	eor w30, w30, w27, lsr #3
+	add w30, w30, #256
+	sha256h2 q7, q20, v18.4s
+	mov v11.s[3], w30
+	mov v20.16b, v12.16b
+	fmov w27, s14
+	mov v17.16b, v31.16b
+	sha256h q12, q13, v18.4s
+	mov v4.16b, v27.16b
+	sha256h2 q13, q20, v18.4s
+	mov v10.16b, v27.16b
+	ror w30, w27, #7
+	eor w30, w30, w27, ror #18
+	sha256su1 v4.4s, v2.4s, v3.4s
+	mov v16.16b, v27.16b
+	eor w30, w30, w27, lsr #3
+	add w30, w30, #256
+	sha256su1 v10.4s, v8.4s, v9.4s
+	mov v17.s[3], w30
+	sha256su1 v16.4s, v14.4s, v15.4s
+	add w8, w1, w23
+	rev w8, w8
+	mov v20.16b, v0.16b
+	sha256h q0, q1, v19.4s
+	sha256h2 q1, q20, v19.4s
+	add w9, w8, w19
+	add w10, w8, w20
+	str w9, [x29, #128]
+	str w10, [x29, #144]
+	mov v20.16b, v6.16b
+	sha256h q6, q7, v19.4s
+	sha256h2 q7, q20, v19.4s
+	ror w9, w8, #7
+	eor w9, w9, w8, ror #18
+	eor w9, w9, w8, lsr #3
+	add w9, w9, w21
+	mov v20.16b, v12.16b
+	sha256h q12, q13, v19.4s
+	sha256h2 q13, q20, v19.4s
+	add w10, w8, w22
+	stp w9, w10, [x29, #168]
+	ror w11, w9, #17
+	eor w11, w11, w9, ror #19
+	eor w11, w11, w9, lsr #10
+	eor w11, w11, #0x80000000
+	ldp q18, q19, [x6, #64]
+	sha256su1 v5.4s, v3.4s, v4.4s
+	sha256su1 v11.4s, v9.4s, v10.4s
+	ror w12, w10, #17
+	eor w12, w12, w10, ror #19
+	eor w12, w12, w10, lsr #10
+	stp w11, w12, [x29, #176]
+	add v21.4s, v2.4s, v18.4s
+	sha256su1 v17.4s, v15.4s, v16.4s
+	mov v20.16b, v0.16b
+	add v22.4s, v8.4s, v18.4s
+	sha256h q0, q1, v21.4s
+	ror w13, w11, #17
+	eor w13, w13, w11, ror #19
+	eor w13, w13, w11, lsr #10
+	add w13, w13, #640
+	sha256h2 q1, q20, v21.4s
+	mov v20.16b, v6.16b
+	add v21.4s, v14.4s, v18.4s
+	sha256h q6, q7, v22.4s
+	ldp w27, w28, [x0, #32]
+	ror w14, w12, #17
+	eor w14, w14, w12, ror #19
+	eor w14, w14, w12, lsr #10
+	add w14, w14, w27
+	stp w13, w14, [x29, #184]
+	sha256h2 q7, q20, v22.4s
+	mov v20.16b, v12.16b
+	sha256h q12, q13, v21.4s
+	sha256h2 q13, q20, v21.4s
+	ror w15, w13, #17
+	eor w15, w15, w13, ror #19
+	eor w15, w15, w13, lsr #10
+	add w15, w15, w28
+	sha256su0 v2.4s, v3.4s
+	sha256su0 v8.4s, v9.4s
+	ror w27, w12, #7
+	eor w27, w27, w12, ror #18
+	eor w27, w27, w12, lsr #3
+	add w16, w11, w27
+	sha256su0 v14.4s, v15.4s
+	ror w27, w13, #7
+	eor w27, w27, w13, ror #18
+	eor w27, w27, w13, lsr #3
+	add w17, w12, w27
+	stp w16, w17, [x29, #240]
+	sha256su1 v2.4s, v4.4s, v5.4s
+	sha256su1 v8.4s, v10.4s, v11.4s
+	ror w27, w14, #7
+	eor w27, w27, w14, ror #18
+	eor w27, w27, w14, lsr #3
+	add w16, w13, w27
+	add v21.4s, v3.4s, v19.4s
+	sha256su1 v14.4s, v16.4s, v17.4s
+	mov v20.16b, v0.16b
+	add v22.4s, v9.4s, v19.4s
+	sha256h q0, q1, v21.4s
+	ror w27, w15, #7
+	eor w27, w27, w15, ror #18
+	eor w27, w27, w15, lsr #3
+	add w17, w14, w27
+	stp w16, w17, [x29, #248]
+	sha256h2 q1, q20, v21.4s
+	mov v20.16b, v6.16b
+	add v21.4s, v15.4s, v19.4s
+	sha256h q6, q7, v22.4s
+	sha256h2 q7, q20, v22.4s
+	ror w16, w14, #17
+	eor w16, w16, w14, ror #19
+	eor w16, w16, w14, lsr #10
+	add w16, w16, w9
+	stp w15, w16, [x29, #192]
+	mov v20.16b, v12.16b
+	ldp q18, q19, [x6, #96]
+	sha256h q12, q13, v21.4s
+	sha256h2 q13, q20, v21.4s
+	ror w17, w15, #17
+	eor w17, w17, w15, ror #19
+	eor w17, w17, w15, lsr #10
+	add w17, w17, w10
+	sha256su0 v3.4s, v4.4s
+	sha256su0 v9.4s, v10.4s
+	ror w8, w16, #17
+	eor w8, w8, w16, ror #19
+	eor w8, w8, w16, lsr #10
+	add w8, w8, w11
+	stp w17, w8, [x29, #200]
+	sha256su0 v15.4s, v16.4s
+	sha256su1 v3.4s, v5.4s, v2.4s
+	ror w27, w17, #17
+	eor w27, w27, w17, ror #19
+	eor w27, w27, w17, lsr #10
+	add w12, w12, w27
+	sha256su1 v9.4s, v11.4s, v8.4s
+	ror w27, w8, #17
+	eor w27, w27, w8, ror #19
+	eor w27, w27, w8, lsr #10
+	add w13, w13, w27
+	stp w12, w13, [x29, #208]
+	add v21.4s, v4.4s, v18.4s
+	sha256su1 v15.4s, v17.4s, v14.4s
+	mov v20.16b, v0.16b
+	add v22.4s, v10.4s, v18.4s
+	sha256h q0, q1, v21.4s
+	sha256h2 q1, q20, v21.4s
+	ldp w27, w30, [x0, #56]
+	add w14, w14, w27
+	ror w27, w12, #17
+	eor w27, w27, w12, ror #19
+	eor w27, w27, w12, lsr #10
+	add w14, w14, w27
+	add w15, w15, w30
+	mov v20.16b, v6.16b
+	add v21.4s, v16.4s, v18.4s
+	sha256h q6, q7, v22.4s
+	sha256h2 q7, q20, v22.4s
+	mov v20.16b, v12.16b
+	sha256h q12, q13, v21.4s
+	ror w27, w13, #17
+	eor w27, w27, w13, ror #19
+	eor w27, w27, w13, lsr #10
+	add w15, w15, w27
+	stp w14, w15, [x29, #216]
+	sha256h2 q13, q20, v21.4s
+	sha256su0 v4.4s, v5.4s
+	add w16, w16, w5
+	ror w27, w14, #17
+	eor w27, w27, w14, ror #19
+	eor w27, w27, w14, lsr #10
+	add w16, w16, w27
+	sha256su0 v10.4s, v11.4s
+	sha256su0 v16.4s, v17.4s
+	ror w27, w9, #7
+	eor w27, w27, w9, ror #18
+	eor w27, w27, w9, lsr #3
+	add w17, w17, w28
+	add w17, w17, w27
+	sha256su1 v4.4s, v2.4s, v3.4s
+	sha256su1 v10.4s, v8.4s, v9.4s
+	ror w30, w15, #17
+	eor w30, w30, w15, ror #19
+	eor w30, w30, w15, lsr #10
+	add w17, w17, w30
+	stp w16, w17, [x29, #224]
+	add v21.4s, v5.4s, v19.4s
+	sha256su1 v16.4s, v14.4s, v15.4s
+	mov v20.16b, v0.16b
+	add v22.4s, v11.4s, v19.4s
+	sha256h q0, q1, v21.4s
+	ror w27, w10, #7
+	eor w27, w27, w10, ror #18
+	eor w27, w27, w10, lsr #3
+	add w8, w8, w9
+	add w8, w8, w27
+	sha256h2 q1, q20, v21.4s
+	mov v20.16b, v6.16b
+	add v21.4s, v17.4s, v19.4s
+	sha256h q6, q7, v22.4s
+	sha256h2 q7, q20, v22.4s
+	ror w30, w16, #17
+	eor w30, w30, w16, ror #19
+	eor w30, w30, w16, lsr #10
+	add w8, w8, w30
+	mov v20.16b, v12.16b
+	ldp q18, q19, [x6, #128]
+	sha256h q12, q13, v21.4s
+	sha256h2 q13, q20, v21.4s
+	ror w27, w11, #7
+	eor w27, w27, w11, ror #18
+	eor w27, w27, w11, lsr #3
+	add w12, w12, w10
+	add w12, w12, w27
+	sha256su0 v5.4s, v2.4s
+	sha256su0 v11.4s, v8.4s
+	ror w30, w17, #17
+	eor w30, w30, w17, ror #19
+	eor w30, w30, w17, lsr #10
+	add w12, w12, w30
+	stp w8, w12, [x29, #232]
+	sha256su0 v17.4s, v14.4s
+	sha256su1 v5.4s, v3.4s, v4.4s
+	ldp w8, w9, [sp, #48]
+	ldr w10, [sp, #60]
+	sha256su1 v11.4s, v9.4s, v10.4s
+	ldr w11, [sp, #40]
+	ror w12, w9, #7
+	eor w12, w12, w9, ror #18
+	add v21.4s, v2.4s, v18.4s
+	sha256su1 v17.4s, v15.4s, v16.4s
+	eor w12, w12, w9, lsr #3
+	add w8, w8, w10
+	mov v20.16b, v0.16b
+	add v22.4s, v8.4s, v18.4s
+	sha256h q0, q1, v21.4s
+	ror w13, w11, #17
+	eor w13, w13, w11, ror #19
+	sha256h2 q1, q20, v21.4s
+	eor w13, w13, w11, lsr #10
+	add w8, w8, w12
+	mov v20.16b, v6.16b
+	add v21.4s, v14.4s, v18.4s
+	sha256h q6, q7, v22.4s
+	add w8, w8, w13
+	add w8, w8, w25
+	sha256h2 q7, q20, v22.4s
+	ldp w9, w10, [sp, #0]
+	ldp w11, w12, [sp, #8]
+	mov v20.16b, v12.16b
+	sha256h q12, q13, v21.4s
+	ror w13, w9, #2
+	eor w13, w13, w9, ror #13
+	sha256h2 q13, q20, v21.4s
+	eor w13, w13, w9, ror #22
+	orr w14, w10, w11
+	sha256su0 v2.4s, v3.4s
+	and w15, w10, w11
+	and w14, w14, w9
+	orr w14, w14, w15
+	sha256su0 v8.4s, v9.4s
+	add w8, w8, w13
+	add w8, w8, w14
+	sub w8, w8, w12
+	sha256su0 v14.4s, v15.4s
+	ldp w9, w10, [sp, #16]
+	ldp w11, w12, [sp, #24]
+	sha256su1 v2.4s, v4.4s, v5.4s
+	ror w13, w9, #6
+	eor w13, w13, w9, ror #11
+	eor w13, w13, w9, ror #25
+	sha256su1 v8.4s, v10.4s, v11.4s
+	and w14, w9, w10
+	bic w15, w11, w9
+	add v21.4s, v3.4s, v19.4s
+	sha256su1 v14.4s, v16.4s, v17.4s
+	orr w14, w14, w15
+	add w8, w8, w12, lsl #1
+	add w8, w8, w13
+	mov v20.16b, v0.16b
+	add v22.4s, v9.4s, v19.4s
+	sha256h q0, q1, v21.4s
+	add w8, w8, w14
+	rev w8, w8
+	sha256h2 q1, q20, v21.4s
+	cmp w8, w4
+	cset w26, ls
+	mov v20.16b, v6.16b
+	add v21.4s, v15.4s, v19.4s
+	sha256h q6, q7, v22.4s
+	ldp w8, w9, [sp, #112]
+	sha256h2 q7, q20, v22.4s
+	ldr w10, [sp, #124]
+	ldr w11, [sp, #104]
+	mov v20.16b, v12.16b
+	ldp q18, q19, [x6, #160]
+	sha256h q12, q13, v21.4s
+	ror w12, w9, #7
+	eor w12, w12, w9, ror #18
+	sha256h2 q13, q20, v21.4s
+	eor w12, w12, w9, lsr #3
+	add w8, w8, w10
+	sha256su0 v3.4s, v4.4s
+	ror w13, w11, #17
+	eor w13, w13, w11, ror #19
+	eor w13, w13, w11, lsr #10
+	sha256su0 v9.4s, v10.4s
+	add w8, w8, w12
+	add w8, w8, w13
+	sha256su0 v15.4s, v16.4s
+	add w8, w8, w25
+	ldp w9, w10, [sp, #64]
+	ldp w11, w12, [sp, #72]
+	sha256su1 v3.4s, v5.4s, v2.4s
+	ror w13, w9, #2
+	eor w13, w13, w9, ror #13
+	eor w13, w13, w9, ror #22
+	sha256su1 v9.4s, v11.4s, v8.4s
+	orr w14, w10, w11
+	and w15, w10, w11
+	add v21.4s, v4.4s, v18.4s
+	sha256su1 v15.4s, v17.4s, v14.4s
+	and w14, w14, w9
+	orr w14, w14, w15
+	mov v20.16b, v0.16b
+	add v22.4s, v10.4s, v18.4s
+	sha256h q0, q1, v21.4s
+	add w8, w8, w13
+	add w8, w8, w14
+	sha256h2 q1, q20, v21.4s
+	sub w8, w8, w12
+	ldp w9, w10, [sp, #80]
+	mov v20.16b, v6.16b
+	add v21.4s, v16.4s, v18.4s
+	sha256h q6, q7, v22.4s
+	ldp w11, w12, [sp, #88]
+	ror w13, w9, #6
+	sha256h2 q7, q20, v22.4s
+	eor w13, w13, w9, ror #11
+	eor w13, w13, w9, ror #25
+	mov v20.16b, v12.16b
+	sha256h q12, q13, v21.4s
+	and w14, w9, w10
+	bic w15, w11, w9
+	orr w14, w14, w15
+	sha256h2 q13, q20, v21.4s
+	add w8, w8, w12, lsl #1
+	add w8, w8, w13
+	sha256su0 v4.4s, v5.4s
+	add w8, w8, w14
+	rev w8, w8
+	sha256su0 v10.4s, v11.4s
+	cmp w8, w4
+	cset w9, ls
+	orr w26, w26, w9, lsl #1
+	sha256su0 v16.4s, v17.4s
+	ldp w8, w9, [sp, #176]
+	ldr w10, [sp, #188]
+	ldr w11, [sp, #168]
+	sha256su1 v4.4s, v2.4s, v3.4s
+	ror w12, w9, #7
+	eor w12, w12, w9, ror #18
+	eor w12, w12, w9, lsr #3
+	sha256su1 v10.4s, v8.4s, v9.4s
+	add w8, w8, w10
+	ror w13, w11, #17
+	add v21.4s, v5.4s, v19.4s
+	sha256su1 v16.4s, v14.4s, v15.4s
+	eor w13, w13, w11, ror #19
+	eor w13, w13, w11, lsr #10
+	mov v20.16b, v0.16b
+	add v22.4s, v11.4s, v19.4s
+	sha256h q0, q1, v21.4s
+	add w8, w8, w12
+	add w8, w8, w13
+	sha256h2 q1, q20, v21.4s
+	add w8, w8, w25
+	ldp w9, w10, [sp, #128]
+	mov v20.16b, v6.16b
+	add v21.4s, v17.4s, v19.4s
+	sha256h q6, q7, v22.4s
+	ldp w11, w12, [sp, #136]
+	ror w13, w9, #2
+	sha256h2 q7, q20, v22.4s
+	eor w13, w13, w9, ror #13
+	eor w13, w13, w9, ror #22
+	mov v20.16b, v12.16b
+	ldp q18, q19, [x6, #192]
+	sha256h q12, q13, v21.4s
+	orr w14, w10, w11
+	sha256h2 q13, q20, v21.4s
+	and w15, w10, w11
+	add v21.4s, v2.4s, v18.4s
+	str q4, [sp, #32]
+	stp d5, d3, [sp, #48]
+	mov v20.16b, v0.16b
+	add v22.4s, v8.4s, v18.4s
+	sha256h q0, q1, v21.4s
+	and w14, w14, w9
+	sha256h2 q1, q20, v21.4s
+	orr w14, w14, w15
+	add w8, w8, w13
+	mov v20.16b, v6.16b
+	add v21.4s, v14.4s, v18.4s
+	sha256h q6, q7, v22.4s
+	add w8, w8, w14
+	sha256h2 q7, q20, v22.4s
+	sub w8, w8, w12
+	ldp w9, w10, [sp, #144]
+	mov v20.16b, v12.16b
+	sha256h q12, q13, v21.4s
+	ldp w11, w12, [sp, #152]
+	ror w13, w9, #6
+	sha256h2 q13, q20, v21.4s
+	eor w13, w13, w9, ror #11
+	add v21.4s, v3.4s, v19.4s
+	mov v20.16b, v0.16b
+	add v22.4s, v9.4s, v19.4s
+	sha256h q0, q1, v21.4s
+	eor w13, w13, w9, ror #25
+	and w14, w9, w10
+	sha256h2 q1, q20, v21.4s
+	bic w15, w11, w9
+	orr w14, w14, w15
+	mov v20.16b, v6.16b
+	add v21.4s, v15.4s, v19.4s
+	sha256h q6, q7, v22.4s
+	add w8, w8, w12, lsl #1
+	add w8, w8, w13
+	sha256h2 q7, q20, v22.4s
+	add w8, w8, w14
+	mov v20.16b, v12.16b
+	ldr q18, [x6, #224]
+	sha256h q12, q13, v21.4s
+	rev w8, w8
+	cmp w8, w4
+	sha256h2 q13, q20, v21.4s
+	cset w9, ls
+	orr w26, w26, w9, lsl #2
+	add v21.4s, v4.4s, v18.4s
+	str q10, [sp, #96]
+	stp d11, d9, [sp, #112]
+	add v22.4s, v10.4s, v18.4s
+	str q16, [sp, #160]
+	sha256h2 q1, q0, v21.4s
+	add v21.4s, v16.4s, v18.4s
+	stp d17, d15, [sp, #176]
+	cmp w7, w3
+	sha256h2 q7, q6, v22.4s
+	csel w26, wzr, w26, eq
+	stp q0, q1, [sp, #0]
+	sha256h2 q13, q12, v21.4s
+	stp q6, q7, [sp, #64]
+	stp q12, q13, [sp, #128]
+	cbnz w26, .Lsha256d_c3_s36_r60_chunk_aarch64_hit_prev
+	subs w7, w7, #1
+	b.ne .Lsha256d_c3_s36_r60_chunk_aarch64_loop
+	ldp w8, w9, [sp, #48]
+	ldr w10, [sp, #60]
+	ldr w11, [sp, #40]
+	ror w12, w9, #7
+	eor w12, w12, w9, ror #18
+	eor w12, w12, w9, lsr #3
+	add w8, w8, w10
+	ror w13, w11, #17
+	eor w13, w13, w11, ror #19
+	eor w13, w13, w11, lsr #10
+	add w8, w8, w12
+	add w8, w8, w13
+	add w8, w8, w25
+	ldp w9, w10, [sp, #0]
+	ldp w11, w12, [sp, #8]
+	ror w13, w9, #2
+	eor w13, w13, w9, ror #13
+	eor w13, w13, w9, ror #22
+	orr w14, w10, w11
+	and w15, w10, w11
+	and w14, w14, w9
+	orr w14, w14, w15
+	add w8, w8, w13
+	add w8, w8, w14
+	sub w8, w8, w12
+	ldp w9, w10, [sp, #16]
+	ldp w11, w12, [sp, #24]
+	ror w13, w9, #6
+	eor w13, w13, w9, ror #11
+	eor w13, w13, w9, ror #25
+	and w14, w9, w10
+	bic w15, w11, w9
+	orr w14, w14, w15
+	add w8, w8, w12, lsl #1
+	add w8, w8, w13
+	add w8, w8, w14
+	rev w8, w8
+	cmp w8, w4
+	cset w26, ls
+	ldp w8, w9, [sp, #112]
+	ldr w10, [sp, #124]
+	ldr w11, [sp, #104]
+	ror w12, w9, #7
+	eor w12, w12, w9, ror #18
+	eor w12, w12, w9, lsr #3
+	add w8, w8, w10
+	ror w13, w11, #17
+	eor w13, w13, w11, ror #19
+	eor w13, w13, w11, lsr #10
+	add w8, w8, w12
+	add w8, w8, w13
+	add w8, w8, w25
+	ldp w9, w10, [sp, #64]
+	ldp w11, w12, [sp, #72]
+	ror w13, w9, #2
+	eor w13, w13, w9, ror #13
+	eor w13, w13, w9, ror #22
+	orr w14, w10, w11
+	and w15, w10, w11
+	and w14, w14, w9
+	orr w14, w14, w15
+	add w8, w8, w13
+	add w8, w8, w14
+	sub w8, w8, w12
+	ldp w9, w10, [sp, #80]
+	ldp w11, w12, [sp, #88]
+	ror w13, w9, #6
+	eor w13, w13, w9, ror #11
+	eor w13, w13, w9, ror #25
+	and w14, w9, w10
+	bic w15, w11, w9
+	orr w14, w14, w15
+	add w8, w8, w12, lsl #1
+	add w8, w8, w13
+	add w8, w8, w14
+	rev w8, w8
+	cmp w8, w4
+	cset w9, ls
+	orr w26, w26, w9, lsl #1
+	ldp w8, w9, [sp, #176]
+	ldr w10, [sp, #188]
+	ldr w11, [sp, #168]
+	ror w12, w9, #7
+	eor w12, w12, w9, ror #18
+	eor w12, w12, w9, lsr #3
+	add w8, w8, w10
+	ror w13, w11, #17
+	eor w13, w13, w11, ror #19
+	eor w13, w13, w11, lsr #10
+	add w8, w8, w12
+	add w8, w8, w13
+	add w8, w8, w25
+	ldp w9, w10, [sp, #128]
+	ldp w11, w12, [sp, #136]
+	ror w13, w9, #2
+	eor w13, w13, w9, ror #13
+	eor w13, w13, w9, ror #22
+	orr w14, w10, w11
+	and w15, w10, w11
+	and w14, w14, w9
+	orr w14, w14, w15
+	add w8, w8, w13
+	add w8, w8, w14
+	sub w8, w8, w12
+	ldp w9, w10, [sp, #144]
+	ldp w11, w12, [sp, #152]
+	ror w13, w9, #6
+	eor w13, w13, w9, ror #11
+	eor w13, w13, w9, ror #25
+	and w14, w9, w10
+	bic w15, w11, w9
+	orr w14, w14, w15
+	add w8, w8, w12, lsl #1
+	add w8, w8, w13
+	add w8, w8, w14
+	rev w8, w8
+	cmp w8, w4
+	cset w9, ls
+	orr w26, w26, w9, lsl #2
+	ldr x5, [sp, #736]
+	cbz w26, 1f
+	sub w7, w3, #1
+	str w7, [x5]
+	mov w0, w26
+	b .Lsha256d_c3_s36_r60_chunk_aarch64_done
+1:
+	str w3, [x5]
+	mov w0, wzr
+	b .Lsha256d_c3_s36_r60_chunk_aarch64_done
+.Lsha256d_c3_s36_r60_chunk_aarch64_hit_prev:
+	ldr x5, [sp, #736]
+	sub w7, w3, w7
+	sub w7, w7, #1
+	str w7, [x5]
+	mov w0, w26
+.Lsha256d_c3_s36_r60_chunk_aarch64_done:
+	add x9, sp, #576
+	ldp d14, d15, [x9, #144]
+	ldp d12, d13, [x9, #128]
+	ldp d10, d11, [x9, #112]
+	ldp d8, d9, [x9, #96]
+	ldp x29, x30, [x9, #80]
+	ldp x27, x28, [x9, #64]
+	ldp x25, x26, [x9, #48]
+	ldp x23, x24, [x9, #32]
+	ldp x21, x22, [x9, #16]
+	ldp x19, x20, [x9, #0]
+	add sp, sp, #752
+	.cfi_def_cfa_offset 0
+	ret
+.Lsha256d_c3_s36_r60_chunk_aarch64_empty:
+	str wzr, [x5]
+	mov w0, wzr
+	ret
+	.cfi_endproc
+	.size sha256d_c3_s36_r60_chunk_aarch64, .-sha256d_c3_s36_r60_chunk_aarch64
+
+	.text
+	.hidden sha256d_c3_s40_r60_chunk_aarch64
+	.globl sha256d_c3_s40_r60_chunk_aarch64
+	.p2align 5
+	.type sha256d_c3_s40_r60_chunk_aarch64, %function
+sha256d_c3_s40_r60_chunk_aarch64:
+	.cfi_startproc
+	cbz w3, .Lsha256d_c3_s40_r60_chunk_aarch64_empty
+	sub sp, sp, #800
+	.cfi_def_cfa_offset 800
+	add x9, sp, #624
+	stp x19, x20, [x9, #0]
+	stp x21, x22, [x9, #16]
+	stp x23, x24, [x9, #32]
+	stp x25, x26, [x9, #48]
+	stp x27, x28, [x9, #64]
+	stp x29, x30, [x9, #80]
+	stp d8, d9, [x9, #96]
+	stp d10, d11, [x9, #112]
+	stp d12, d13, [x9, #128]
+	stp d14, d15, [x9, #144]
+	str x5, [x9, #160]
+	adrp x6, .Lcrypto_k
+	add x6, x6, :lo12:.Lcrypto_k
+	ldp w19, w20, [x0, #96]
+	ldp w21, w22, [x0, #104]
+	ldr w5, [x0, #112]
+	lsl w23, w2, #1
+	add w24, w23, w2
+	movz w25, #0xcd13
+	movk w25, #0xec9f, lsl #16
+	add x29, sp, #384
+	ldp q23, q24, [x0, #64]
+	ldp q25, q26, [x6, #304]
+	ldr q27, [x6, #336]
+	ldp q28, q30, [x6, #256]
+	ldp q29, q31, [x6, #368]
+	stp xzr, xzr, [sp, #0]
+	stp xzr, xzr, [sp, #16]
+	stp xzr, xzr, [sp, #32]
+	stp xzr, xzr, [sp, #48]
+	stp xzr, xzr, [sp, #64]
+	stp xzr, xzr, [sp, #80]
+	stp xzr, xzr, [sp, #96]
+	stp xzr, xzr, [sp, #112]
+	stp xzr, xzr, [sp, #128]
+	stp xzr, xzr, [sp, #144]
+	stp xzr, xzr, [sp, #160]
+	stp xzr, xzr, [sp, #176]
+	ldp q0, q1, [x0]
+	ldr q2, [x0, #32]
+	stp q0, q1, [sp, #192]
+	str q2, [sp, #224]
+	stp q0, q1, [sp, #336]
+	str q2, [sp, #368]
+	stp q0, q1, [sp, #480]
+	str q2, [sp, #512]
+	rev w8, w1
+	add w9, w8, w19
+	add w10, w8, w20
+	stur w9, [x29, #-192]
+	stur w10, [x29, #-176]
+	ror w9, w8, #7
+	eor w9, w9, w8, ror #18
+	eor w9, w9, w8, lsr #3
+	add w9, w9, w21
+	add w10, w8, w22
+	stp w9, w10, [x29, #-152]
+	ror w11, w9, #17
+	eor w11, w11, w9, ror #19
+	eor w11, w11, w9, lsr #10
+	eor w11, w11, #0x80000000
+	ror w12, w10, #17
+	eor w12, w12, w10, ror #19
+	eor w12, w12, w10, lsr #10
+	stp w11, w12, [x29, #-144]
+	ror w13, w11, #17
+	eor w13, w13, w11, ror #19
+	eor w13, w13, w11, lsr #10
+	add w13, w13, #640
+	ldp w27, w28, [x0, #32]
+	ror w14, w12, #17
+	eor w14, w14, w12, ror #19
+	eor w14, w14, w12, lsr #10
+	add w14, w14, w27
+	stp w13, w14, [x29, #-136]
+	ror w15, w13, #17
+	eor w15, w15, w13, ror #19
+	eor w15, w15, w13, lsr #10
+	add w15, w15, w28
+	ror w27, w12, #7
+	eor w27, w27, w12, ror #18
+	eor w27, w27, w12, lsr #3
+	add w16, w11, w27
+	ror w27, w13, #7
+	eor w27, w27, w13, ror #18
+	eor w27, w27, w13, lsr #3
+	add w17, w12, w27
+	stp w16, w17, [x29, #-80]
+	ror w27, w14, #7
+	eor w27, w27, w14, ror #18
+	eor w27, w27, w14, lsr #3
+	add w16, w13, w27
+	ror w27, w15, #7
+	eor w27, w27, w15, ror #18
+	eor w27, w27, w15, lsr #3
+	add w17, w14, w27
+	stp w16, w17, [x29, #-72]
+	ror w16, w14, #17
+	eor w16, w16, w14, ror #19
+	eor w16, w16, w14, lsr #10
+	add w16, w16, w9
+	stp w15, w16, [x29, #-128]
+	ror w17, w15, #17
+	eor w17, w17, w15, ror #19
+	eor w17, w17, w15, lsr #10
+	add w17, w17, w10
+	ror w8, w16, #17
+	eor w8, w8, w16, ror #19
+	eor w8, w8, w16, lsr #10
+	add w8, w8, w11
+	stp w17, w8, [x29, #-120]
+	ror w27, w17, #17
+	eor w27, w27, w17, ror #19
+	eor w27, w27, w17, lsr #10
+	add w12, w12, w27
+	ror w27, w8, #17
+	eor w27, w27, w8, ror #19
+	eor w27, w27, w8, lsr #10
+	add w13, w13, w27
+	stp w12, w13, [x29, #-112]
+	ror w30, w16, #7
+	eor w30, w30, w16, ror #18
+	eor w30, w30, w16, lsr #3
+	add w30, w15, w30
+	ror w27, w17, #7
+	eor w27, w27, w17, ror #18
+	eor w27, w27, w17, lsr #3
+	add w27, w16, w27
+	stp w30, w27, [x29, #-64]
+	ror w30, w8, #7
+	eor w30, w30, w8, ror #18
+	eor w30, w30, w8, lsr #3
+	add w30, w17, w30
+	ror w27, w12, #7
+	eor w27, w27, w12, ror #18
+	eor w27, w27, w12, lsr #3
+	add w27, w8, w27
+	stp w30, w27, [x29, #-56]
+	ldp w27, w30, [x0, #56]
+	add w14, w14, w27
+	ror w27, w12, #17
+	eor w27, w27, w12, ror #19
+	eor w27, w27, w12, lsr #10
+	add w14, w14, w27
+	add w15, w15, w30
+	ror w27, w13, #17
+	eor w27, w27, w13, ror #19
+	eor w27, w27, w13, lsr #10
+	add w15, w15, w27
+	stp w14, w15, [x29, #-104]
+	add w16, w16, w5
+	ror w27, w14, #17
+	eor w27, w27, w14, ror #19
+	eor w27, w27, w14, lsr #10
+	add w16, w16, w27
+	ror w27, w9, #7
+	eor w27, w27, w9, ror #18
+	eor w27, w27, w9, lsr #3
+	add w17, w17, w28
+	add w17, w17, w27
+	ror w30, w15, #17
+	eor w30, w30, w15, ror #19
+	eor w30, w30, w15, lsr #10
+	add w17, w17, w30
+	stp w16, w17, [x29, #-96]
+	ror w27, w10, #7
+	eor w27, w27, w10, ror #18
+	eor w27, w27, w10, lsr #3
+	add w8, w8, w9
+	add w8, w8, w27
+	ror w30, w16, #17
+	eor w30, w30, w16, ror #19
+	eor w30, w30, w16, lsr #10
+	add w8, w8, w30
+	ror w27, w11, #7
+	eor w27, w27, w11, ror #18
+	eor w27, w27, w11, lsr #3
+	add w12, w12, w10
+	add w12, w12, w27
+	ror w30, w17, #17
+	eor w30, w30, w17, ror #19
+	eor w30, w30, w17, lsr #10
+	add w12, w12, w30
+	stp w8, w12, [x29, #-88]
+	add w8, w1, w2
+	rev w8, w8
+	add w9, w8, w19
+	add w10, w8, w20
+	stur w9, [x29, #-48]
+	stur w10, [x29, #-32]
+	ror w9, w8, #7
+	eor w9, w9, w8, ror #18
+	eor w9, w9, w8, lsr #3
+	add w9, w9, w21
+	add w10, w8, w22
+	stp w9, w10, [x29, #-8]
+	ror w11, w9, #17
+	eor w11, w11, w9, ror #19
+	eor w11, w11, w9, lsr #10
+	eor w11, w11, #0x80000000
+	ror w12, w10, #17
+	eor w12, w12, w10, ror #19
+	eor w12, w12, w10, lsr #10
+	stp w11, w12, [x29, #0]
+	ror w13, w11, #17
+	eor w13, w13, w11, ror #19
+	eor w13, w13, w11, lsr #10
+	add w13, w13, #640
+	ldp w27, w28, [x0, #32]
+	ror w14, w12, #17
+	eor w14, w14, w12, ror #19
+	eor w14, w14, w12, lsr #10
+	add w14, w14, w27
+	stp w13, w14, [x29, #8]
+	ror w15, w13, #17
+	eor w15, w15, w13, ror #19
+	eor w15, w15, w13, lsr #10
+	add w15, w15, w28
+	ror w27, w12, #7
+	eor w27, w27, w12, ror #18
+	eor w27, w27, w12, lsr #3
+	add w16, w11, w27
+	ror w27, w13, #7
+	eor w27, w27, w13, ror #18
+	eor w27, w27, w13, lsr #3
+	add w17, w12, w27
+	stp w16, w17, [x29, #64]
+	ror w27, w14, #7
+	eor w27, w27, w14, ror #18
+	eor w27, w27, w14, lsr #3
+	add w16, w13, w27
+	ror w27, w15, #7
+	eor w27, w27, w15, ror #18
+	eor w27, w27, w15, lsr #3
+	add w17, w14, w27
+	stp w16, w17, [x29, #72]
+	ror w16, w14, #17
+	eor w16, w16, w14, ror #19
+	eor w16, w16, w14, lsr #10
+	add w16, w16, w9
+	stp w15, w16, [x29, #16]
+	ror w17, w15, #17
+	eor w17, w17, w15, ror #19
+	eor w17, w17, w15, lsr #10
+	add w17, w17, w10
+	ror w8, w16, #17
+	eor w8, w8, w16, ror #19
+	eor w8, w8, w16, lsr #10
+	add w8, w8, w11
+	stp w17, w8, [x29, #24]
+	ror w27, w17, #17
+	eor w27, w27, w17, ror #19
+	eor w27, w27, w17, lsr #10
+	add w12, w12, w27
+	ror w27, w8, #17
+	eor w27, w27, w8, ror #19
+	eor w27, w27, w8, lsr #10
+	add w13, w13, w27
+	stp w12, w13, [x29, #32]
+	ror w30, w16, #7
+	eor w30, w30, w16, ror #18
+	eor w30, w30, w16, lsr #3
+	add w30, w15, w30
+	ror w27, w17, #7
+	eor w27, w27, w17, ror #18
+	eor w27, w27, w17, lsr #3
+	add w27, w16, w27
+	stp w30, w27, [x29, #80]
+	ror w30, w8, #7
+	eor w30, w30, w8, ror #18
+	eor w30, w30, w8, lsr #3
+	add w30, w17, w30
+	ror w27, w12, #7
+	eor w27, w27, w12, ror #18
+	eor w27, w27, w12, lsr #3
+	add w27, w8, w27
+	stp w30, w27, [x29, #88]
+	ldp w27, w30, [x0, #56]
+	add w14, w14, w27
+	ror w27, w12, #17
+	eor w27, w27, w12, ror #19
+	eor w27, w27, w12, lsr #10
+	add w14, w14, w27
+	add w15, w15, w30
+	ror w27, w13, #17
+	eor w27, w27, w13, ror #19
+	eor w27, w27, w13, lsr #10
+	add w15, w15, w27
+	stp w14, w15, [x29, #40]
+	add w16, w16, w5
+	ror w27, w14, #17
+	eor w27, w27, w14, ror #19
+	eor w27, w27, w14, lsr #10
+	add w16, w16, w27
+	ror w27, w9, #7
+	eor w27, w27, w9, ror #18
+	eor w27, w27, w9, lsr #3
+	add w17, w17, w28
+	add w17, w17, w27
+	ror w30, w15, #17
+	eor w30, w30, w15, ror #19
+	eor w30, w30, w15, lsr #10
+	add w17, w17, w30
+	stp w16, w17, [x29, #48]
+	ror w27, w10, #7
+	eor w27, w27, w10, ror #18
+	eor w27, w27, w10, lsr #3
+	add w8, w8, w9
+	add w8, w8, w27
+	ror w30, w16, #17
+	eor w30, w30, w16, ror #19
+	eor w30, w30, w16, lsr #10
+	add w8, w8, w30
+	ror w27, w11, #7
+	eor w27, w27, w11, ror #18
+	eor w27, w27, w11, lsr #3
+	add w12, w12, w10
+	add w12, w12, w27
+	ror w30, w17, #17
+	eor w30, w30, w17, ror #19
+	eor w30, w30, w17, lsr #10
+	add w12, w12, w30
+	stp w8, w12, [x29, #56]
+	add w8, w1, w23
+	rev w8, w8
+	add w9, w8, w19
+	add w10, w8, w20
+	str w9, [x29, #96]
+	str w10, [x29, #112]
+	ror w9, w8, #7
+	eor w9, w9, w8, ror #18
+	eor w9, w9, w8, lsr #3
+	add w9, w9, w21
+	add w10, w8, w22
+	stp w9, w10, [x29, #136]
+	ror w11, w9, #17
+	eor w11, w11, w9, ror #19
+	eor w11, w11, w9, lsr #10
+	eor w11, w11, #0x80000000
+	ror w12, w10, #17
+	eor w12, w12, w10, ror #19
+	eor w12, w12, w10, lsr #10
+	stp w11, w12, [x29, #144]
+	ror w13, w11, #17
+	eor w13, w13, w11, ror #19
+	eor w13, w13, w11, lsr #10
+	add w13, w13, #640
+	ldp w27, w28, [x0, #32]
+	ror w14, w12, #17
+	eor w14, w14, w12, ror #19
+	eor w14, w14, w12, lsr #10
+	add w14, w14, w27
+	stp w13, w14, [x29, #152]
+	ror w15, w13, #17
+	eor w15, w15, w13, ror #19
+	eor w15, w15, w13, lsr #10
+	add w15, w15, w28
+	ror w27, w12, #7
+	eor w27, w27, w12, ror #18
+	eor w27, w27, w12, lsr #3
+	add w16, w11, w27
+	ror w27, w13, #7
+	eor w27, w27, w13, ror #18
+	eor w27, w27, w13, lsr #3
+	add w17, w12, w27
+	stp w16, w17, [x29, #208]
+	ror w27, w14, #7
+	eor w27, w27, w14, ror #18
+	eor w27, w27, w14, lsr #3
+	add w16, w13, w27
+	ror w27, w15, #7
+	eor w27, w27, w15, ror #18
+	eor w27, w27, w15, lsr #3
+	add w17, w14, w27
+	stp w16, w17, [x29, #216]
+	ror w16, w14, #17
+	eor w16, w16, w14, ror #19
+	eor w16, w16, w14, lsr #10
+	add w16, w16, w9
+	stp w15, w16, [x29, #160]
+	ror w17, w15, #17
+	eor w17, w17, w15, ror #19
+	eor w17, w17, w15, lsr #10
+	add w17, w17, w10
+	ror w8, w16, #17
+	eor w8, w8, w16, ror #19
+	eor w8, w8, w16, lsr #10
+	add w8, w8, w11
+	stp w17, w8, [x29, #168]
+	ror w27, w17, #17
+	eor w27, w27, w17, ror #19
+	eor w27, w27, w17, lsr #10
+	add w12, w12, w27
+	ror w27, w8, #17
+	eor w27, w27, w8, ror #19
+	eor w27, w27, w8, lsr #10
+	add w13, w13, w27
+	stp w12, w13, [x29, #176]
+	ror w30, w16, #7
+	eor w30, w30, w16, ror #18
+	eor w30, w30, w16, lsr #3
+	add w30, w15, w30
+	ror w27, w17, #7
+	eor w27, w27, w17, ror #18
+	eor w27, w27, w17, lsr #3
+	add w27, w16, w27
+	stp w30, w27, [x29, #224]
+	ror w30, w8, #7
+	eor w30, w30, w8, ror #18
+	eor w30, w30, w8, lsr #3
+	add w30, w17, w30
+	ror w27, w12, #7
+	eor w27, w27, w12, ror #18
+	eor w27, w27, w12, lsr #3
+	add w27, w8, w27
+	stp w30, w27, [x29, #232]
+	ldp w27, w30, [x0, #56]
+	add w14, w14, w27
+	ror w27, w12, #17
+	eor w27, w27, w12, ror #19
+	eor w27, w27, w12, lsr #10
+	add w14, w14, w27
+	add w15, w15, w30
+	ror w27, w13, #17
+	eor w27, w27, w13, ror #19
+	eor w27, w27, w13, lsr #10
+	add w15, w15, w27
+	stp w14, w15, [x29, #184]
+	add w16, w16, w5
+	ror w27, w14, #17
+	eor w27, w27, w14, ror #19
+	eor w27, w27, w14, lsr #10
+	add w16, w16, w27
+	ror w27, w9, #7
+	eor w27, w27, w9, ror #18
+	eor w27, w27, w9, lsr #3
+	add w17, w17, w28
+	add w17, w17, w27
+	ror w30, w15, #17
+	eor w30, w30, w15, ror #19
+	eor w30, w30, w15, lsr #10
+	add w17, w17, w30
+	stp w16, w17, [x29, #192]
+	ror w27, w10, #7
+	eor w27, w27, w10, ror #18
+	eor w27, w27, w10, lsr #3
+	add w8, w8, w9
+	add w8, w8, w27
+	ror w30, w16, #17
+	eor w30, w30, w16, ror #19
+	eor w30, w30, w16, lsr #10
+	add w8, w8, w30
+	ror w27, w11, #7
+	eor w27, w27, w11, ror #18
+	eor w27, w27, w11, lsr #3
+	add w12, w12, w10
+	add w12, w12, w27
+	ror w30, w17, #17
+	eor w30, w30, w17, ror #19
+	eor w30, w30, w17, lsr #10
+	add w12, w12, w30
+	stp w8, w12, [x29, #200]
+	mov w7, w3
+	.p2align 4
+.Lsha256d_c3_s40_r60_chunk_aarch64_loop:
+	ldp q0, q1, [sp, #192]
+	ldp q6, q7, [sp, #336]
+	ldp q12, q13, [sp, #480]
+	mov v20.16b, v0.16b
+	ldp q2, q3, [sp, #224]
+	sha256h q0, q1, v28.4s
+	sha256h2 q1, q20, v28.4s
+	mov v20.16b, v6.16b
+	ldp q8, q9, [sp, #368]
+	sha256h q6, q7, v28.4s
+	sha256h2 q7, q20, v28.4s
+	mov v20.16b, v12.16b
+	ldp q14, q15, [sp, #512]
+	sha256h q12, q13, v28.4s
+	sha256h2 q13, q20, v28.4s
+	mov v20.16b, v0.16b
+	ldp q4, q5, [sp, #256]
+	sha256h q0, q1, v30.4s
+	sha256h2 q1, q20, v30.4s
+	mov v20.16b, v6.16b
+	ldp q10, q11, [sp, #400]
+	sha256h q6, q7, v30.4s
+	sha256h2 q7, q20, v30.4s
+	mov v20.16b, v12.16b
+	ldp q16, q17, [sp, #544]
+	sha256h q12, q13, v30.4s
+	ldr q18, [x6, #288]
+	sha256h2 q13, q20, v30.4s
+	mov v20.16b, v0.16b
+	sha256h q0, q1, v18.4s
+	sha256h2 q1, q20, v18.4s
+	mov v20.16b, v6.16b
+	sha256h q6, q7, v18.4s
+	sha256h2 q7, q20, v18.4s
+	mov v20.16b, v12.16b
+	sha256h q12, q13, v18.4s
+	sha256h2 q13, q20, v18.4s
+	ldp q18, q19, [x6, #64]
+	add v21.4s, v2.4s, v18.4s
+	mov v20.16b, v0.16b
+	add v22.4s, v8.4s, v18.4s
+	sha256h q0, q1, v21.4s
+	ldr q2, [sp, #288]
+	sha256h2 q1, q20, v21.4s
+	mov v20.16b, v6.16b
+	add v21.4s, v14.4s, v18.4s
+	sha256h q6, q7, v22.4s
+	ldr q8, [sp, #432]
+	ldr q14, [sp, #576]
+	sha256h2 q7, q20, v22.4s
+	mov v20.16b, v12.16b
+	sha256h q12, q13, v21.4s
+	ldp w8, w9, [sp, #48]
+	ldr w10, [sp, #60]
+	sha256h2 q13, q20, v21.4s
+	ldr w11, [sp, #40]
+	ror w12, w9, #7
+	add v21.4s, v3.4s, v19.4s
+	mov v20.16b, v0.16b
+	add v22.4s, v9.4s, v19.4s
+	sha256h q0, q1, v21.4s
+	eor w12, w12, w9, ror #18
+	eor w12, w12, w9, lsr #3
+	ldr q3, [sp, #304]
+	sha256h2 q1, q20, v21.4s
+	add w8, w8, w10
+	ror w13, w11, #17
+	eor w13, w13, w11, ror #19
+	mov v20.16b, v6.16b
+	add v21.4s, v15.4s, v19.4s
+	sha256h q6, q7, v22.4s
+	eor w13, w13, w11, lsr #10
+	add w8, w8, w12
+	ldr q9, [sp, #448]
+	ldr q15, [sp, #592]
+	sha256h2 q7, q20, v22.4s
+	add w8, w8, w13
+	add w8, w8, w25
+	mov v20.16b, v12.16b
+	ldp q18, q19, [x6, #96]
+	sha256h q12, q13, v21.4s
+	ldp w9, w10, [sp, #0]
+	ldp w11, w12, [sp, #8]
+	ror w13, w9, #2
+	sha256h2 q13, q20, v21.4s
+	eor w13, w13, w9, ror #13
+	eor w13, w13, w9, ror #22
+	sha256su1 v3.4s, v5.4s, v2.4s
+	orr w14, w10, w11
+	and w15, w10, w11
+	sha256su1 v9.4s, v11.4s, v8.4s
+	and w14, w14, w9
+	orr w14, w14, w15
+	add v21.4s, v4.4s, v18.4s
+	sha256su1 v15.4s, v17.4s, v14.4s
+	add w8, w8, w13
+	add w8, w8, w14
+	sub w8, w8, w12
+	mov v20.16b, v0.16b
+	add v22.4s, v10.4s, v18.4s
+	sha256h q0, q1, v21.4s
+	ldp w9, w10, [sp, #16]
+	ldp w11, w12, [sp, #24]
+	ldr q4, [sp, #320]
+	sha256h2 q1, q20, v21.4s
+	ror w13, w9, #6
+	eor w13, w13, w9, ror #11
+	mov v20.16b, v6.16b
+	add v21.4s, v16.4s, v18.4s
+	sha256h q6, q7, v22.4s
+	eor w13, w13, w9, ror #25
+	and w14, w9, w10
+	bic w15, w11, w9
+	ldr q10, [sp, #464]
+	ldr q16, [sp, #608]
+	sha256h2 q7, q20, v22.4s
+	orr w14, w14, w15
+	add w8, w8, w12, lsl #1
+	mov v20.16b, v12.16b
+	sha256h q12, q13, v21.4s
+	add w8, w8, w13
+	add w8, w8, w14
+	sha256h2 q13, q20, v21.4s
+	rev w8, w8
+	cmp w8, w4
+	cset w26, ls
+	sha256su1 v4.4s, v2.4s, v3.4s
+	add w1, w1, w24
+	rev w8, w1
+	add w9, w8, w19
+	add w10, w8, w20
+	stur w9, [x29, #-192]
+	stur w10, [x29, #-176]
+	sha256su1 v10.4s, v8.4s, v9.4s
+	add v21.4s, v5.4s, v19.4s
+	sha256su1 v16.4s, v14.4s, v15.4s
+	ror w9, w8, #7
+	eor w9, w9, w8, ror #18
+	eor w9, w9, w8, lsr #3
+	add w9, w9, w21
+	mov v20.16b, v0.16b
+	add v22.4s, v11.4s, v19.4s
+	sha256h q0, q1, v21.4s
+	sha256h2 q1, q20, v21.4s
+	add w10, w8, w22
+	stp w9, w10, [x29, #-152]
+	mov v20.16b, v6.16b
+	add v21.4s, v17.4s, v19.4s
+	sha256h q6, q7, v22.4s
+	ror w11, w9, #17
+	eor w11, w11, w9, ror #19
+	eor w11, w11, w9, lsr #10
+	eor w11, w11, #0x80000000
+	sha256h2 q7, q20, v22.4s
+	mov v20.16b, v12.16b
+	ldp q18, q19, [x6, #128]
+	sha256h q12, q13, v21.4s
+	ror w12, w10, #17
+	eor w12, w12, w10, ror #19
+	eor w12, w12, w10, lsr #10
+	stp w11, w12, [x29, #-144]
+	sha256h2 q13, q20, v21.4s
+	sha256su0 v5.4s, v2.4s
+	ror w13, w11, #17
+	eor w13, w13, w11, ror #19
+	eor w13, w13, w11, lsr #10
+	add w13, w13, #640
+	sha256su0 v11.4s, v8.4s
+	ldp w27, w28, [x0, #32]
+	ror w14, w12, #17
+	eor w14, w14, w12, ror #19
+	eor w14, w14, w12, lsr #10
+	add w14, w14, w27
+	stp w13, w14, [x29, #-136]
+	sha256su0 v17.4s, v14.4s
+	sha256su1 v5.4s, v3.4s, v4.4s
+	ror w15, w13, #17
+	eor w15, w15, w13, ror #19
+	eor w15, w15, w13, lsr #10
+	add w15, w15, w28
+	sha256su1 v11.4s, v9.4s, v10.4s
+	add v21.4s, v2.4s, v18.4s
+	sha256su1 v17.4s, v15.4s, v16.4s
+	ror w27, w12, #7
+	eor w27, w27, w12, ror #18
+	eor w27, w27, w12, lsr #3
+	add w16, w11, w27
+	mov v20.16b, v0.16b
+	add v22.4s, v8.4s, v18.4s
+	sha256h q0, q1, v21.4s
+	ror w27, w13, #7
+	eor w27, w27, w13, ror #18
+	eor w27, w27, w13, lsr #3
+	add w17, w12, w27
+	stp w16, w17, [x29, #-80]
+	sha256h2 q1, q20, v21.4s
+	mov v20.16b, v6.16b
+	add v21.4s, v14.4s, v18.4s
+	sha256h q6, q7, v22.4s
+	sha256h2 q7, q20, v22.4s
+	ror w27, w14, #7
+	eor w27, w27, w14, ror #18
+	eor w27, w27, w14, lsr #3
+	add w16, w13, w27
+	mov v20.16b, v12.16b
+	sha256h q12, q13, v21.4s
+	ror w27, w15, #7
+	eor w27, w27, w15, ror #18
+	eor w27, w27, w15, lsr #3
+	add w17, w14, w27
+	stp w16, w17, [x29, #-72]
+	sha256h2 q13, q20, v21.4s
+	sha256su0 v2.4s, v3.4s
+	ror w16, w14, #17
+	eor w16, w16, w14, ror #19
+	eor w16, w16, w14, lsr #10
+	add w16, w16, w9
+	stp w15, w16, [x29, #-128]
+	sha256su0 v8.4s, v9.4s
+	sha256su0 v14.4s, v15.4s
+	ror w17, w15, #17
+	eor w17, w17, w15, ror #19
+	eor w17, w17, w15, lsr #10
+	add w17, w17, w10
+	sha256su1 v2.4s, v4.4s, v5.4s
+	ror w8, w16, #17
+	eor w8, w8, w16, ror #19
+	eor w8, w8, w16, lsr #10
+	add w8, w8, w11
+	stp w17, w8, [x29, #-120]
+	sha256su1 v8.4s, v10.4s, v11.4s
+	add v21.4s, v3.4s, v19.4s
+	sha256su1 v14.4s, v16.4s, v17.4s
+	ror w27, w17, #17
+	eor w27, w27, w17, ror #19
+	eor w27, w27, w17, lsr #10
+	add w12, w12, w27
+	mov v20.16b, v0.16b
+	add v22.4s, v9.4s, v19.4s
+	sha256h q0, q1, v21.4s
+	sha256h2 q1, q20, v21.4s
+	ror w27, w8, #17
+	eor w27, w27, w8, ror #19
+	eor w27, w27, w8, lsr #10
+	add w13, w13, w27
+	stp w12, w13, [x29, #-112]
+	mov v20.16b, v6.16b
+	add v21.4s, v15.4s, v19.4s
+	sha256h q6, q7, v22.4s
+	sha256h2 q7, q20, v22.4s
+	mov v20.16b, v12.16b
+	ldp q18, q19, [x6, #160]
+	sha256h q12, q13, v21.4s
+	ror w30, w16, #7
+	eor w30, w30, w16, ror #18
+	eor w30, w30, w16, lsr #3
+	add w30, w15, w30
+	ror w27, w17, #7
+	eor w27, w27, w17, ror #18
+	eor w27, w27, w17, lsr #3
+	add w27, w16, w27
+	stp w30, w27, [x29, #-64]
+	sha256h2 q13, q20, v21.4s
+	sha256su0 v3.4s, v4.4s
+	sha256su0 v9.4s, v10.4s
+	ror w30, w8, #7
+	eor w30, w30, w8, ror #18
+	eor w30, w30, w8, lsr #3
+	add w30, w17, w30
+	ror w27, w12, #7
+	eor w27, w27, w12, ror #18
+	eor w27, w27, w12, lsr #3
+	add w27, w8, w27
+	stp w30, w27, [x29, #-56]
+	sha256su0 v15.4s, v16.4s
+	sha256su1 v3.4s, v5.4s, v2.4s
+	sha256su1 v9.4s, v11.4s, v8.4s
+	add v21.4s, v4.4s, v18.4s
+	sha256su1 v15.4s, v17.4s, v14.4s
+	ldp w27, w30, [x0, #56]
+	add w14, w14, w27
+	ror w27, w12, #17
+	eor w27, w27, w12, ror #19
+	eor w27, w27, w12, lsr #10
+	add w14, w14, w27
+	add w15, w15, w30
+	mov v20.16b, v0.16b
+	add v22.4s, v10.4s, v18.4s
+	sha256h q0, q1, v21.4s
+	sha256h2 q1, q20, v21.4s
+	mov v20.16b, v6.16b
+	add v21.4s, v16.4s, v18.4s
+	sha256h q6, q7, v22.4s
+	ror w27, w13, #17
+	eor w27, w27, w13, ror #19
+	eor w27, w27, w13, lsr #10
+	add w15, w15, w27
+	stp w14, w15, [x29, #-104]
+	sha256h2 q7, q20, v22.4s
+	mov v20.16b, v12.16b
+	sha256h q12, q13, v21.4s
+	add w16, w16, w5
+	ror w27, w14, #17
+	eor w27, w27, w14, ror #19
+	eor w27, w27, w14, lsr #10
+	add w16, w16, w27
+	sha256h2 q13, q20, v21.4s
+	sha256su0 v4.4s, v5.4s
+	ror w27, w9, #7
+	eor w27, w27, w9, ror #18
+	eor w27, w27, w9, lsr #3
+	add w17, w17, w28
+	add w17, w17, w27
+	sha256su0 v10.4s, v11.4s
+	sha256su0 v16.4s, v17.4s
+	ror w30, w15, #17
+	eor w30, w30, w15, ror #19
+	eor w30, w30, w15, lsr #10
+	add w17, w17, w30
+	stp w16, w17, [x29, #-96]
+	sha256su1 v4.4s, v2.4s, v3.4s
+	ror w27, w10, #7
+	eor w27, w27, w10, ror #18
+	eor w27, w27, w10, lsr #3
+	add w8, w8, w9
+	add w8, w8, w27
+	sha256su1 v10.4s, v8.4s, v9.4s
+	add v21.4s, v5.4s, v19.4s
+	sha256su1 v16.4s, v14.4s, v15.4s
+	ror w30, w16, #17
+	eor w30, w30, w16, ror #19
+	eor w30, w30, w16, lsr #10
+	add w8, w8, w30
+	mov v20.16b, v0.16b
+	add v22.4s, v11.4s, v19.4s
+	sha256h q0, q1, v21.4s
+	sha256h2 q1, q20, v21.4s
+	ror w27, w11, #7
+	eor w27, w27, w11, ror #18
+	eor w27, w27, w11, lsr #3
+	add w12, w12, w10
+	add w12, w12, w27
+	mov v20.16b, v6.16b
+	add v21.4s, v17.4s, v19.4s
+	sha256h q6, q7, v22.4s
+	sha256h2 q7, q20, v22.4s
+	mov v20.16b, v12.16b
+	ldp q18, q19, [x6, #192]
+	sha256h q12, q13, v21.4s
+	ror w30, w17, #17
+	eor w30, w30, w17, ror #19
+	eor w30, w30, w17, lsr #10
+	add w12, w12, w30
+	stp w8, w12, [x29, #-88]
+	sha256h2 q13, q20, v21.4s
+	sha256su0 v5.4s, v2.4s
+	add w8, w1, w2
+	rev w8, w8
+	add w9, w8, w19
+	add w10, w8, w20
+	stur w9, [x29, #-48]
+	stur w10, [x29, #-32]
+	sha256su0 v11.4s, v8.4s
+	sha256su0 v17.4s, v14.4s
+	ror w9, w8, #7
+	eor w9, w9, w8, ror #18
+	eor w9, w9, w8, lsr #3
+	add w9, w9, w21
+	sha256su1 v5.4s, v3.4s, v4.4s
+	add w10, w8, w22
+	stp w9, w10, [x29, #-8]
+	sha256su1 v11.4s, v9.4s, v10.4s
+	ror w11, w9, #17
+	eor w11, w11, w9, ror #19
+	eor w11, w11, w9, lsr #10
+	eor w11, w11, #0x80000000
+	add v21.4s, v2.4s, v18.4s
+	sha256su1 v17.4s, v15.4s, v16.4s
+	mov v20.16b, v0.16b
+	add v22.4s, v8.4s, v18.4s
+	sha256h q0, q1, v21.4s
+	ror w12, w10, #17
+	eor w12, w12, w10, ror #19
+	eor w12, w12, w10, lsr #10
+	stp w11, w12, [x29, #0]
+	sha256h2 q1, q20, v21.4s
+	mov v20.16b, v6.16b
+	add v21.4s, v14.4s, v18.4s
+	sha256h q6, q7, v22.4s
+	ror w13, w11, #17
+	eor w13, w13, w11, ror #19
+	eor w13, w13, w11, lsr #10
+	add w13, w13, #640
+	sha256h2 q7, q20, v22.4s
+	ldp w27, w28, [x0, #32]
+	ror w14, w12, #17
+	eor w14, w14, w12, ror #19
+	eor w14, w14, w12, lsr #10
+	add w14, w14, w27
+	stp w13, w14, [x29, #8]
+	mov v20.16b, v12.16b
+	sha256h q12, q13, v21.4s
+	sha256h2 q13, q20, v21.4s
+	add v21.4s, v3.4s, v19.4s
+	mov v20.16b, v0.16b
+	add v22.4s, v9.4s, v19.4s
+	sha256h q0, q1, v21.4s
+	ror w15, w13, #17
+	eor w15, w15, w13, ror #19
+	eor w15, w15, w13, lsr #10
+	add w15, w15, w28
+	sha256h2 q1, q20, v21.4s
+	mov v20.16b, v6.16b
+	add v21.4s, v15.4s, v19.4s
+	sha256h q6, q7, v22.4s
+	sha256h2 q7, q20, v22.4s
+	ror w27, w12, #7
+	eor w27, w27, w12, ror #18
+	eor w27, w27, w12, lsr #3
+	add w16, w11, w27
+	mov v20.16b, v12.16b
+	ldp q18, q19, [x6, #224]
+	sha256h q12, q13, v21.4s
+	sha256h2 q13, q20, v21.4s
+	ror w27, w13, #7
+	eor w27, w27, w13, ror #18
+	eor w27, w27, w13, lsr #3
+	add w17, w12, w27
+	stp w16, w17, [x29, #64]
+	add v21.4s, v4.4s, v18.4s
+	mov v20.16b, v0.16b
+	add v22.4s, v10.4s, v18.4s
+	sha256h q0, q1, v21.4s
+	sha256h2 q1, q20, v21.4s
+	ror w27, w14, #7
+	eor w27, w27, w14, ror #18
+	eor w27, w27, w14, lsr #3
+	add w16, w13, w27
+	mov v20.16b, v6.16b
+	add v21.4s, v16.4s, v18.4s
+	sha256h q6, q7, v22.4s
+	sha256h2 q7, q20, v22.4s
+	ror w27, w15, #7
+	eor w27, w27, w15, ror #18
+	eor w27, w27, w15, lsr #3
+	add w17, w14, w27
+	stp w16, w17, [x29, #72]
+	mov v20.16b, v12.16b
+	sha256h q12, q13, v21.4s
+	sha256h2 q13, q20, v21.4s
+	add v21.4s, v5.4s, v19.4s
+	mov v20.16b, v0.16b
+	add v22.4s, v11.4s, v19.4s
+	sha256h q0, q1, v21.4s
+	ror w16, w14, #17
+	eor w16, w16, w14, ror #19
+	eor w16, w16, w14, lsr #10
+	add w16, w16, w9
+	stp w15, w16, [x29, #16]
+	sha256h2 q1, q20, v21.4s
+	mov v20.16b, v6.16b
+	add v21.4s, v17.4s, v19.4s
+	sha256h q6, q7, v22.4s
+	sha256h2 q7, q20, v22.4s
+	ror w17, w15, #17
+	eor w17, w17, w15, ror #19
+	eor w17, w17, w15, lsr #10
+	add w17, w17, w10
+	add v2.4s, v0.4s, v23.4s
+	add v3.4s, v1.4s, v24.4s
+	mov v0.16b, v25.16b
+	mov v1.16b, v26.16b
+	mov v20.16b, v12.16b
+	ldp q18, q19, [x6, #0]
+	sha256h q12, q13, v21.4s
+	sha256h2 q13, q20, v21.4s
+	add v8.4s, v6.4s, v23.4s
+	add v9.4s, v7.4s, v24.4s
+	mov v6.16b, v25.16b
+	mov v7.16b, v26.16b
+	add v14.4s, v12.4s, v23.4s
+	add v15.4s, v13.4s, v24.4s
+	mov v12.16b, v25.16b
+	mov v13.16b, v26.16b
+	add v21.4s, v2.4s, v18.4s
+	mov v20.16b, v0.16b
+	add v22.4s, v8.4s, v18.4s
+	sha256h q0, q1, v21.4s
+	sha256h2 q1, q20, v21.4s
+	mov v20.16b, v6.16b
+	add v21.4s, v14.4s, v18.4s
+	sha256h q6, q7, v22.4s
+	sha256h2 q7, q20, v22.4s
+	mov v20.16b, v12.16b
+	sha256h q12, q13, v21.4s
+	ror w8, w16, #17
+	eor w8, w8, w16, ror #19
+	eor w8, w8, w16, lsr #10
+	add w8, w8, w11
+	stp w17, w8, [x29, #24]
+	sha256h2 q13, q20, v21.4s
+	sha256su0 v2.4s, v3.4s
+	ror w27, w17, #17
+	eor w27, w27, w17, ror #19
+	eor w27, w27, w17, lsr #10
+	add w12, w12, w27
+	sha256su0 v8.4s, v9.4s
+	sha256su0 v14.4s, v15.4s
+	ror w27, w8, #17
+	eor w27, w27, w8, ror #19
+	eor w27, w27, w8, lsr #10
+	add w13, w13, w27
+	stp w12, w13, [x29, #32]
+	sha256su1 v2.4s, v27.4s, v29.4s
+	ror w30, w16, #7
+	eor w30, w30, w16, ror #18
+	eor w30, w30, w16, lsr #3
+	add w30, w15, w30
+	ror w27, w17, #7
+	eor w27, w27, w17, ror #18
+	eor w27, w27, w17, lsr #3
+	add w27, w16, w27
+	stp w30, w27, [x29, #80]
+	sha256su1 v8.4s, v27.4s, v29.4s
+	add v21.4s, v3.4s, v19.4s
+	sha256su1 v14.4s, v27.4s, v29.4s
+	mov v20.16b, v0.16b
+	add v22.4s, v9.4s, v19.4s
+	sha256h q0, q1, v21.4s
+	sha256h2 q1, q20, v21.4s
+	ror w30, w8, #7
+	eor w30, w30, w8, ror #18
+	eor w30, w30, w8, lsr #3
+	add w30, w17, w30
+	ror w27, w12, #7
+	eor w27, w27, w12, ror #18
+	eor w27, w27, w12, lsr #3
+	add w27, w8, w27
+	stp w30, w27, [x29, #88]
+	mov v20.16b, v6.16b
+	add v21.4s, v15.4s, v19.4s
+	sha256h q6, q7, v22.4s
+	sha256h2 q7, q20, v22.4s
+	mov v20.16b, v12.16b
+	ldp q18, q19, [x6, #32]
+	sha256h q12, q13, v21.4s
+	sha256h2 q13, q20, v21.4s
+	fmov w27, s2
+	sha256su0 v3.4s, v27.4s
+	mov v5.16b, v31.16b
+	sha256su0 v9.4s, v27.4s
+	mov v11.16b, v31.16b
+	sha256su0 v15.4s, v27.4s
+	ror w30, w27, #7
+	eor w30, w30, w27, ror #18
+	sha256su1 v3.4s, v29.4s, v2.4s
+	eor w30, w30, w27, lsr #3
+	add w30, w30, #256
+	sha256su1 v9.4s, v29.4s, v8.4s
+	mov v5.s[3], w30
+	sha256su1 v15.4s, v29.4s, v14.4s
+	ldp w27, w30, [x0, #56]
+	add w14, w14, w27
+	ror w27, w12, #17
+	eor w27, w27, w12, ror #19
+	eor w27, w27, w12, lsr #10
+	add w14, w14, w27
+	add w15, w15, w30
+	mov v20.16b, v0.16b
+	fmov w27, s8
+	sha256h q0, q1, v18.4s
+	sha256h2 q1, q20, v18.4s
+	mov v20.16b, v6.16b
+	ror w30, w27, #7
+	eor w30, w30, w27, ror #18
+	sha256h q6, q7, v18.4s
+	eor w30, w30, w27, lsr #3
+	add w30, w30, #256
+	sha256h2 q7, q20, v18.4s
+	mov v11.s[3], w30
+	mov v20.16b, v12.16b
+	fmov w27, s14
+	mov v17.16b, v31.16b
+	sha256h q12, q13, v18.4s
+	mov v4.16b, v27.16b
+	sha256h2 q13, q20, v18.4s
+	mov v10.16b, v27.16b
+	ror w30, w27, #7
+	eor w30, w30, w27, ror #18
+	sha256su1 v4.4s, v2.4s, v3.4s
+	mov v16.16b, v27.16b
+	eor w30, w30, w27, lsr #3
+	add w30, w30, #256
+	sha256su1 v10.4s, v8.4s, v9.4s
+	mov v17.s[3], w30
+	sha256su1 v16.4s, v14.4s, v15.4s
+	mov v20.16b, v0.16b
+	sha256h q0, q1, v19.4s
+	sha256h2 q1, q20, v19.4s
+	mov v20.16b, v6.16b
+	sha256h q6, q7, v19.4s
+	ror w27, w13, #17
+	eor w27, w27, w13, ror #19
+	eor w27, w27, w13, lsr #10
+	add w15, w15, w27
+	stp w14, w15, [x29, #40]
+	sha256h2 q7, q20, v19.4s
+	mov v20.16b, v12.16b
+	sha256h q12, q13, v19.4s
+	add w16, w16, w5
+	ror w27, w14, #17
+	eor w27, w27, w14, ror #19
+	eor w27, w27, w14, lsr #10
+	add w16, w16, w27
+	sha256h2 q13, q20, v19.4s
+	ldp q18, q19, [x6, #64]
+	sha256su1 v5.4s, v3.4s, v4.4s
+	ror w27, w9, #7
+	eor w27, w27, w9, ror #18
+	eor w27, w27, w9, lsr #3
+	add w17, w17, w28
+	add w17, w17, w27
+	sha256su1 v11.4s, v9.4s, v10.4s
+	add v21.4s, v2.4s, v18.4s
+	sha256su1 v17.4s, v15.4s, v16.4s
+	ror w30, w15, #17
+	eor w30, w30, w15, ror #19
+	eor w30, w30, w15, lsr #10
+	add w17, w17, w30
+	stp w16, w17, [x29, #48]
+	mov v20.16b, v0.16b
+	add v22.4s, v8.4s, v18.4s
+	sha256h q0, q1, v21.4s
+	sha256h2 q1, q20, v21.4s
+	ror w27, w10, #7
+	eor w27, w27, w10, ror #18
+	eor w27, w27, w10, lsr #3
+	add w8, w8, w9
+	add w8, w8, w27
+	mov v20.16b, v6.16b
+	add v21.4s, v14.4s, v18.4s
+	sha256h q6, q7, v22.4s
+	sha256h2 q7, q20, v22.4s
+	mov v20.16b, v12.16b
+	sha256h q12, q13, v21.4s
+	ror w30, w16, #17
+	eor w30, w30, w16, ror #19
+	eor w30, w30, w16, lsr #10
+	add w8, w8, w30
+	sha256h2 q13, q20, v21.4s
+	ror w27, w11, #7
+	eor w27, w27, w11, ror #18
+	eor w27, w27, w11, lsr #3
+	add w12, w12, w10
+	add w12, w12, w27
+	sha256su0 v2.4s, v3.4s
+	sha256su0 v8.4s, v9.4s
+	ror w30, w17, #17
+	eor w30, w30, w17, ror #19
+	eor w30, w30, w17, lsr #10
+	add w12, w12, w30
+	stp w8, w12, [x29, #56]
+	sha256su0 v14.4s, v15.4s
+	sha256su1 v2.4s, v4.4s, v5.4s
+	add w8, w1, w23
+	rev w8, w8
+	add w9, w8, w19
+	add w10, w8, w20
+	str w9, [x29, #96]
+	str w10, [x29, #112]
+	sha256su1 v8.4s, v10.4s, v11.4s
+	add v21.4s, v3.4s, v19.4s
+	sha256su1 v14.4s, v16.4s, v17.4s
+	ror w9, w8, #7
+	eor w9, w9, w8, ror #18
+	eor w9, w9, w8, lsr #3
+	add w9, w9, w21
+	mov v20.16b, v0.16b
+	add v22.4s, v9.4s, v19.4s
+	sha256h q0, q1, v21.4s
+	sha256h2 q1, q20, v21.4s
+	add w10, w8, w22
+	stp w9, w10, [x29, #136]
+	mov v20.16b, v6.16b
+	add v21.4s, v15.4s, v19.4s
+	sha256h q6, q7, v22.4s
+	ror w11, w9, #17
+	eor w11, w11, w9, ror #19
+	eor w11, w11, w9, lsr #10
+	eor w11, w11, #0x80000000
+	sha256h2 q7, q20, v22.4s
+	mov v20.16b, v12.16b
+	ldp q18, q19, [x6, #96]
+	sha256h q12, q13, v21.4s
+	ror w12, w10, #17
+	eor w12, w12, w10, ror #19
+	eor w12, w12, w10, lsr #10
+	stp w11, w12, [x29, #144]
+	sha256h2 q13, q20, v21.4s
+	ror w13, w11, #17
+	eor w13, w13, w11, ror #19
+	eor w13, w13, w11, lsr #10
+	add w13, w13, #640
+	sha256su0 v3.4s, v4.4s
+	sha256su0 v9.4s, v10.4s
+	ldp w27, w28, [x0, #32]
+	ror w14, w12, #17
+	eor w14, w14, w12, ror #19
+	eor w14, w14, w12, lsr #10
+	add w14, w14, w27
+	stp w13, w14, [x29, #152]
+	sha256su0 v15.4s, v16.4s
+	sha256su1 v3.4s, v5.4s, v2.4s
+	ror w15, w13, #17
+	eor w15, w15, w13, ror #19
+	eor w15, w15, w13, lsr #10
+	add w15, w15, w28
+	sha256su1 v9.4s, v11.4s, v8.4s
+	add v21.4s, v4.4s, v18.4s
+	sha256su1 v15.4s, v17.4s, v14.4s
+	ror w27, w12, #7
+	eor w27, w27, w12, ror #18
+	eor w27, w27, w12, lsr #3
+	add w16, w11, w27
+	mov v20.16b, v0.16b
+	add v22.4s, v10.4s, v18.4s
+	sha256h q0, q1, v21.4s
+	ror w27, w13, #7
+	eor w27, w27, w13, ror #18
+	eor w27, w27, w13, lsr #3
+	add w17, w12, w27
+	stp w16, w17, [x29, #208]
+	sha256h2 q1, q20, v21.4s
+	mov v20.16b, v6.16b
+	add v21.4s, v16.4s, v18.4s
+	sha256h q6, q7, v22.4s
+	sha256h2 q7, q20, v22.4s
+	ror w27, w14, #7
+	eor w27, w27, w14, ror #18
+	eor w27, w27, w14, lsr #3
+	add w16, w13, w27
+	mov v20.16b, v12.16b
+	sha256h q12, q13, v21.4s
+	ror w27, w15, #7
+	eor w27, w27, w15, ror #18
+	eor w27, w27, w15, lsr #3
+	add w17, w14, w27
+	stp w16, w17, [x29, #216]
+	sha256h2 q13, q20, v21.4s
+	sha256su0 v4.4s, v5.4s
+	ror w16, w14, #17
+	eor w16, w16, w14, ror #19
+	eor w16, w16, w14, lsr #10
+	add w16, w16, w9
+	stp w15, w16, [x29, #160]
+	sha256su0 v10.4s, v11.4s
+	sha256su0 v16.4s, v17.4s
+	ror w17, w15, #17
+	eor w17, w17, w15, ror #19
+	eor w17, w17, w15, lsr #10
+	add w17, w17, w10
+	sha256su1 v4.4s, v2.4s, v3.4s
+	ror w8, w16, #17
+	eor w8, w8, w16, ror #19
+	eor w8, w8, w16, lsr #10
+	add w8, w8, w11
+	stp w17, w8, [x29, #168]
+	sha256su1 v10.4s, v8.4s, v9.4s
+	add v21.4s, v5.4s, v19.4s
+	sha256su1 v16.4s, v14.4s, v15.4s
+	ror w27, w17, #17
+	eor w27, w27, w17, ror #19
+	eor w27, w27, w17, lsr #10
+	add w12, w12, w27
+	mov v20.16b, v0.16b
+	add v22.4s, v11.4s, v19.4s
+	sha256h q0, q1, v21.4s
+	sha256h2 q1, q20, v21.4s
+	ror w27, w8, #17
+	eor w27, w27, w8, ror #19
+	eor w27, w27, w8, lsr #10
+	add w13, w13, w27
+	stp w12, w13, [x29, #176]
+	mov v20.16b, v6.16b
+	add v21.4s, v17.4s, v19.4s
+	sha256h q6, q7, v22.4s
+	sha256h2 q7, q20, v22.4s
+	mov v20.16b, v12.16b
+	ldp q18, q19, [x6, #128]
+	sha256h q12, q13, v21.4s
+	ror w30, w16, #7
+	eor w30, w30, w16, ror #18
+	eor w30, w30, w16, lsr #3
+	add w30, w15, w30
+	ror w27, w17, #7
+	eor w27, w27, w17, ror #18
+	eor w27, w27, w17, lsr #3
+	add w27, w16, w27
+	stp w30, w27, [x29, #224]
+	sha256h2 q13, q20, v21.4s
+	sha256su0 v5.4s, v2.4s
+	sha256su0 v11.4s, v8.4s
+	ror w30, w8, #7
+	eor w30, w30, w8, ror #18
+	eor w30, w30, w8, lsr #3
+	add w30, w17, w30
+	ror w27, w12, #7
+	eor w27, w27, w12, ror #18
+	eor w27, w27, w12, lsr #3
+	add w27, w8, w27
+	stp w30, w27, [x29, #232]
+	sha256su0 v17.4s, v14.4s
+	sha256su1 v5.4s, v3.4s, v4.4s
+	sha256su1 v11.4s, v9.4s, v10.4s
+	ldp w27, w30, [x0, #56]
+	add w14, w14, w27
+	ror w27, w12, #17
+	eor w27, w27, w12, ror #19
+	eor w27, w27, w12, lsr #10
+	add w14, w14, w27
+	add w15, w15, w30
+	add v21.4s, v2.4s, v18.4s
+	sha256su1 v17.4s, v15.4s, v16.4s
+	mov v20.16b, v0.16b
+	add v22.4s, v8.4s, v18.4s
+	sha256h q0, q1, v21.4s
+	sha256h2 q1, q20, v21.4s
+	ror w27, w13, #17
+	eor w27, w27, w13, ror #19
+	eor w27, w27, w13, lsr #10
+	add w15, w15, w27
+	stp w14, w15, [x29, #184]
+	mov v20.16b, v6.16b
+	add v21.4s, v14.4s, v18.4s
+	sha256h q6, q7, v22.4s
+	sha256h2 q7, q20, v22.4s
+	mov v20.16b, v12.16b
+	sha256h q12, q13, v21.4s
+	add w16, w16, w5
+	ror w27, w14, #17
+	eor w27, w27, w14, ror #19
+	eor w27, w27, w14, lsr #10
+	add w16, w16, w27
+	sha256h2 q13, q20, v21.4s
+	sha256su0 v2.4s, v3.4s
+	ror w27, w9, #7
+	eor w27, w27, w9, ror #18
+	eor w27, w27, w9, lsr #3
+	add w17, w17, w28
+	add w17, w17, w27
+	sha256su0 v8.4s, v9.4s
+	sha256su0 v14.4s, v15.4s
+	ror w30, w15, #17
+	eor w30, w30, w15, ror #19
+	eor w30, w30, w15, lsr #10
+	add w17, w17, w30
+	stp w16, w17, [x29, #192]
+	sha256su1 v2.4s, v4.4s, v5.4s
+	ror w27, w10, #7
+	eor w27, w27, w10, ror #18
+	eor w27, w27, w10, lsr #3
+	add w8, w8, w9
+	add w8, w8, w27
+	sha256su1 v8.4s, v10.4s, v11.4s
+	add v21.4s, v3.4s, v19.4s
+	sha256su1 v14.4s, v16.4s, v17.4s
+	ror w30, w16, #17
+	eor w30, w30, w16, ror #19
+	eor w30, w30, w16, lsr #10
+	add w8, w8, w30
+	mov v20.16b, v0.16b
+	add v22.4s, v9.4s, v19.4s
+	sha256h q0, q1, v21.4s
+	sha256h2 q1, q20, v21.4s
+	ror w27, w11, #7
+	eor w27, w27, w11, ror #18
+	eor w27, w27, w11, lsr #3
+	add w12, w12, w10
+	add w12, w12, w27
+	mov v20.16b, v6.16b
+	add v21.4s, v15.4s, v19.4s
+	sha256h q6, q7, v22.4s
+	sha256h2 q7, q20, v22.4s
+	ror w30, w17, #17
+	eor w30, w30, w17, ror #19
+	eor w30, w30, w17, lsr #10
+	add w12, w12, w30
+	stp w8, w12, [x29, #200]
+	mov v20.16b, v12.16b
+	ldp q18, q19, [x6, #160]
+	sha256h q12, q13, v21.4s
+	sha256h2 q13, q20, v21.4s
+	sha256su0 v3.4s, v4.4s
+	ldp w8, w9, [sp, #112]
+	ldr w10, [sp, #124]
+	ldr w11, [sp, #104]
+	sha256su0 v9.4s, v10.4s
+	ror w12, w9, #7
+	eor w12, w12, w9, ror #18
+	eor w12, w12, w9, lsr #3
+	sha256su0 v15.4s, v16.4s
+	add w8, w8, w10
+	ror w13, w11, #17
+	eor w13, w13, w11, ror #19
+	sha256su1 v3.4s, v5.4s, v2.4s
+	eor w13, w13, w11, lsr #10
+	add w8, w8, w12
+	sha256su1 v9.4s, v11.4s, v8.4s
+	add w8, w8, w13
+	add w8, w8, w25
+	ldp w9, w10, [sp, #64]
+	add v21.4s, v4.4s, v18.4s
+	sha256su1 v15.4s, v17.4s, v14.4s
+	ldp w11, w12, [sp, #72]
+	ror w13, w9, #2
+	eor w13, w13, w9, ror #13
+	mov v20.16b, v0.16b
+	add v22.4s, v10.4s, v18.4s
+	sha256h q0, q1, v21.4s
+	eor w13, w13, w9, ror #22
+	orr w14, w10, w11
+	sha256h2 q1, q20, v21.4s
+	and w15, w10, w11
+	and w14, w14, w9
+	mov v20.16b, v6.16b
+	add v21.4s, v16.4s, v18.4s
+	sha256h q6, q7, v22.4s
+	orr w14, w14, w15
+	add w8, w8, w13
+	sha256h2 q7, q20, v22.4s
+	add w8, w8, w14
+	sub w8, w8, w12
+	mov v20.16b, v12.16b
+	sha256h q12, q13, v21.4s
+	ldp w9, w10, [sp, #80]
+	ldp w11, w12, [sp, #88]
+	ror w13, w9, #6
+	sha256h2 q13, q20, v21.4s
+	eor w13, w13, w9, ror #11
+	eor w13, w13, w9, ror #25
+	sha256su0 v4.4s, v5.4s
+	and w14, w9, w10
+	bic w15, w11, w9
+	orr w14, w14, w15
+	sha256su0 v10.4s, v11.4s
+	add w8, w8, w12, lsl #1
+	add w8, w8, w13
+	add w8, w8, w14
+	sha256su0 v16.4s, v17.4s
+	rev w8, w8
+	cmp w8, w4
+	cset w9, ls
+	sha256su1 v4.4s, v2.4s, v3.4s
+	orr w26, w26, w9, lsl #1
+	ldp w8, w9, [sp, #176]
+	ldr w10, [sp, #188]
+	sha256su1 v10.4s, v8.4s, v9.4s
+	ldr w11, [sp, #168]
+	ror w12, w9, #7
+	add v21.4s, v5.4s, v19.4s
+	sha256su1 v16.4s, v14.4s, v15.4s
+	eor w12, w12, w9, ror #18
+	eor w12, w12, w9, lsr #3
+	add w8, w8, w10
+	mov v20.16b, v0.16b
+	add v22.4s, v11.4s, v19.4s
+	sha256h q0, q1, v21.4s
+	ror w13, w11, #17
+	eor w13, w13, w11, ror #19
+	sha256h2 q1, q20, v21.4s
+	eor w13, w13, w11, lsr #10
+	add w8, w8, w12
+	mov v20.16b, v6.16b
+	add v21.4s, v17.4s, v19.4s
+	sha256h q6, q7, v22.4s
+	add w8, w8, w13
+	add w8, w8, w25
+	sha256h2 q7, q20, v22.4s
+	ldp w9, w10, [sp, #128]
+	ldp w11, w12, [sp, #136]
+	mov v20.16b, v12.16b
+	ldp q18, q19, [x6, #192]
+	sha256h q12, q13, v21.4s
+	ror w13, w9, #2
+	sha256h2 q13, q20, v21.4s
+	eor w13, w13, w9, ror #13
+	eor w13, w13, w9, ror #22
+	add v21.4s, v2.4s, v18.4s
+	str q4, [sp, #32]
+	stp d5, d3, [sp, #48]
+	mov v20.16b, v0.16b
+	add v22.4s, v8.4s, v18.4s
+	sha256h q0, q1, v21.4s
+	orr w14, w10, w11
+	sha256h2 q1, q20, v21.4s
+	and w15, w10, w11
+	and w14, w14, w9
+	mov v20.16b, v6.16b
+	add v21.4s, v14.4s, v18.4s
+	sha256h q6, q7, v22.4s
+	orr w14, w14, w15
+	sha256h2 q7, q20, v22.4s
+	add w8, w8, w13
+	add w8, w8, w14
+	mov v20.16b, v12.16b
+	sha256h q12, q13, v21.4s
+	sub w8, w8, w12
+	ldp w9, w10, [sp, #144]
+	sha256h2 q13, q20, v21.4s
+	ldp w11, w12, [sp, #152]
+	ror w13, w9, #6
+	add v21.4s, v3.4s, v19.4s
+	mov v20.16b, v0.16b
+	add v22.4s, v9.4s, v19.4s
+	sha256h q0, q1, v21.4s
+	eor w13, w13, w9, ror #11
+	eor w13, w13, w9, ror #25
+	sha256h2 q1, q20, v21.4s
+	and w14, w9, w10
+	bic w15, w11, w9
+	mov v20.16b, v6.16b
+	add v21.4s, v15.4s, v19.4s
+	sha256h q6, q7, v22.4s
+	orr w14, w14, w15
+	add w8, w8, w12, lsl #1
+	sha256h2 q7, q20, v22.4s
+	add w8, w8, w13
+	add w8, w8, w14
+	mov v20.16b, v12.16b
+	ldr q18, [x6, #224]
+	sha256h q12, q13, v21.4s
+	rev w8, w8
+	cmp w8, w4
+	sha256h2 q13, q20, v21.4s
+	cset w9, ls
+	orr w26, w26, w9, lsl #2
+	add v21.4s, v4.4s, v18.4s
+	str q10, [sp, #96]
+	stp d11, d9, [sp, #112]
+	add v22.4s, v10.4s, v18.4s
+	str q16, [sp, #160]
+	sha256h2 q1, q0, v21.4s
+	add v21.4s, v16.4s, v18.4s
+	stp d17, d15, [sp, #176]
+	cmp w7, w3
+	sha256h2 q7, q6, v22.4s
+	csel w26, wzr, w26, eq
+	stp q0, q1, [sp, #0]
+	sha256h2 q13, q12, v21.4s
+	stp q6, q7, [sp, #64]
+	stp q12, q13, [sp, #128]
+	cbnz w26, .Lsha256d_c3_s40_r60_chunk_aarch64_hit_prev
+	subs w7, w7, #1
+	b.ne .Lsha256d_c3_s40_r60_chunk_aarch64_loop
+	ldp w8, w9, [sp, #48]
+	ldr w10, [sp, #60]
+	ldr w11, [sp, #40]
+	ror w12, w9, #7
+	eor w12, w12, w9, ror #18
+	eor w12, w12, w9, lsr #3
+	add w8, w8, w10
+	ror w13, w11, #17
+	eor w13, w13, w11, ror #19
+	eor w13, w13, w11, lsr #10
+	add w8, w8, w12
+	add w8, w8, w13
+	add w8, w8, w25
+	ldp w9, w10, [sp, #0]
+	ldp w11, w12, [sp, #8]
+	ror w13, w9, #2
+	eor w13, w13, w9, ror #13
+	eor w13, w13, w9, ror #22
+	orr w14, w10, w11
+	and w15, w10, w11
+	and w14, w14, w9
+	orr w14, w14, w15
+	add w8, w8, w13
+	add w8, w8, w14
+	sub w8, w8, w12
+	ldp w9, w10, [sp, #16]
+	ldp w11, w12, [sp, #24]
+	ror w13, w9, #6
+	eor w13, w13, w9, ror #11
+	eor w13, w13, w9, ror #25
+	and w14, w9, w10
+	bic w15, w11, w9
+	orr w14, w14, w15
+	add w8, w8, w12, lsl #1
+	add w8, w8, w13
+	add w8, w8, w14
+	rev w8, w8
+	cmp w8, w4
+	cset w26, ls
+	ldp w8, w9, [sp, #112]
+	ldr w10, [sp, #124]
+	ldr w11, [sp, #104]
+	ror w12, w9, #7
+	eor w12, w12, w9, ror #18
+	eor w12, w12, w9, lsr #3
+	add w8, w8, w10
+	ror w13, w11, #17
+	eor w13, w13, w11, ror #19
+	eor w13, w13, w11, lsr #10
+	add w8, w8, w12
+	add w8, w8, w13
+	add w8, w8, w25
+	ldp w9, w10, [sp, #64]
+	ldp w11, w12, [sp, #72]
+	ror w13, w9, #2
+	eor w13, w13, w9, ror #13
+	eor w13, w13, w9, ror #22
+	orr w14, w10, w11
+	and w15, w10, w11
+	and w14, w14, w9
+	orr w14, w14, w15
+	add w8, w8, w13
+	add w8, w8, w14
+	sub w8, w8, w12
+	ldp w9, w10, [sp, #80]
+	ldp w11, w12, [sp, #88]
+	ror w13, w9, #6
+	eor w13, w13, w9, ror #11
+	eor w13, w13, w9, ror #25
+	and w14, w9, w10
+	bic w15, w11, w9
+	orr w14, w14, w15
+	add w8, w8, w12, lsl #1
+	add w8, w8, w13
+	add w8, w8, w14
+	rev w8, w8
+	cmp w8, w4
+	cset w9, ls
+	orr w26, w26, w9, lsl #1
+	ldp w8, w9, [sp, #176]
+	ldr w10, [sp, #188]
+	ldr w11, [sp, #168]
+	ror w12, w9, #7
+	eor w12, w12, w9, ror #18
+	eor w12, w12, w9, lsr #3
+	add w8, w8, w10
+	ror w13, w11, #17
+	eor w13, w13, w11, ror #19
+	eor w13, w13, w11, lsr #10
+	add w8, w8, w12
+	add w8, w8, w13
+	add w8, w8, w25
+	ldp w9, w10, [sp, #128]
+	ldp w11, w12, [sp, #136]
+	ror w13, w9, #2
+	eor w13, w13, w9, ror #13
+	eor w13, w13, w9, ror #22
+	orr w14, w10, w11
+	and w15, w10, w11
+	and w14, w14, w9
+	orr w14, w14, w15
+	add w8, w8, w13
+	add w8, w8, w14
+	sub w8, w8, w12
+	ldp w9, w10, [sp, #144]
+	ldp w11, w12, [sp, #152]
+	ror w13, w9, #6
+	eor w13, w13, w9, ror #11
+	eor w13, w13, w9, ror #25
+	and w14, w9, w10
+	bic w15, w11, w9
+	orr w14, w14, w15
+	add w8, w8, w12, lsl #1
+	add w8, w8, w13
+	add w8, w8, w14
+	rev w8, w8
+	cmp w8, w4
+	cset w9, ls
+	orr w26, w26, w9, lsl #2
+	ldr x5, [sp, #784]
+	cbz w26, 1f
+	sub w7, w3, #1
+	str w7, [x5]
+	mov w0, w26
+	b .Lsha256d_c3_s40_r60_chunk_aarch64_done
+1:
+	str w3, [x5]
+	mov w0, wzr
+	b .Lsha256d_c3_s40_r60_chunk_aarch64_done
+.Lsha256d_c3_s40_r60_chunk_aarch64_hit_prev:
+	ldr x5, [sp, #784]
+	sub w7, w3, w7
+	sub w7, w7, #1
+	str w7, [x5]
+	mov w0, w26
+.Lsha256d_c3_s40_r60_chunk_aarch64_done:
+	add x9, sp, #624
+	ldp d14, d15, [x9, #144]
+	ldp d12, d13, [x9, #128]
+	ldp d10, d11, [x9, #112]
+	ldp d8, d9, [x9, #96]
+	ldp x29, x30, [x9, #80]
+	ldp x27, x28, [x9, #64]
+	ldp x25, x26, [x9, #48]
+	ldp x23, x24, [x9, #32]
+	ldp x21, x22, [x9, #16]
+	ldp x19, x20, [x9, #0]
+	add sp, sp, #800
+	.cfi_def_cfa_offset 0
+	ret
+.Lsha256d_c3_s40_r60_chunk_aarch64_empty:
+	str wzr, [x5]
+	mov w0, wzr
+	ret
+	.cfi_endproc
+	.size sha256d_c3_s40_r60_chunk_aarch64, .-sha256d_c3_s40_r60_chunk_aarch64
 
 	.section .rodata
 	.p2align 6

@@ -34,7 +34,9 @@ enum {
     SHA256D_CRYPTO_VAR_3WAY_ASM_R55 = 9,
     SHA256D_CRYPTO_VAR_3WAY_ASM_S31 = 10,
     SHA256D_CRYPTO_VAR_3WAY_ASM_S35 = 11,
-    SHA256D_CRYPTO_VAR_COUNT = 12
+    SHA256D_CRYPTO_VAR_3WAY_ASM_S36 = 12,
+    SHA256D_CRYPTO_VAR_3WAY_ASM_S40 = 13,
+    SHA256D_CRYPTO_VAR_COUNT = 14
 };
 
 extern SHA256D_HIDDEN const uint32_t sha256d_round_constants[64];
@@ -139,6 +141,14 @@ SHA256D_HIDDEN unsigned sha256d_c3_s31_r60_chunk_aarch64(const struct sha256d_cr
                                                          uint32_t groups, uint32_t target_top,
                                                          uint32_t *groups_done);
 SHA256D_HIDDEN unsigned sha256d_c3_s35_r60_chunk_aarch64(const struct sha256d_crypto_prep *prep,
+                                                         uint32_t nonce, uint32_t stride,
+                                                         uint32_t groups, uint32_t target_top,
+                                                         uint32_t *groups_done);
+SHA256D_HIDDEN unsigned sha256d_c3_s36_r60_chunk_aarch64(const struct sha256d_crypto_prep *prep,
+                                                         uint32_t nonce, uint32_t stride,
+                                                         uint32_t groups, uint32_t target_top,
+                                                         uint32_t *groups_done);
+SHA256D_HIDDEN unsigned sha256d_c3_s40_r60_chunk_aarch64(const struct sha256d_crypto_prep *prep,
                                                          uint32_t nonce, uint32_t stride,
                                                          uint32_t groups, uint32_t target_top,
                                                          uint32_t *groups_done);

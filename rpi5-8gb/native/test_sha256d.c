@@ -1065,6 +1065,7 @@ int main(void)
                 "2way-early", "3way-early", "4way-early",
                 "3way-asm", "3way-asm-r55",
                 "3way-asm-s31", "3way-asm-s35",
+                "3way-asm-s36", "3way-asm-s40",
             };
             const char *saved_env = getenv("SHA256D_CRYPTO_VARIANT");
             char saved_copy[64] = {0};

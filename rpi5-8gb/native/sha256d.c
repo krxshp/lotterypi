@@ -699,6 +699,10 @@ static int selected_crypto_variant(void)
         return SHA256D_CRYPTO_VAR_3WAY_ASM_S31;
     if (strcmp(env, "3way-asm-s35") == 0)
         return SHA256D_CRYPTO_VAR_3WAY_ASM_S35;
+    if (strcmp(env, "3way-asm-s36") == 0)
+        return SHA256D_CRYPTO_VAR_3WAY_ASM_S36;
+    if (strcmp(env, "3way-asm-s40") == 0)
+        return SHA256D_CRYPTO_VAR_3WAY_ASM_S40;
     return SHA256D_CRYPTO_VAR_DEFAULT;
 }
 #endif
