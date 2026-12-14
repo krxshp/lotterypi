@@ -546,6 +546,23 @@ static void check_historical_block(int impl, const uint8_t header[80],
                 memcmp(hash, expected, sizeof(hash)) == 0,
                 impl, "block 125552 4-thread scan in every shard");
     }
+
+    /* Exercise software-pipelined chunk boundaries (> SHA256D_CRYPTO_CHUNK_NONCES). */
+    static const uint32_t chunk_offsets[] = {
+        SHA256D_CRYPTO_CHUNK_NONCES - 4,
+        SHA256D_CRYPTO_CHUNK_NONCES - 1,
+        SHA256D_CRYPTO_CHUNK_NONCES,
+        SHA256D_CRYPTO_CHUNK_NONCES + 2,
+    };
+    for (size_t i = 0; i < sizeof(chunk_offsets) / sizeof(*chunk_offsets); ++i) {
+        uint32_t idx = chunk_offsets[i];
+        uint32_t cnt = idx + 5;
+        uint64_t done = sha256d_scan(midstate, tail, block_nonce - idx, cnt, 1,
+                                     target, impl, &nonce, hash);
+        require(done > idx && done <= cnt && nonce == block_nonce &&
+                memcmp(hash, expected, sizeof(hash)) == 0,
+                impl, "block 125552 across crypto chunk boundary");
+    }
 }
 
 static uint32_t test_xorshift32(uint32_t *state)
@@ -1046,6 +1063,7 @@ int main(void)
             static const char *const variants[] = {
                 "baseline", "2way", "3way", "4way",
                 "2way-early", "3way-early", "4way-early",
+                "3way-asm", "3way-asm-r55",
             };
             const char *saved_env = getenv("SHA256D_CRYPTO_VARIANT");
             char saved_copy[64] = {0};

@@ -686,6 +686,10 @@ static int selected_crypto_variant(void)
         return SHA256D_CRYPTO_VAR_3WAY_EARLY;
     if (strcmp(env, "4way-early") == 0)
         return SHA256D_CRYPTO_VAR_4WAY_EARLY;
+    if (strcmp(env, "3way-asm") == 0)
+        return SHA256D_CRYPTO_VAR_3WAY_ASM;
+    if (strcmp(env, "3way-asm-r55") == 0)
+        return SHA256D_CRYPTO_VAR_3WAY_ASM_R55;
     return SHA256D_CRYPTO_VAR_DEFAULT;
 }
 #endif

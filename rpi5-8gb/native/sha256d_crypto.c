@@ -2,6 +2,7 @@
 
 #include <arm_neon.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <string.h>
 
 static const _Alignas(16) uint32_t k_pad_w1[4] = { UINT32_C(0x80000000), 0, 0, 0 };
@@ -560,20 +561,18 @@ static void eval_single_crypto_hash(const struct sha256d_midstate_ctx *ctx,
     store_digest_be(out_hash, vld1q_u32(state), vld1q_u32(state + 4));
 }
 
-struct crypto_prep {
-    _Alignas(16) uint32_t abcd4_base[4];
-    _Alignas(16) uint32_t efgh4_base[4];
-    _Alignas(16) uint32_t w16_19_base[4];
-    _Alignas(16) uint32_t p1_su0_w3[4];
-    _Alignas(16) uint32_t midstate_abcd[4];
-    _Alignas(16) uint32_t midstate_efgh[4];
-    uint32_t r3_a_base;
-    uint32_t r3_e_base;
-    uint32_t w18_base;
-    uint32_t w19_base;
-};
+_Static_assert(offsetof(struct sha256d_crypto_prep, abcd4_base) == 0, "prep abcd4_base offset");
+_Static_assert(offsetof(struct sha256d_crypto_prep, efgh4_base) == 16, "prep efgh4_base offset");
+_Static_assert(offsetof(struct sha256d_crypto_prep, w16_19_base) == 32, "prep w16_19_base offset");
+_Static_assert(offsetof(struct sha256d_crypto_prep, p1_su0_w3) == 48, "prep p1_su0_w3 offset");
+_Static_assert(offsetof(struct sha256d_crypto_prep, midstate_abcd) == 64, "prep midstate_abcd offset");
+_Static_assert(offsetof(struct sha256d_crypto_prep, midstate_efgh) == 80, "prep midstate_efgh offset");
+_Static_assert(offsetof(struct sha256d_crypto_prep, r3_a_base) == 96, "prep r3_a_base offset");
+_Static_assert(offsetof(struct sha256d_crypto_prep, r3_e_base) == 100, "prep r3_e_base offset");
+_Static_assert(offsetof(struct sha256d_crypto_prep, w18_base) == 104, "prep w18_base offset");
+_Static_assert(offsetof(struct sha256d_crypto_prep, w19_base) == 108, "prep w19_base offset");
 
-static void build_crypto_prep(struct crypto_prep *p, const struct sha256d_midstate_ctx *ctx)
+static void build_crypto_prep(struct sha256d_crypto_prep *p, const struct sha256d_midstate_ctx *ctx)
 {
     p->abcd4_base[0] = 0;
     p->abcd4_base[1] = ctx->state3[0];
@@ -603,7 +602,7 @@ static void build_crypto_prep(struct crypto_prep *p, const struct sha256d_midsta
     p->w19_base = ctx->w19_base;
 }
 
-typedef unsigned (*crypto_chunk_fn)(const struct crypto_prep *prep,
+typedef unsigned (*crypto_chunk_fn)(const struct sha256d_crypto_prep *prep,
                                     uint32_t nonce, uint32_t stride,
                                     uint32_t groups, uint32_t target_top,
                                     uint32_t *groups_done);
@@ -611,7 +610,7 @@ typedef unsigned (*crypto_chunk_fn)(const struct crypto_prep *prep,
 /* --- Leaf chunk runners (zero calls inside hot loop) --- */
 
 static inline __attribute__((always_inline))
-unsigned chunk_2way_impl(const struct crypto_prep *prep,
+unsigned chunk_2way_impl(const struct sha256d_crypto_prep *prep,
                          uint32_t nonce, uint32_t stride,
                          uint32_t groups, uint32_t target_top,
                          uint32_t *groups_done, bool deep_early)
@@ -764,21 +763,21 @@ unsigned chunk_2way_impl(const struct crypto_prep *prep,
 }
 
 __attribute__((noinline))
-static unsigned chunk_2way(const struct crypto_prep *prep, uint32_t nonce, uint32_t stride,
+static unsigned chunk_2way(const struct sha256d_crypto_prep *prep, uint32_t nonce, uint32_t stride,
                            uint32_t groups, uint32_t target_top, uint32_t *groups_done)
 {
     return chunk_2way_impl(prep, nonce, stride, groups, target_top, groups_done, false);
 }
 
 __attribute__((noinline))
-static unsigned chunk_2way_early(const struct crypto_prep *prep, uint32_t nonce, uint32_t stride,
+static unsigned chunk_2way_early(const struct sha256d_crypto_prep *prep, uint32_t nonce, uint32_t stride,
                                  uint32_t groups, uint32_t target_top, uint32_t *groups_done)
 {
     return chunk_2way_impl(prep, nonce, stride, groups, target_top, groups_done, true);
 }
 
 static inline __attribute__((always_inline))
-unsigned chunk_3way_impl(const struct crypto_prep *prep,
+unsigned chunk_3way_impl(const struct sha256d_crypto_prep *prep,
                          uint32_t nonce, uint32_t stride,
                          uint32_t groups, uint32_t target_top,
                          uint32_t *groups_done, bool deep_early)
@@ -953,21 +952,21 @@ unsigned chunk_3way_impl(const struct crypto_prep *prep,
 }
 
 __attribute__((noinline))
-static unsigned chunk_3way(const struct crypto_prep *prep, uint32_t nonce, uint32_t stride,
+static unsigned chunk_3way(const struct sha256d_crypto_prep *prep, uint32_t nonce, uint32_t stride,
                            uint32_t groups, uint32_t target_top, uint32_t *groups_done)
 {
     return chunk_3way_impl(prep, nonce, stride, groups, target_top, groups_done, false);
 }
 
 __attribute__((noinline))
-static unsigned chunk_3way_early(const struct crypto_prep *prep, uint32_t nonce, uint32_t stride,
+static unsigned chunk_3way_early(const struct sha256d_crypto_prep *prep, uint32_t nonce, uint32_t stride,
                                  uint32_t groups, uint32_t target_top, uint32_t *groups_done)
 {
     return chunk_3way_impl(prep, nonce, stride, groups, target_top, groups_done, true);
 }
 
 static inline __attribute__((always_inline))
-unsigned chunk_4way_impl(const struct crypto_prep *prep,
+unsigned chunk_4way_impl(const struct sha256d_crypto_prep *prep,
                          uint32_t nonce, uint32_t stride,
                          uint32_t groups, uint32_t target_top,
                          uint32_t *groups_done, bool deep_early)
@@ -1214,14 +1213,14 @@ unsigned chunk_4way_impl(const struct crypto_prep *prep,
 }
 
 __attribute__((noinline))
-static unsigned chunk_4way(const struct crypto_prep *prep, uint32_t nonce, uint32_t stride,
+static unsigned chunk_4way(const struct sha256d_crypto_prep *prep, uint32_t nonce, uint32_t stride,
                            uint32_t groups, uint32_t target_top, uint32_t *groups_done)
 {
     return chunk_4way_impl(prep, nonce, stride, groups, target_top, groups_done, false);
 }
 
 __attribute__((noinline))
-static unsigned chunk_4way_early(const struct crypto_prep *prep, uint32_t nonce, uint32_t stride,
+static unsigned chunk_4way_early(const struct sha256d_crypto_prep *prep, uint32_t nonce, uint32_t stride,
                                  uint32_t groups, uint32_t target_top, uint32_t *groups_done)
 {
     return chunk_4way_impl(prep, nonce, stride, groups, target_top, groups_done, true);
@@ -1255,18 +1254,33 @@ uint64_t sha256d_scan_crypto(const struct sha256d_midstate_ctx *ctx,
         chunk_fn = chunk_2way_early;
         lanes = 2;
         break;
+    case SHA256D_CRYPTO_VAR_3WAY_EARLY:
+        chunk_fn = chunk_3way_early;
+        lanes = 3;
+        break;
     case SHA256D_CRYPTO_VAR_4WAY_EARLY:
         chunk_fn = chunk_4way_early;
         lanes = 4;
         break;
-    case SHA256D_CRYPTO_VAR_3WAY_EARLY:
+#if !defined(__BYTE_ORDER__) || __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    case SHA256D_CRYPTO_VAR_3WAY_ASM_R55:
+        chunk_fn = sha256d_c3_r55_chunk_aarch64;
+        lanes = 3;
+        break;
+    case SHA256D_CRYPTO_VAR_3WAY_ASM:
+    default:
+        chunk_fn = sha256d_c3_r60_chunk_aarch64;
+        lanes = 3;
+        break;
+#else
     default:
         chunk_fn = chunk_3way_early;
         lanes = 3;
         break;
+#endif
     }
 
-    struct crypto_prep prep;
+    struct sha256d_crypto_prep prep;
     build_crypto_prep(&prep, ctx);
     const uint32_t target_top = sha256d_load_be(target);
     const uint32_t chunk_groups = SHA256D_CRYPTO_CHUNK_NONCES / lanes;

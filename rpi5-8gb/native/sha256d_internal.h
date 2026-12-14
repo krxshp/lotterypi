@@ -19,7 +19,7 @@
 #define SHA256D_NEON_WIDE_LANES 4
 #define SHA256D_NEON_HYBRID_LANES 13
 #define SHA256D_NEON_HYBRID_BATCH_GROUPS 32
-#define SHA256D_CRYPTO_CHUNK_NONCES 1024
+#define SHA256D_CRYPTO_CHUNK_NONCES 4096
 
 enum {
     SHA256D_CRYPTO_VAR_DEFAULT = 0,
@@ -30,7 +30,9 @@ enum {
     SHA256D_CRYPTO_VAR_2WAY_EARLY = 5,
     SHA256D_CRYPTO_VAR_3WAY_EARLY = 6,
     SHA256D_CRYPTO_VAR_4WAY_EARLY = 7,
-    SHA256D_CRYPTO_VAR_COUNT = 8
+    SHA256D_CRYPTO_VAR_3WAY_ASM = 8,
+    SHA256D_CRYPTO_VAR_3WAY_ASM_R55 = 9,
+    SHA256D_CRYPTO_VAR_COUNT = 10
 };
 
 extern SHA256D_HIDDEN const uint32_t sha256d_round_constants[64];
@@ -107,6 +109,27 @@ struct sha256d_midstate_ctx {
 #define SHA256D_PASS2_K60_H7      UINT32_C(0xec9fcd13)
 
 #if defined(__aarch64__)
+struct sha256d_crypto_prep {
+    _Alignas(16) uint32_t abcd4_base[4];
+    _Alignas(16) uint32_t efgh4_base[4];
+    _Alignas(16) uint32_t w16_19_base[4];
+    _Alignas(16) uint32_t p1_su0_w3[4];
+    _Alignas(16) uint32_t midstate_abcd[4];
+    _Alignas(16) uint32_t midstate_efgh[4];
+    uint32_t r3_a_base;
+    uint32_t r3_e_base;
+    uint32_t w18_base;
+    uint32_t w19_base;
+};
+
+SHA256D_HIDDEN unsigned sha256d_c3_r60_chunk_aarch64(const struct sha256d_crypto_prep *prep,
+                                                     uint32_t nonce, uint32_t stride,
+                                                     uint32_t groups, uint32_t target_top,
+                                                     uint32_t *groups_done);
+SHA256D_HIDDEN unsigned sha256d_c3_r55_chunk_aarch64(const struct sha256d_crypto_prep *prep,
+                                                     uint32_t nonce, uint32_t stride,
+                                                     uint32_t groups, uint32_t target_top,
+                                                     uint32_t *groups_done);
 SHA256D_HIDDEN void sha256d_compress_neon(uint32_t state[8],
                                           const uint32_t block[16]);
 SHA256D_HIDDEN void sha256d_compress_crypto(uint32_t state[8],

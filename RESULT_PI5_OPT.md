@@ -89,3 +89,67 @@ make -C native CC=gcc all test
 python3 -m unittest tools.test_vectors tools.test_stratum tools.test_native_hash tools.test_display
 sudo bash scripts/bench-pi5.sh 16000000
 ```
+
+---
+
+## Iteration 2 (starting from `02a59ea`)
+
+### Disassembly Audit of Iteration 1 (`chunk_3way_early`) & Cortex-A76 Analysis
+Inspecting the compiled assembly of Iteration 1's `chunk_3way_early` revealed four concrete Cortex-A76 bottlenecks:
+1. **SLP auto-vectorization and ROB starvation at loop end**: The compiler auto-vectorized the 3-lane scalar Pass 2 round-60 early exit (`pass2_w60_k60_h7`, `pass2_d60_base`, `pass2_state7_from_efgh60`) into ~80 `zip1`/`zip2`/`ext`/`fmov`/`ushr`/`bsl`/`cmhi` instructions, creating a **122-instruction gap with zero `SHA256*` instructions** before the loop back-edge. On Cortex-A76 (128-entry ROB, 4-wide decode), a 122-instruction non-crypto tail takes ~31 cycles to decode and starves `V0` between groups.
+2. **Sub-optimal `SHA256H`/`H2` and `SHA256SU0`/`SU1` interleaving**: Ordering `h0, h1, h2, h2_0, h2_1, h2_2` starts `h2_0` at `t=3` (4-cycle latency -> ready `t=7`), stalling the next quad's `h0` at `t=6` by 1 cycle per quad in schedule-free rounds (Pass 1 rounds 48..63, Pass 2 rounds 44..55). Likewise, back-to-back per-lane `sha256su0 -> sha256su1` incurred 2-cycle `SHA256SU0` dependency stalls.
+3. **Avoidable `V0` crypto ops still present**: Pass 2 `W[28..31]` still executed `SHA256SU0(pad2_w3, w0)` on `V0` even though `pad2_w3 = {0, 0, 0, 256}` makes lanes 0..2 constants (`{0, 0, SIGMA0(256)}`) and only lane 3 (`256 + sigma0(W[16])`) depends on `W[16]`. Additionally, Pass 2 `W[56..59]` (`su0` + `su1`) and `SHA256H2(56..59)` (3 `V0` ops/nonce) can be offloaded to idle integer pipes.
+4. **Compiler sensitivity**: Intrinsics scheduling varies significantly between Clang and GCC 14 on Debian 13 arm64 (Pi 5).
+
+### Changes Implemented
+1. **Hand-scheduled, software-pipelined AArch64 assembly kernels (`rpi5-8gb/native/gen_crypto_aarch64_asm.py` -> `rpi5-8gb/native/sha256d_crypto_aarch64.S`)**:
+   - Compiled with `-mcpu=cortex-a76+crypto` in `rpi5-8gb/native/Makefile` while preserving baseline `-march=armv8-a -mgeneral-regs-only` on `sha256d.o` for safe `HWCAP_SHA2` fallback.
+   - Reordered every quad to `h0, h2_0, h1, h2_1, h2, h2_2` (5-cycle separation > 4-cycle `SHA256H/H2` latency -> **zero tail bubbles** even without schedule ops) and every schedule step to `su0_0, su0_1, su0_2, su1_0, su1_1, su1_2` (3-cycle separation > 2-cycle `SHA256SU0` latency -> **zero schedule bubbles**).
+   - Scheduled vector `ADD` (`w + k`) and `MOV` (`saved abcd`) onto `V1`/rename 2+ cycles ahead of `SHA256H/H2` using alternating `wkA`/`wkB` scratch registers; kept all 18 lane state vectors, 5 scratch vectors, and 9 constant vectors in `v0..v31` with **zero vector spills** and **zero GPR spills**.
+   - Packed all round constants and pre-summed padding vectors into one 64-byte-aligned `.Lcrypto_k` table loaded via `ldp q, q`.
+   - Replaced Pass 2 `W[28..31]` `SHA256SU0(pad2_w3, w0)` with scalar `256 + sigma0(W[16])` + lane-3 `INS` executed 15+ cycles before `SHA256SU1`, saving **1 `V0` op/nonce**.
+   - Interleaved `w18`/`w19` nonce preparation inside Pass 1 rounds 4..7 (shrinking the max non-`V0` instruction gap from 122 to 30 instructions).
+   - Software-pipelined the pure-GPR early-exit check of group `g - 1` evenly across the GPR-free Pass 1 (`rounds 16..63`) and Pass 2 (`rounds 16..55`) rounds of group `g` (split cleanly on the lane 1/lane 2 boundary so only the 3-bit `mask` register is live across Pass 2 early rounds), with a final epilogue check for group `groups - 1`.
+2. **Two new selectable assembly variants (`SHA256D_CRYPTO_VARIANT`, ABI unchanged)**:
+   - **`3way-asm`** (new default, **98.0 `V0` ops/nonce**): Pass 2 round-60 early exit in software-pipelined pure GPRs; 233.3 insns/nonce (**2.38 IPC** at `V0` saturation, **23% `M0`** pipe utilization — large headroom against frontend or shifter bottlenecks on Cortex-A76).
+   - **`3way-asm-r55`** (selectable, **95.0 `V0` ops/nonce**): Stops `V0` after Pass 2 round 55 (additionally skips `W[56..59]` `su0`/`su1` and `SHA256H2(56..59)`), evaluating `W[56..60]` and partial rounds 56..60 in pure GPRs; 317.0 insns/nonce (**3.34 IPC**, **62% `M0`** utilization — lowest `V0` floor for real Pi 5 hardware comparison).
+   - Preserved `baseline` and all Iteration 1 C variants (`2way`..`4way-early`) verbatim for side-by-side Pi 5 benchmarking.
+3. **Chunk size & testing**:
+   - Increased `SHA256D_CRYPTO_CHUNK_NONCES` from `1024` to `4096` (1,365 groups of 3 = 4,095 nonces per poll, ~0.17 ms on Pi 5) to further amortize chunk entry/epilogue and atomic stop polling.
+   - Added chunk-boundary hit tests (`SHA256D_CRYPTO_CHUNK_NONCES - 4 .. +2`) to `rpi5-8gb/native/test_sha256d.c` and extended both `test_sha256d.c` and `bench_sha256d.c` to cover all 9 selectable variants.
+
+### Static Pipeline Comparison (Cortex-A76 `V0` / `M0` / Decode)
+
+| Kernel | Inner-loop insns/nonce | `V0` SHA2 ops/nonce | `M0` ops/nonce (% of `V0`) | IPC at `V0` rate | Max non-`V0` gap | Vector spills |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `baseline` (`sha256d_nonces2_crypto`) | 207.5 | 105.5 | — | — | — | 3 (prologue) |
+| `3way-early` (Iter 1 C intrinsics) | 227.0 | 99.0 | — | 2.29 | 122 (SLP tail) | 0 (3 reloads) |
+| `3way-asm` (Iter 2 default) | 233.3 | **98.0** | 23.0 (23%) | 2.38 | **30** | **0** |
+| `3way-asm-r55` (Iter 2 selectable) | 317.0 | **95.0** | 59.0 (62%) | 3.34 | **30** | **0** |
+
+### Correctness Verification
+- **AArch64 QEMU (`cortex-a76`, SHA2 enabled)**: `scalar`, `NEON`, `NEON+scalar`, and `crypto` (default `3way-asm` plus all 9 selectable variants: `baseline`, `2way`, `3way`, `4way`, `2way-early`, `3way-early`, `4way-early`, `3way-asm`, `3way-asm-r55`) all passed (genesis, block 125552, chunk boundaries, consecutive nonces, wraparound, odd tails, multi-hit + concurrent abort, 32-trial randomized differential vs scalar).
+- **AArch64 QEMU (`HWCAP_SHA2` masked via `--wrap=getauxval`)**: `crypto` cleanly skipped (`SHA2 unavailable`), runtime dispatch selected `NEON+scalar`, and `scalar`, `NEON`, `NEON+scalar` all passed.
+- **AArch64 `aarch64-linux-gnu` shared library (`libsha256d.so`)**: compiled and linked cleanly with `-Wall -Wextra` and zero warnings.
+- **Windows native scalar + Python suite**: `test_sha256d.exe` (`scalar: passed`) and `python -m unittest tools.test_vectors tools.test_stratum tools.test_native_hash tools.test_display` passed (`48/48`, 0 skips).
+- **Script syntax check**: `bash -n rpi5-8gb/scripts/bench-pi5.sh` passed.
+
+### Emulated Relative Signals (QEMU TCG — emulated, not real Pi 5 numbers)
+Measured with `bench_sha256d --variants 1048576` under `qemu-system-aarch64 -M virt -cpu cortex-a76 -smp 4` (1,048,576 nonces per run). Because QEMU TCG emulates each `SHA256*` instruction via a C helper in-order without modeling Cortex-A76 out-of-order issue or 4-cycle `SHA256H` latency, these figures are **emulated, not real Pi 5 numbers**:
+
+| Variant | 1T (emulated MH/s) | 1T vs baseline (emulated) | 4T (emulated MH/s) | 4T vs baseline (emulated) |
+| --- | ---: | ---: | ---: | ---: |
+| `baseline` | 1.369 | 1.00x | 4.813 | 1.00x |
+| `2way` | 1.335 | 0.98x | 4.187 | 0.87x |
+| `3way` | 1.313 | 0.96x | 4.821 | 1.00x |
+| `4way` | 1.315 | 0.96x | 4.684 | 0.97x |
+| `2way-early` | 1.400 | 1.02x | 5.161 | 1.07x |
+| `3way-early` (Iter 1 default) | 1.417 | 1.03x | 4.864 | 1.01x |
+| `4way-early` | 1.363 | 1.00x | 4.722 | 0.98x |
+| `3way-asm` (Iter 2 default) | **1.441** (1.475 main pass) | **1.05x** (1.08x) | 4.840 (5.149 main pass) | 1.01x (1.07x) |
+| `3way-asm-r55` | 1.394 | 1.02x | 4.800 | 1.00x |
+
+### Ideas Evaluated and Deferred / Rejected in Iteration 2
+1. **Offloading Pass 1 rounds 4..7 to scalar (`95 -> 93 V0 ops/nonce`)**: Rejected because adding ~75 integer ops (~22 `M0` ops) per nonce on top of `3way-asm-r55` pushes total instruction density to ~390 insns / 93 cycles (~4.2 IPC), exceeding Cortex-A76's 4-wide decode limit.
+2. **4-way hand-scheduled assembly**: Rejected because 3-way with `h0, h2_0, h1, h2_1, h2, h2_2` and `su0_0..2, su1_0..2` already achieves zero `V0` latency bubbles across all rounds while keeping all 9 constant vectors live in registers (32/32 NEON regs), whereas 4-way consumes 24 state registers and forces constant reloads every group.
+3. **`3way-asm-r55` as default over `3way-asm`**: Deferred until measured on real Pi 5 silicon via `scripts/bench-pi5.sh`. While `3way-asm-r55` lowers the `V0` floor from 98 to 95 cycles/nonce, its 3.34 IPC and 62% `M0` utilization carry higher sensitivity to frontend/uop-dispatch effects than `3way-asm` (2.38 IPC, 23% `M0`, fastest in QEMU TCG). Both are included and benchmarked side by side.

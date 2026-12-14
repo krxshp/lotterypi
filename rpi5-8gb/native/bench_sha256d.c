@@ -223,9 +223,10 @@ int main(int argc, char **argv)
         static const char *const variants[] = {
             "baseline", "2way", "3way", "4way",
             "2way-early", "3way-early", "4way-early",
+            "3way-asm", "3way-asm-r55",
         };
         const size_t nvars = sizeof(variants) / sizeof(*variants);
-        double rate1[7] = {0}, rate4[7] = {0};
+        double rate1[9] = {0}, rate4[9] = {0};
 
         printf("\nARMv8 SHA2 crypto variants (%s)%s:\n", env, note);
         for (size_t i = 0; i < nvars; ++i) {
