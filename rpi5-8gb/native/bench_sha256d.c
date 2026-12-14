@@ -157,7 +157,7 @@ static double bench_rate(int impl, int threads, uint32_t count, const uint32_t m
         return -1.0;
     }
     double rate = (double)done / elapsed;
-    printf("%18s  %d %s  %10.0f H/s  (%6.3f MH/s, %" PRIu64 " hashes in %.3f s)\n",
+    printf("%20s  %d %s  %10.0f H/s  (%6.3f MH/s, %" PRIu64 " hashes in %.3f s)\n",
            label, threads, threads == 1 ? "thread " : "threads",
            rate, rate * 1e-6, done, elapsed);
     return rate;
@@ -224,9 +224,10 @@ int main(int argc, char **argv)
             "baseline", "2way", "3way", "4way",
             "2way-early", "3way-early", "4way-early",
             "3way-asm", "3way-asm-r55",
+            "3way-asm-s31", "3way-asm-s35",
         };
         const size_t nvars = sizeof(variants) / sizeof(*variants);
-        double rate1[9] = {0}, rate4[9] = {0};
+        double rate1[11] = {0}, rate4[11] = {0};
 
         printf("\nARMv8 SHA2 crypto variants (%s)%s:\n", env, note);
         for (size_t i = 0; i < nvars; ++i) {
@@ -241,10 +242,10 @@ int main(int argc, char **argv)
         unsetenv("SHA256D_CRYPTO_VARIANT");
 
         printf("\nSummary vs baseline%s:\n", note);
-        printf("%-18s %10s %9s %10s %9s\n",
+        printf("%-20s %10s %9s %10s %9s\n",
                "Variant", "1T MH/s", "1T vs base", "4T MH/s", "4T vs base");
         for (size_t i = 0; i < nvars; ++i) {
-            printf("%-18s %10.3f %8.2fx %10.3f %8.2fx\n",
+            printf("%-20s %10.3f %8.2fx %10.3f %8.2fx\n",
                    variants[i],
                    rate1[i] * 1e-6, rate1[i] / rate1[0],
                    rate4[i] * 1e-6, rate4[i] / rate4[0]);

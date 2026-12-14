@@ -86,7 +86,8 @@ static void compress_scalar(uint32_t state[8], const uint32_t block[16])
 
 static void init_midstate_ctx(struct sha256d_midstate_ctx *ctx,
                               const uint32_t midstate[8],
-                              const uint8_t tail[16])
+                              const uint8_t tail[16],
+                              bool need_pi4_tables)
 {
     uint32_t w[3];
     for (unsigned i = 0; i < 3; ++i)
@@ -153,7 +154,11 @@ static void init_midstate_ctx(struct sha256d_midstate_ctx *ctx,
     ctx->w31_k31 = ctx->w31_base + sha256d_round_constants[31];
     ctx->w32_k32 = ctx->w32_base + sha256d_round_constants[32];
 #if defined(__aarch64__)
+    if (need_pi4_tables) {
 #include "sha256d_pi4_tables.inc"
+    }
+#else
+    (void)need_pi4_tables;
 #endif
 }
 
@@ -690,6 +695,10 @@ static int selected_crypto_variant(void)
         return SHA256D_CRYPTO_VAR_3WAY_ASM;
     if (strcmp(env, "3way-asm-r55") == 0)
         return SHA256D_CRYPTO_VAR_3WAY_ASM_R55;
+    if (strcmp(env, "3way-asm-s31") == 0)
+        return SHA256D_CRYPTO_VAR_3WAY_ASM_S31;
+    if (strcmp(env, "3way-asm-s35") == 0)
+        return SHA256D_CRYPTO_VAR_3WAY_ASM_S35;
     return SHA256D_CRYPTO_VAR_DEFAULT;
 }
 #endif
@@ -698,9 +707,11 @@ static void init_scan(struct scan_work *work, const uint32_t midstate[8],
                       const uint8_t tail[16], const uint8_t target[32], int impl,
                       uint32_t *found_nonce, uint8_t found_hash[32])
 {
-    init_midstate_ctx(&work->ctx, midstate, tail);
-    work->target = target;
     work->impl = available_impl(impl);
+    init_midstate_ctx(&work->ctx, midstate, tail,
+                      work->impl == SHA256D_IMPL_NEON ||
+                          work->impl == SHA256D_IMPL_NEON_HYBRID);
+    work->target = target;
 #if defined(__aarch64__)
     work->crypto_variant = (work->impl == SHA256D_IMPL_ARMV8_CRYPTO)
                                ? selected_crypto_variant()
@@ -729,9 +740,11 @@ static void init_scan_multi(struct scan_work *work, const uint32_t midstate[8],
                             int impl, const volatile int *abort_flag,
                             sha256d_hit_t *hits, uint32_t max_hits)
 {
-    init_midstate_ctx(&work->ctx, midstate, tail);
-    work->target = target;
     work->impl = available_impl(impl);
+    init_midstate_ctx(&work->ctx, midstate, tail,
+                      work->impl == SHA256D_IMPL_NEON ||
+                          work->impl == SHA256D_IMPL_NEON_HYBRID);
+    work->target = target;
 #if defined(__aarch64__)
     work->crypto_variant = (work->impl == SHA256D_IMPL_ARMV8_CRYPTO)
                                ? selected_crypto_variant()

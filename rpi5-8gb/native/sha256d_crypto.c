@@ -571,6 +571,7 @@ _Static_assert(offsetof(struct sha256d_crypto_prep, r3_a_base) == 96, "prep r3_a
 _Static_assert(offsetof(struct sha256d_crypto_prep, r3_e_base) == 100, "prep r3_e_base offset");
 _Static_assert(offsetof(struct sha256d_crypto_prep, w18_base) == 104, "prep w18_base offset");
 _Static_assert(offsetof(struct sha256d_crypto_prep, w19_base) == 108, "prep w19_base offset");
+_Static_assert(offsetof(struct sha256d_crypto_prep, w32_base) == 112, "prep w32_base offset");
 
 static void build_crypto_prep(struct sha256d_crypto_prep *p, const struct sha256d_midstate_ctx *ctx)
 {
@@ -600,6 +601,10 @@ static void build_crypto_prep(struct sha256d_crypto_prep *p, const struct sha256
     p->r3_e_base = ctx->r3_e_base;
     p->w18_base = ctx->w18_base;
     p->w19_base = ctx->w19_base;
+    p->w32_base = ctx->w32_base;
+    p->_pad[0] = 0;
+    p->_pad[1] = 0;
+    p->_pad[2] = 0;
 }
 
 typedef unsigned (*crypto_chunk_fn)(const struct sha256d_crypto_prep *prep,
@@ -1263,13 +1268,21 @@ uint64_t sha256d_scan_crypto(const struct sha256d_midstate_ctx *ctx,
         lanes = 4;
         break;
 #if !defined(__BYTE_ORDER__) || __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    case SHA256D_CRYPTO_VAR_3WAY_ASM:
+        chunk_fn = sha256d_c3_r60_chunk_aarch64;
+        lanes = 3;
+        break;
     case SHA256D_CRYPTO_VAR_3WAY_ASM_R55:
         chunk_fn = sha256d_c3_r55_chunk_aarch64;
         lanes = 3;
         break;
-    case SHA256D_CRYPTO_VAR_3WAY_ASM:
+    case SHA256D_CRYPTO_VAR_3WAY_ASM_S31:
+        chunk_fn = sha256d_c3_s31_r60_chunk_aarch64;
+        lanes = 3;
+        break;
+    case SHA256D_CRYPTO_VAR_3WAY_ASM_S35:
     default:
-        chunk_fn = sha256d_c3_r60_chunk_aarch64;
+        chunk_fn = sha256d_c3_s35_r60_chunk_aarch64;
         lanes = 3;
         break;
 #else
