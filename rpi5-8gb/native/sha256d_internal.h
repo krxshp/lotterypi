@@ -36,7 +36,11 @@ enum {
     SHA256D_CRYPTO_VAR_3WAY_ASM_S35 = 11,
     SHA256D_CRYPTO_VAR_3WAY_ASM_S36 = 12,
     SHA256D_CRYPTO_VAR_3WAY_ASM_S40 = 13,
-    SHA256D_CRYPTO_VAR_COUNT = 14
+    SHA256D_CRYPTO_VAR_3WAY_ASM_V2 = 14,
+    SHA256D_CRYPTO_VAR_3WAY_ASM_S31_V2 = 15,
+    SHA256D_CRYPTO_VAR_3WAY_ASM_S35_V2 = 16,
+    SHA256D_CRYPTO_VAR_3WAY_ASM_S35_V3 = 17,
+    SHA256D_CRYPTO_VAR_COUNT = 18
 };
 
 extern SHA256D_HIDDEN const uint32_t sha256d_round_constants[64];
@@ -152,6 +156,22 @@ SHA256D_HIDDEN unsigned sha256d_c3_s40_r60_chunk_aarch64(const struct sha256d_cr
                                                          uint32_t nonce, uint32_t stride,
                                                          uint32_t groups, uint32_t target_top,
                                                          uint32_t *groups_done);
+SHA256D_HIDDEN unsigned sha256d_c3_v2_r60_chunk_aarch64(const struct sha256d_crypto_prep *prep,
+                                                        uint32_t nonce, uint32_t stride,
+                                                        uint32_t groups, uint32_t target_top,
+                                                        uint32_t *groups_done);
+SHA256D_HIDDEN unsigned sha256d_c3_s31_v2_r60_chunk_aarch64(const struct sha256d_crypto_prep *prep,
+                                                            uint32_t nonce, uint32_t stride,
+                                                            uint32_t groups, uint32_t target_top,
+                                                            uint32_t *groups_done);
+SHA256D_HIDDEN unsigned sha256d_c3_s35_v2_r60_chunk_aarch64(const struct sha256d_crypto_prep *prep,
+                                                            uint32_t nonce, uint32_t stride,
+                                                            uint32_t groups, uint32_t target_top,
+                                                            uint32_t *groups_done);
+SHA256D_HIDDEN unsigned sha256d_c3_s35_v3_r60_chunk_aarch64(const struct sha256d_crypto_prep *prep,
+                                                            uint32_t nonce, uint32_t stride,
+                                                            uint32_t groups, uint32_t target_top,
+                                                            uint32_t *groups_done);
 SHA256D_HIDDEN void sha256d_compress_neon(uint32_t state[8],
                                           const uint32_t block[16]);
 SHA256D_HIDDEN void sha256d_compress_crypto(uint32_t state[8],

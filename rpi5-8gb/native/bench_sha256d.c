@@ -157,7 +157,7 @@ static double bench_rate(int impl, int threads, uint32_t count, const uint32_t m
         return -1.0;
     }
     double rate = (double)done / elapsed;
-    printf("%20s  %d %s  %10.0f H/s  (%6.3f MH/s, %" PRIu64 " hashes in %.3f s)\n",
+    printf("%24s  %d %s  %10.0f H/s  (%6.3f MH/s, %" PRIu64 " hashes in %.3f s)\n",
            label, threads, threads == 1 ? "thread " : "threads",
            rate, rate * 1e-6, done, elapsed);
     return rate;
@@ -232,9 +232,11 @@ int main(int argc, char **argv)
             "3way-asm", "3way-asm-r55",
             "3way-asm-s31", "3way-asm-s35",
             "3way-asm-s36", "3way-asm-s40",
+            "3way-asm-v2", "3way-asm-s31-v2",
+            "3way-asm-s35-v2", "3way-asm-s35-v3",
         };
         const size_t nvars = sizeof(variants) / sizeof(*variants);
-        double rate1[13] = {0}, rate4[13] = {0};
+        double rate1[17] = {0}, rate4[17] = {0};
 
         const char *saved_env = getenv("SHA256D_CRYPTO_VARIANT");
         char saved_copy[64] = {0};

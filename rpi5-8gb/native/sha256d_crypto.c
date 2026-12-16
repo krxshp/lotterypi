@@ -1285,12 +1285,28 @@ uint64_t sha256d_scan_crypto(const struct sha256d_midstate_ctx *ctx,
         lanes = 3;
         break;
     case SHA256D_CRYPTO_VAR_3WAY_ASM_S36:
-    default:
         chunk_fn = sha256d_c3_s36_r60_chunk_aarch64;
         lanes = 3;
         break;
     case SHA256D_CRYPTO_VAR_3WAY_ASM_S40:
         chunk_fn = sha256d_c3_s40_r60_chunk_aarch64;
+        lanes = 3;
+        break;
+    case SHA256D_CRYPTO_VAR_3WAY_ASM_V2:
+        chunk_fn = sha256d_c3_v2_r60_chunk_aarch64;
+        lanes = 3;
+        break;
+    case SHA256D_CRYPTO_VAR_3WAY_ASM_S31_V2:
+        chunk_fn = sha256d_c3_s31_v2_r60_chunk_aarch64;
+        lanes = 3;
+        break;
+    case SHA256D_CRYPTO_VAR_3WAY_ASM_S35_V2:
+    default:
+        chunk_fn = sha256d_c3_s35_v2_r60_chunk_aarch64;
+        lanes = 3;
+        break;
+    case SHA256D_CRYPTO_VAR_3WAY_ASM_S35_V3:
+        chunk_fn = sha256d_c3_s35_v3_r60_chunk_aarch64;
         lanes = 3;
         break;
 #else

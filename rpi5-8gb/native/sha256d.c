@@ -674,7 +674,7 @@ struct scan_work {
 
 #if defined(__aarch64__)
 #if !defined(__BYTE_ORDER__) || __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-#define SHA256D_CRYPTO_VAR_FALLBACK SHA256D_CRYPTO_VAR_3WAY_ASM_S36
+#define SHA256D_CRYPTO_VAR_FALLBACK SHA256D_CRYPTO_VAR_3WAY_ASM_S35_V2
 #else
 #define SHA256D_CRYPTO_VAR_FALLBACK SHA256D_CRYPTO_VAR_3WAY_EARLY
 #endif
@@ -697,6 +697,10 @@ static const char *crypto_variant_id_name(int variant)
     case SHA256D_CRYPTO_VAR_3WAY_ASM_S35: return "3way-asm-s35";
     case SHA256D_CRYPTO_VAR_3WAY_ASM_S36: return "3way-asm-s36";
     case SHA256D_CRYPTO_VAR_3WAY_ASM_S40: return "3way-asm-s40";
+    case SHA256D_CRYPTO_VAR_3WAY_ASM_V2: return "3way-asm-v2";
+    case SHA256D_CRYPTO_VAR_3WAY_ASM_S31_V2: return "3way-asm-s31-v2";
+    case SHA256D_CRYPTO_VAR_3WAY_ASM_S35_V2: return "3way-asm-s35-v2";
+    case SHA256D_CRYPTO_VAR_3WAY_ASM_S35_V3: return "3way-asm-s35-v3";
     default: return crypto_variant_id_name(SHA256D_CRYPTO_VAR_FALLBACK);
     }
 }
@@ -732,6 +736,14 @@ static int parse_explicit_crypto_variant(const char *env)
         return SHA256D_CRYPTO_VAR_3WAY_ASM_S36;
     if (strcmp(env, "3way-asm-s40") == 0)
         return SHA256D_CRYPTO_VAR_3WAY_ASM_S40;
+    if (strcmp(env, "3way-asm-v2") == 0)
+        return SHA256D_CRYPTO_VAR_3WAY_ASM_V2;
+    if (strcmp(env, "3way-asm-s31-v2") == 0)
+        return SHA256D_CRYPTO_VAR_3WAY_ASM_S31_V2;
+    if (strcmp(env, "3way-asm-s35-v2") == 0)
+        return SHA256D_CRYPTO_VAR_3WAY_ASM_S35_V2;
+    if (strcmp(env, "3way-asm-s35-v3") == 0)
+        return SHA256D_CRYPTO_VAR_3WAY_ASM_S35_V3;
     return SHA256D_CRYPTO_VAR_DEFAULT;
 }
 
@@ -1141,6 +1153,10 @@ static void run_crypto_autotune_once(void)
         SHA256D_CRYPTO_VAR_3WAY_ASM_S35,
         SHA256D_CRYPTO_VAR_3WAY_ASM_S36,
         SHA256D_CRYPTO_VAR_3WAY_ASM_S40,
+        SHA256D_CRYPTO_VAR_3WAY_ASM_V2,
+        SHA256D_CRYPTO_VAR_3WAY_ASM_S31_V2,
+        SHA256D_CRYPTO_VAR_3WAY_ASM_S35_V2,
+        SHA256D_CRYPTO_VAR_3WAY_ASM_S35_V3,
 #endif
         SHA256D_CRYPTO_VAR_2WAY_EARLY,
         SHA256D_CRYPTO_VAR_3WAY_EARLY,
@@ -1183,7 +1199,7 @@ static void run_crypto_autotune_once(void)
     compress_bytes(compress_scalar, midstate, header);
     const uint8_t *tail = header + 64;
 
-    /* Warm up CPU clock governor and calibrate trial length (~8 ms per pass). */
+    /* Warm up CPU clock governor and calibrate 2-stage tournament (~150 ms total). */
     uint32_t cal_nonces = 16384;
     uint64_t cal_ns = bench_crypto_variant_ns(candidates[first_valid], midstate, tail, cal_nonces);
     while (cal_ns > 0 && cal_ns < UINT64_C(2000000) && cal_nonces < 131072) {
@@ -1193,20 +1209,20 @@ static void run_crypto_autotune_once(void)
 
     int winner = (fallback_idx >= 0) ? candidates[fallback_idx] : candidates[first_valid];
     if (cal_ns > 0) {
-        uint64_t scaled = ((uint64_t)cal_nonces * UINT64_C(8000000)) / cal_ns;
-        if (scaled < 8196)
-            scaled = 8196;
-        if (scaled > 262140)
-            scaled = 262140;
-        uint32_t trial_nonces = (uint32_t)((scaled / 12) * 12);
-        if (trial_nonces < 8196)
-            trial_nonces = 8196;
+        /* Stage 1: screen all candidates (~3 ms/pass, forward + reverse, best-of-2). */
+        uint64_t s1_scaled = ((uint64_t)cal_nonces * UINT64_C(3000000)) / cal_ns;
+        if (s1_scaled < 4092)
+            s1_scaled = 4092;
+        if (s1_scaled > 131064)
+            s1_scaled = 131064;
+        uint32_t s1_nonces = (uint32_t)((s1_scaled / 12) * 12);
+        if (s1_nonces < 4092)
+            s1_nonces = 4092;
 
-        /* Forward pass, then reverse pass to cancel any monotonic clock/thermal drift. */
         for (size_t i = 0; i < ncand; ++i) {
             if (!valid[i])
                 continue;
-            uint64_t dt = bench_crypto_variant_ns(candidates[i], midstate, tail, trial_nonces);
+            uint64_t dt = bench_crypto_variant_ns(candidates[i], midstate, tail, s1_nonces);
             if (dt > 0 && dt < best_ns[i])
                 best_ns[i] = dt;
         }
@@ -1214,32 +1230,92 @@ static void run_crypto_autotune_once(void)
             size_t i = rev - 1;
             if (!valid[i])
                 continue;
-            uint64_t dt = bench_crypto_variant_ns(candidates[i], midstate, tail, trial_nonces);
+            uint64_t dt = bench_crypto_variant_ns(candidates[i], midstate, tail, s1_nonces);
             if (dt > 0 && dt < best_ns[i])
                 best_ns[i] = dt;
         }
 
+        /* Select up to 4 fastest Stage 1 finalists for a longer runoff. */
+        size_t finalists[4];
+        uint64_t s2_best_ns[4];
+        size_t nfin = 0;
+        bool picked[sizeof(candidates) / sizeof(*candidates)];
+        memset(picked, 0, sizeof(picked));
+        while (nfin < 4) {
+            size_t best_idx = ncand;
+            uint64_t min_dt = UINT64_MAX;
+            for (size_t i = 0; i < ncand; ++i) {
+                if (valid[i] && !picked[i] && best_ns[i] < min_dt) {
+                    min_dt = best_ns[i];
+                    best_idx = i;
+                }
+            }
+            if (best_idx >= ncand)
+                break;
+            picked[best_idx] = true;
+            finalists[nfin] = best_idx;
+            s2_best_ns[nfin] = UINT64_MAX;
+            ++nfin;
+        }
+
+        /* Stage 2: longer runoff among top finalists (~8 ms/pass, forward + reverse). */
+        uint64_t s2_scaled = ((uint64_t)cal_nonces * UINT64_C(8000000)) / cal_ns;
+        if (s2_scaled < 12288)
+            s2_scaled = 12288;
+        if (s2_scaled > 262140)
+            s2_scaled = 262140;
+        uint32_t s2_nonces = (uint32_t)((s2_scaled / 12) * 12);
+        if (s2_nonces < 12288)
+            s2_nonces = 12288;
+
+        for (size_t f = 0; f < nfin; ++f) {
+            uint64_t dt = bench_crypto_variant_ns(candidates[finalists[f]], midstate, tail, s2_nonces);
+            if (dt > 0 && dt < s2_best_ns[f])
+                s2_best_ns[f] = dt;
+        }
+        for (size_t rev = nfin; rev > 0; --rev) {
+            size_t f = rev - 1;
+            uint64_t dt = bench_crypto_variant_ns(candidates[finalists[f]], midstate, tail, s2_nonces);
+            if (dt > 0 && dt < s2_best_ns[f])
+                s2_best_ns[f] = dt;
+        }
+
         uint64_t min_ns = UINT64_MAX;
-        for (size_t i = 0; i < ncand; ++i) {
-            if (valid[i] && best_ns[i] < min_ns) {
-                min_ns = best_ns[i];
-                winner = candidates[i];
+        for (size_t f = 0; f < nfin; ++f) {
+            if (s2_best_ns[f] < min_ns) {
+                min_ns = s2_best_ns[f];
+                winner = candidates[finalists[f]];
             }
         }
+        if (min_ns == UINT64_MAX && nfin > 0)
+            winner = candidates[finalists[0]];
 
         const char *verbose = getenv("SHA256D_AUTOTUNE_VERBOSE");
         if (verbose != NULL && verbose[0] != '\0' && strcmp(verbose, "0") != 0) {
-            fprintf(stderr, "sha256d autotune (%u nonces/pass, best-of-2):\n", trial_nonces);
+            fprintf(stderr, "sha256d autotune stage 1 (%u nonces/pass, best-of-2):\n", s1_nonces);
             for (size_t i = 0; i < ncand; ++i) {
                 if (!valid[i]) {
                     fprintf(stderr, "  %-16s FAILED self-test\n",
                             crypto_variant_id_name(candidates[i]));
                 } else if (best_ns[i] < UINT64_MAX) {
-                    uint64_t khps = ((uint64_t)trial_nonces * UINT64_C(1000000)) / best_ns[i];
+                    uint64_t khps = ((uint64_t)s1_nonces * UINT64_C(1000000)) / best_ns[i];
                     fprintf(stderr, "  %-16s %u.%03u MH/s%s\n",
                             crypto_variant_id_name(candidates[i]),
                             (unsigned)(khps / 1000), (unsigned)(khps % 1000),
-                            candidates[i] == winner ? "  <-- selected" : "");
+                            picked[i] ? "  [finalist]" : "");
+                }
+            }
+            if (nfin > 0) {
+                fprintf(stderr, "sha256d autotune stage 2 runoff (%u nonces/pass, best-of-2):\n", s2_nonces);
+                for (size_t f = 0; f < nfin; ++f) {
+                    size_t i = finalists[f];
+                    if (s2_best_ns[f] < UINT64_MAX) {
+                        uint64_t khps = ((uint64_t)s2_nonces * UINT64_C(1000000)) / s2_best_ns[f];
+                        fprintf(stderr, "  %-16s %u.%03u MH/s%s\n",
+                                crypto_variant_id_name(candidates[i]),
+                                (unsigned)(khps / 1000), (unsigned)(khps % 1000),
+                                candidates[i] == winner ? "  <-- selected" : "");
+                    }
                 }
             }
         }
