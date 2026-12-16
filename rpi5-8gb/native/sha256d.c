@@ -12,11 +12,13 @@
 #endif
 #include <stdatomic.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #if defined(__linux__)
 #include <sched.h>
+#include <time.h>
 #include <unistd.h>
 #endif
 
@@ -671,11 +673,38 @@ struct scan_work {
 };
 
 #if defined(__aarch64__)
-static int selected_crypto_variant(void)
+#if !defined(__BYTE_ORDER__) || __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+#define SHA256D_CRYPTO_VAR_FALLBACK SHA256D_CRYPTO_VAR_3WAY_ASM_S36
+#else
+#define SHA256D_CRYPTO_VAR_FALLBACK SHA256D_CRYPTO_VAR_3WAY_EARLY
+#endif
+
+static int get_autotuned_crypto_variant(void);
+
+static const char *crypto_variant_id_name(int variant)
 {
-    const char *env = getenv("SHA256D_CRYPTO_VARIANT");
+    switch (variant) {
+    case SHA256D_CRYPTO_VAR_BASELINE: return "baseline";
+    case SHA256D_CRYPTO_VAR_2WAY: return "2way";
+    case SHA256D_CRYPTO_VAR_3WAY: return "3way";
+    case SHA256D_CRYPTO_VAR_4WAY: return "4way";
+    case SHA256D_CRYPTO_VAR_2WAY_EARLY: return "2way-early";
+    case SHA256D_CRYPTO_VAR_3WAY_EARLY: return "3way-early";
+    case SHA256D_CRYPTO_VAR_4WAY_EARLY: return "4way-early";
+    case SHA256D_CRYPTO_VAR_3WAY_ASM: return "3way-asm";
+    case SHA256D_CRYPTO_VAR_3WAY_ASM_R55: return "3way-asm-r55";
+    case SHA256D_CRYPTO_VAR_3WAY_ASM_S31: return "3way-asm-s31";
+    case SHA256D_CRYPTO_VAR_3WAY_ASM_S35: return "3way-asm-s35";
+    case SHA256D_CRYPTO_VAR_3WAY_ASM_S36: return "3way-asm-s36";
+    case SHA256D_CRYPTO_VAR_3WAY_ASM_S40: return "3way-asm-s40";
+    default: return crypto_variant_id_name(SHA256D_CRYPTO_VAR_FALLBACK);
+    }
+}
+
+static int parse_explicit_crypto_variant(const char *env)
+{
     if (env == NULL || env[0] == '\0' || strcmp(env, "auto") == 0 ||
-        strcmp(env, "default") == 0)
+        strcmp(env, "autotune") == 0 || strcmp(env, "default") == 0)
         return SHA256D_CRYPTO_VAR_DEFAULT;
     if (strcmp(env, "baseline") == 0 || strcmp(env, "legacy") == 0)
         return SHA256D_CRYPTO_VAR_BASELINE;
@@ -705,7 +734,26 @@ static int selected_crypto_variant(void)
         return SHA256D_CRYPTO_VAR_3WAY_ASM_S40;
     return SHA256D_CRYPTO_VAR_DEFAULT;
 }
+
+static int selected_crypto_variant(void)
+{
+    int explicit_var = parse_explicit_crypto_variant(getenv("SHA256D_CRYPTO_VARIANT"));
+    if (explicit_var != SHA256D_CRYPTO_VAR_DEFAULT)
+        return explicit_var;
+    return get_autotuned_crypto_variant();
+}
 #endif
+
+const char *sha256d_crypto_variant_name(void)
+{
+#if defined(__aarch64__)
+    if (!sha256d_impl_available(SHA256D_IMPL_ARMV8_CRYPTO))
+        return NULL;
+    return crypto_variant_id_name(selected_crypto_variant());
+#else
+    return NULL;
+#endif
+}
 
 static void init_scan(struct scan_work *work, const uint32_t midstate[8],
                       const uint8_t tail[16], const uint8_t target[32], int impl,
@@ -956,6 +1004,264 @@ static void pin_current_thread(int cpu)
     CPU_SET(cpu, &set);
     (void)sched_setaffinity(0, sizeof(set), &set);
 }
+#endif
+
+#if defined(__aarch64__)
+#if defined(__linux__)
+static uint64_t monotonic_ns(void)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+        return 0;
+    return (uint64_t)ts.tv_sec * UINT64_C(1000000000) + (uint64_t)ts.tv_nsec;
+}
+
+static bool selftest_crypto_variant(int variant)
+{
+    /* Bitcoin genesis block header (80 bytes) and raw SHA-256d digest. */
+    static const uint8_t genesis_header[80] = {
+        0x01, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x3b, 0xa3, 0xed, 0xfd, 0x7a, 0x7b, 0x12, 0xb2, 0x7a, 0xc7, 0x2c, 0x3e,
+        0x67, 0x76, 0x8f, 0x61, 0x7f, 0xc8, 0x1b, 0xc3, 0x88, 0x8a, 0x51, 0x32,
+        0x3a, 0x9f, 0xb8, 0xaa, 0x4b, 0x1e, 0x5e, 0x4a,
+        0x29, 0xab, 0x5f, 0x49, 0xff, 0xff, 0x00, 0x1d, 0x1d, 0xac, 0x2b, 0x7c,
+    };
+    static const uint8_t genesis_digest[32] = {
+        0x6f, 0xe2, 0x8c, 0x0a, 0xb6, 0xf1, 0xb3, 0x72,
+        0xc1, 0xa6, 0xa2, 0x46, 0xae, 0x63, 0xf7, 0x4f,
+        0x93, 0x1e, 0x83, 0x65, 0xe1, 0x5a, 0x08, 0x9c,
+        0x68, 0xd6, 0x19, 0x00, 0x00, 0x00, 0x00, 0x00,
+    };
+    const uint32_t genesis_nonce = UINT32_C(2083236893);
+
+    uint32_t midstate[8];
+    memcpy(midstate, sha256d_initial_state, sizeof(midstate));
+    compress_bytes(compress_scalar, midstate, genesis_header);
+
+    uint8_t target[32];
+    for (unsigned i = 0; i < 32; ++i)
+        target[i] = genesis_digest[31 - i];
+
+    struct scan_work work;
+    uint32_t found_nonce = UINT32_MAX;
+    uint8_t found_hash[32];
+
+    work.impl = SHA256D_IMPL_ARMV8_CRYPTO;
+    init_midstate_ctx(&work.ctx, midstate, genesis_header + 64, false);
+    work.target = target;
+    work.crypto_variant = variant;
+    work.compress = sha256d_compress_crypto;
+    work.abort_flag = NULL;
+    work.multi = false;
+    work.found_nonce = &found_nonce;
+    work.found_hash = found_hash;
+    work.hits = NULL;
+    work.max_hits = 0;
+    atomic_init(&work.hit_claim, 0);
+    atomic_init(&work.hit_stored, 0);
+
+    /* 1. Multi-group exact genesis hit (stride 1). */
+    atomic_init(&work.stop, false);
+    found_nonce = UINT32_MAX;
+    memset(found_hash, 0, sizeof(found_hash));
+    uint64_t done = scan_range(&work, genesis_nonce - 5, 12, 1);
+    if (done == 0 || done > 12 || found_nonce != genesis_nonce ||
+        memcmp(found_hash, genesis_digest, 32) != 0)
+        return false;
+
+    /* 2. Top-word false positive rejection (1 ULP below genesis target). */
+    --target[31];
+    atomic_init(&work.stop, false);
+    found_nonce = UINT32_MAX;
+    memset(found_hash, 0xa5, sizeof(found_hash));
+    done = scan_range(&work, genesis_nonce - 5, 12, 1);
+    ++target[31];
+    if (done != 12 || found_nonce != UINT32_MAX || found_hash[0] != 0xa5)
+        return false;
+
+    /* 3. Non-unit stride exact hit with odd tail (stride 3, count 5). */
+    atomic_init(&work.stop, false);
+    found_nonce = UINT32_MAX;
+    memset(found_hash, 0, sizeof(found_hash));
+    done = scan_range(&work, genesis_nonce - 6, 5, 3);
+    if (done == 0 || done > 5 || found_nonce != genesis_nonce ||
+        memcmp(found_hash, genesis_digest, 32) != 0)
+        return false;
+
+    return true;
+}
+
+static uint64_t bench_crypto_variant_ns(int variant, const uint32_t midstate[8],
+                                        const uint8_t tail[16], uint32_t count)
+{
+    static const uint8_t zero_target[32] = {0};
+    struct scan_work work;
+    uint32_t found_nonce = UINT32_MAX;
+    uint8_t found_hash[32];
+
+    work.impl = SHA256D_IMPL_ARMV8_CRYPTO;
+    init_midstate_ctx(&work.ctx, midstate, tail, false);
+    work.target = zero_target;
+    work.crypto_variant = variant;
+    work.compress = sha256d_compress_crypto;
+    atomic_init(&work.stop, false);
+    work.abort_flag = NULL;
+    work.multi = false;
+    work.found_nonce = &found_nonce;
+    work.found_hash = found_hash;
+    work.hits = NULL;
+    work.max_hits = 0;
+    atomic_init(&work.hit_claim, 0);
+    atomic_init(&work.hit_stored, 0);
+
+    uint64_t t0 = monotonic_ns();
+    uint64_t done = scan_range(&work, 0, count, 1);
+    uint64_t t1 = monotonic_ns();
+    if (done != count || found_nonce != UINT32_MAX || t0 == 0 || t1 <= t0)
+        return 0;
+    return t1 - t0;
+}
+
+static pthread_once_t g_crypto_autotune_once = PTHREAD_ONCE_INIT;
+static int g_crypto_autotune_var = SHA256D_CRYPTO_VAR_FALLBACK;
+
+static void run_crypto_autotune_once(void)
+{
+    if (!sha256d_impl_available(SHA256D_IMPL_ARMV8_CRYPTO))
+        return;
+
+    static const int candidates[] = {
+#if !defined(__BYTE_ORDER__) || __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+        SHA256D_CRYPTO_VAR_3WAY_ASM,
+        SHA256D_CRYPTO_VAR_3WAY_ASM_R55,
+        SHA256D_CRYPTO_VAR_3WAY_ASM_S31,
+        SHA256D_CRYPTO_VAR_3WAY_ASM_S35,
+        SHA256D_CRYPTO_VAR_3WAY_ASM_S36,
+        SHA256D_CRYPTO_VAR_3WAY_ASM_S40,
+#endif
+        SHA256D_CRYPTO_VAR_2WAY_EARLY,
+        SHA256D_CRYPTO_VAR_3WAY_EARLY,
+        SHA256D_CRYPTO_VAR_4WAY_EARLY,
+    };
+    const size_t ncand = sizeof(candidates) / sizeof(*candidates);
+    bool valid[sizeof(candidates) / sizeof(*candidates)];
+    uint64_t best_ns[sizeof(candidates) / sizeof(*candidates)];
+    int first_valid = -1;
+    int fallback_idx = -1;
+
+    for (size_t i = 0; i < ncand; ++i) {
+        valid[i] = selftest_crypto_variant(candidates[i]);
+        best_ns[i] = UINT64_MAX;
+        if (valid[i]) {
+            if (first_valid < 0)
+                first_valid = (int)i;
+            if (candidates[i] == SHA256D_CRYPTO_VAR_FALLBACK)
+                fallback_idx = (int)i;
+        }
+    }
+
+    if (first_valid < 0) {
+        g_crypto_autotune_var = selftest_crypto_variant(SHA256D_CRYPTO_VAR_BASELINE)
+                                    ? SHA256D_CRYPTO_VAR_BASELINE
+                                    : SHA256D_CRYPTO_VAR_FALLBACK;
+        return;
+    }
+
+    /* Pin briefly to CPU 0 during microbenchmarking to prevent core migration noise. */
+    cpu_set_t saved_mask;
+    int restore_mask = online_cpu_count() > 0 &&
+                       sched_getaffinity(0, sizeof(saved_mask), &saved_mask) == 0;
+    if (restore_mask)
+        pin_current_thread(0);
+
+    uint8_t header[80] = {1};
+    uint32_t midstate[8];
+    memcpy(midstate, sha256d_initial_state, sizeof(midstate));
+    compress_bytes(compress_scalar, midstate, header);
+    const uint8_t *tail = header + 64;
+
+    /* Warm up CPU clock governor and calibrate trial length (~8 ms per pass). */
+    uint32_t cal_nonces = 16384;
+    uint64_t cal_ns = bench_crypto_variant_ns(candidates[first_valid], midstate, tail, cal_nonces);
+    while (cal_ns > 0 && cal_ns < UINT64_C(2000000) && cal_nonces < 131072) {
+        cal_nonces *= 2;
+        cal_ns = bench_crypto_variant_ns(candidates[first_valid], midstate, tail, cal_nonces);
+    }
+
+    int winner = (fallback_idx >= 0) ? candidates[fallback_idx] : candidates[first_valid];
+    if (cal_ns > 0) {
+        uint64_t scaled = ((uint64_t)cal_nonces * UINT64_C(8000000)) / cal_ns;
+        if (scaled < 8196)
+            scaled = 8196;
+        if (scaled > 262140)
+            scaled = 262140;
+        uint32_t trial_nonces = (uint32_t)((scaled / 12) * 12);
+        if (trial_nonces < 8196)
+            trial_nonces = 8196;
+
+        /* Forward pass, then reverse pass to cancel any monotonic clock/thermal drift. */
+        for (size_t i = 0; i < ncand; ++i) {
+            if (!valid[i])
+                continue;
+            uint64_t dt = bench_crypto_variant_ns(candidates[i], midstate, tail, trial_nonces);
+            if (dt > 0 && dt < best_ns[i])
+                best_ns[i] = dt;
+        }
+        for (size_t rev = ncand; rev > 0; --rev) {
+            size_t i = rev - 1;
+            if (!valid[i])
+                continue;
+            uint64_t dt = bench_crypto_variant_ns(candidates[i], midstate, tail, trial_nonces);
+            if (dt > 0 && dt < best_ns[i])
+                best_ns[i] = dt;
+        }
+
+        uint64_t min_ns = UINT64_MAX;
+        for (size_t i = 0; i < ncand; ++i) {
+            if (valid[i] && best_ns[i] < min_ns) {
+                min_ns = best_ns[i];
+                winner = candidates[i];
+            }
+        }
+
+        const char *verbose = getenv("SHA256D_AUTOTUNE_VERBOSE");
+        if (verbose != NULL && verbose[0] != '\0' && strcmp(verbose, "0") != 0) {
+            fprintf(stderr, "sha256d autotune (%u nonces/pass, best-of-2):\n", trial_nonces);
+            for (size_t i = 0; i < ncand; ++i) {
+                if (!valid[i]) {
+                    fprintf(stderr, "  %-16s FAILED self-test\n",
+                            crypto_variant_id_name(candidates[i]));
+                } else if (best_ns[i] < UINT64_MAX) {
+                    uint64_t khps = ((uint64_t)trial_nonces * UINT64_C(1000000)) / best_ns[i];
+                    fprintf(stderr, "  %-16s %u.%03u MH/s%s\n",
+                            crypto_variant_id_name(candidates[i]),
+                            (unsigned)(khps / 1000), (unsigned)(khps % 1000),
+                            candidates[i] == winner ? "  <-- selected" : "");
+                }
+            }
+        }
+    }
+
+    if (restore_mask)
+        (void)sched_setaffinity(0, sizeof(saved_mask), &saved_mask);
+
+    g_crypto_autotune_var = winner;
+}
+
+static int get_autotuned_crypto_variant(void)
+{
+    pthread_once(&g_crypto_autotune_once, run_crypto_autotune_once);
+    return g_crypto_autotune_var;
+}
+#else
+static int get_autotuned_crypto_variant(void)
+{
+    return SHA256D_CRYPTO_VAR_FALLBACK;
+}
+#endif
 #endif
 
 #if defined(_WIN32)

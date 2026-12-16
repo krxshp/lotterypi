@@ -26,6 +26,9 @@ enum {
 int sha256d_best_impl(void);
 int sha256d_impl_available(int impl);
 const char *sha256d_impl_name(int impl);
+/* Active ARMv8 SHA2 crypto variant name (runs one-time calibrated auto-tune
+ * when SHA256D_CRYPTO_VARIANT is unset/auto), or NULL if SHA2 is unavailable. */
+const char *sha256d_crypto_variant_name(void);
 
 /* General-purpose SHA-256d. sha256d_hash uses the best impl. */
 void sha256d_hash(const uint8_t *data, size_t len, uint8_t out[32]);

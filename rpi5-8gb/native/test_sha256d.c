@@ -1036,6 +1036,9 @@ int main(void)
     int best = has_crypto ? SHA256D_IMPL_ARMV8_CRYPTO :
                has_neon ? SHA256D_IMPL_NEON_HYBRID : SHA256D_IMPL_SCALAR;
     require(sha256d_best_impl() == best, best, "runtime implementation selection");
+    if (!has_crypto)
+        require(sha256d_crypto_variant_name() == NULL, best,
+                "crypto variant name is NULL when SHA2 unavailable");
 
     uint8_t header[80], alt_header[80], blk125552[80], expected[32], blk125552_exp[32], actual[32];
     decode_hex(genesis_header, header, sizeof(header));
@@ -1071,11 +1074,27 @@ int main(void)
             char saved_copy[64] = {0};
             if (saved_env != NULL)
                 snprintf(saved_copy, sizeof(saved_copy), "%s", saved_env);
+
+            set_env_var("SHA256D_CRYPTO_VARIANT", NULL);
+            const char *auto_var = sha256d_crypto_variant_name();
+            require(auto_var != NULL && auto_var[0] != '\0', impl,
+                    "autotune selects a valid crypto variant");
+            require(strcmp(sha256d_crypto_variant_name(), auto_var) == 0, impl,
+                    "autotune caches selected crypto variant");
+            run_impl_suite(impl, header, expected, alt_header, blk125552, blk125552_exp);
+            printf("crypto[auto -> %s]: passed\n", auto_var);
+
             for (size_t vi = 0; vi < sizeof(variants) / sizeof(*variants); ++vi) {
                 set_env_var("SHA256D_CRYPTO_VARIANT", variants[vi]);
+                const char *active = sha256d_crypto_variant_name();
+                require(active != NULL && strcmp(active, variants[vi]) == 0, impl,
+                        "SHA256D_CRYPTO_VARIANT override selects requested kernel");
                 run_impl_suite(impl, header, expected, alt_header, blk125552, blk125552_exp);
                 printf("crypto[%s]: passed\n", variants[vi]);
             }
+            set_env_var("SHA256D_CRYPTO_VARIANT", "auto");
+            require(strcmp(sha256d_crypto_variant_name(), auto_var) == 0, impl,
+                    "auto returns cached autotuned crypto variant");
             set_env_var("SHA256D_CRYPTO_VARIANT", saved_env != NULL ? saved_copy : NULL);
         }
 #endif

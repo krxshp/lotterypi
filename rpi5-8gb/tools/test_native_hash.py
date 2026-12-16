@@ -235,6 +235,19 @@ class HashScanTests(unittest.TestCase):
         # Aborted micro-batch does not disturb calibrated batch size.
         self.assertEqual(sizer.observe(100, 0.001, aborted=True), updated)
 
+        # Simulated Pi 5 crypto rate (75 MH/s) with a small initial batch (< 5 ms elapsed)
+        # must still scale up cleanly instead of stalling at initial_batch_size.
+        pi5_sizer = BatchSizer(target_seconds=2.0, min_seconds=0.5, max_seconds=4.0,
+                               initial_batch_size=262_144, align=288)
+        pi5_updated = pi5_sizer.observe(262_144, 262_144 / 75_000_000.0)
+        self.assertGreaterEqual(pi5_updated, 140_000_000)
+        self.assertLessEqual(pi5_updated, 160_000_000)
+        self.assertEqual(pi5_updated % 288, 0)
+
+        # Ultra-fast sub-0.5 ms batch steps up instead of stalling.
+        tiny_sizer = BatchSizer(initial_batch_size=65_536, align=288)
+        self.assertGreater(tiny_sizer.observe(65_536, 0.0001), 65_536)
+
         fixed = BatchSizer(fixed_batch_size=123_456)
         self.assertEqual(fixed.batch_size(), 123_456)
         self.assertEqual(fixed.observe(123_456, 0.01), 123_456)
@@ -265,6 +278,19 @@ class HashScanTests(unittest.TestCase):
             fake.resolve_impl("crypto")
         with self.assertRaises(ValueError):
             fake.resolve_impl("bogus-backend")
+
+    def test_crypto_variant_name_optional_symbol(self):
+        fake_without = NativeHasher.__new__(NativeHasher)
+        fake_without._library = object()
+        self.assertIsNone(fake_without.crypto_variant_name())
+
+        class _LibWithVariant:
+            def sha256d_crypto_variant_name(self):
+                return b"3way-asm-s36"
+
+        fake_with = NativeHasher.__new__(NativeHasher)
+        fake_with._library = _LibWithVariant()
+        self.assertEqual(fake_with.crypto_variant_name(), "3way-asm-s36")
 
     def test_native_scan_threaded_multi_when_available(self):
         try:

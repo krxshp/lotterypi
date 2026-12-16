@@ -11,6 +11,14 @@ ExecStart=/usr/bin/python3 -m lottery_miner.miner
 Environment=LOTTERY_STATUS_HOST=0.0.0.0
 Environment=LOTTERY_STATUS_PORT=8765
 Environment=PYTHONDONTWRITEBYTECODE=1
+# Optional runtime kernel override (default: calibrated startup auto-tune).
+# Environment=SHA256D_CRYPTO_VARIANT=3way-asm-s36
+# Optional scheduling hints for throughput-oriented CPU work (leave commented
+# unless tested; avoid real-time policies that can starve SSH or watchdogs).
+# CPUSchedulingPolicy=batch
+# Nice=0
+# For steady Pi 5 clocks, set the CPU frequency governor to performance at the
+# OS level (e.g. cpufreq-set -g performance or /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor).
 Restart=on-failure
 RestartSec=10
 TimeoutStopSec=20

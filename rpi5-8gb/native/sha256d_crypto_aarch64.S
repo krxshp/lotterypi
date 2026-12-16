@@ -4,7 +4,7 @@
 	.text
 	.hidden sha256d_c3_r60_chunk_aarch64
 	.globl sha256d_c3_r60_chunk_aarch64
-	.p2align 5
+	.p2align 6
 	.type sha256d_c3_r60_chunk_aarch64, %function
 sha256d_c3_r60_chunk_aarch64:
 	.cfi_startproc
@@ -47,7 +47,7 @@ sha256d_c3_r60_chunk_aarch64:
 	stp xzr, xzr, [sp, #160]
 	stp xzr, xzr, [sp, #176]
 	mov w7, wzr
-	.p2align 4
+	.p2align 6
 .Lsha256d_c3_r60_chunk_aarch64_loop:
 	ldp q0, q1, [x0]
 	ldp q18, q19, [x6, #256]
@@ -907,7 +907,7 @@ sha256d_c3_r60_chunk_aarch64:
 	.text
 	.hidden sha256d_c3_r55_chunk_aarch64
 	.globl sha256d_c3_r55_chunk_aarch64
-	.p2align 5
+	.p2align 6
 	.type sha256d_c3_r55_chunk_aarch64, %function
 sha256d_c3_r55_chunk_aarch64:
 	.cfi_startproc
@@ -956,7 +956,7 @@ sha256d_c3_r55_chunk_aarch64:
 	stp xzr, xzr, [sp, #256]
 	stp xzr, xzr, [sp, #272]
 	mov w7, wzr
-	.p2align 4
+	.p2align 6
 .Lsha256d_c3_r55_chunk_aarch64_loop:
 	ldp q0, q1, [x0]
 	ldp q18, q19, [x6, #256]
@@ -2331,7 +2331,7 @@ sha256d_c3_r55_chunk_aarch64:
 	.text
 	.hidden sha256d_c3_s31_r60_chunk_aarch64
 	.globl sha256d_c3_s31_r60_chunk_aarch64
-	.p2align 5
+	.p2align 6
 	.type sha256d_c3_s31_r60_chunk_aarch64, %function
 sha256d_c3_s31_r60_chunk_aarch64:
 	.cfi_startproc
@@ -2592,7 +2592,7 @@ sha256d_c3_s31_r60_chunk_aarch64:
 	add w15, w15, w27
 	stp w14, w15, [x29, #184]
 	mov w7, w3
-	.p2align 4
+	.p2align 6
 .Lsha256d_c3_s31_r60_chunk_aarch64_loop:
 	ldp q0, q1, [sp, #192]
 	ldp q6, q7, [sp, #288]
@@ -3601,7 +3601,7 @@ sha256d_c3_s31_r60_chunk_aarch64:
 	.text
 	.hidden sha256d_c3_s35_r60_chunk_aarch64
 	.globl sha256d_c3_s35_r60_chunk_aarch64
-	.p2align 5
+	.p2align 6
 	.type sha256d_c3_s35_r60_chunk_aarch64, %function
 sha256d_c3_s35_r60_chunk_aarch64:
 	.cfi_startproc
@@ -3964,7 +3964,7 @@ sha256d_c3_s35_r60_chunk_aarch64:
 	add w12, w12, w30
 	stp w8, w12, [x29, #216]
 	mov w7, w3
-	.p2align 4
+	.p2align 6
 .Lsha256d_c3_s35_r60_chunk_aarch64_loop:
 	ldp q0, q1, [sp, #192]
 	ldp q6, q7, [sp, #304]
@@ -5072,7 +5072,7 @@ sha256d_c3_s35_r60_chunk_aarch64:
 	.text
 	.hidden sha256d_c3_s36_r60_chunk_aarch64
 	.globl sha256d_c3_s36_r60_chunk_aarch64
-	.p2align 5
+	.p2align 6
 	.type sha256d_c3_s36_r60_chunk_aarch64, %function
 sha256d_c3_s36_r60_chunk_aarch64:
 	.cfi_startproc
@@ -5489,7 +5489,7 @@ sha256d_c3_s36_r60_chunk_aarch64:
 	add w12, w12, w30
 	stp w8, w12, [x29, #232]
 	mov w7, w3
-	.p2align 4
+	.p2align 6
 .Lsha256d_c3_s36_r60_chunk_aarch64_loop:
 	ldp q0, q1, [sp, #192]
 	ldp q6, q7, [sp, #320]
@@ -6651,7 +6651,7 @@ sha256d_c3_s36_r60_chunk_aarch64:
 	.text
 	.hidden sha256d_c3_s40_r60_chunk_aarch64
 	.globl sha256d_c3_s40_r60_chunk_aarch64
-	.p2align 5
+	.p2align 6
 	.type sha256d_c3_s40_r60_chunk_aarch64, %function
 sha256d_c3_s40_r60_chunk_aarch64:
 	.cfi_startproc
@@ -7122,7 +7122,7 @@ sha256d_c3_s40_r60_chunk_aarch64:
 	add w12, w12, w30
 	stp w8, w12, [x29, #200]
 	mov w7, w3
-	.p2align 4
+	.p2align 6
 .Lsha256d_c3_s40_r60_chunk_aarch64_loop:
 	ldp q0, q1, [sp, #192]
 	ldp q6, q7, [sp, #336]

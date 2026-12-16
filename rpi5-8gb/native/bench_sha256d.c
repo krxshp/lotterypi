@@ -206,8 +206,14 @@ int main(int argc, char **argv)
         note = " [non-Pi host rates]";
 
     int best = sha256d_best_impl();
-    printf("SHA-256d midstate nonce scan (%s)%s, default backend: %s\n",
-           env, note, sha256d_impl_name(best));
+    const char *active_var = sha256d_crypto_variant_name();
+    if (active_var != NULL) {
+        printf("SHA-256d midstate nonce scan (%s)%s, default backend: %s (variant: %s)\n",
+               env, note, sha256d_impl_name(best), active_var);
+    } else {
+        printf("SHA-256d midstate nonce scan (%s)%s, default backend: %s\n",
+               env, note, sha256d_impl_name(best));
+    }
 
     for (int impl = SHA256D_IMPL_SCALAR; impl <= SHA256D_IMPL_NEON_HYBRID; ++impl) {
         if (!sha256d_impl_available(impl)) {
@@ -230,7 +236,19 @@ int main(int argc, char **argv)
         const size_t nvars = sizeof(variants) / sizeof(*variants);
         double rate1[13] = {0}, rate4[13] = {0};
 
+        const char *saved_env = getenv("SHA256D_CRYPTO_VARIANT");
+        char saved_copy[64] = {0};
+        if (saved_env != NULL)
+            snprintf(saved_copy, sizeof(saved_copy), "%s", saved_env);
+
+        unsetenv("SHA256D_CRYPTO_VARIANT");
+        const char *autotuned = sha256d_crypto_variant_name();
+        if (autotuned == NULL)
+            autotuned = "unknown";
+
+        printf("\nAuto-tuner selected crypto variant: %s\n", autotuned);
         printf("\nARMv8 SHA2 crypto variants (%s)%s:\n", env, note);
+        size_t best1 = 0, best4 = 0;
         for (size_t i = 0; i < nvars; ++i) {
             char label[32];
             snprintf(label, sizeof(label), "crypto[%s]", variants[i]);
@@ -239,18 +257,32 @@ int main(int argc, char **argv)
             rate4[i] = bench_rate(SHA256D_IMPL_ARMV8_CRYPTO, 4, count, midstate, tail, label);
             if (rate1[i] <= 0.0 || rate4[i] <= 0.0)
                 return EXIT_FAILURE;
+            if (rate1[i] > rate1[best1])
+                best1 = i;
+            if (rate4[i] > rate4[best4])
+                best4 = i;
         }
-        unsetenv("SHA256D_CRYPTO_VARIANT");
+        if (saved_env != NULL)
+            setenv("SHA256D_CRYPTO_VARIANT", saved_copy, 1);
+        else
+            unsetenv("SHA256D_CRYPTO_VARIANT");
 
         printf("\nSummary vs baseline%s:\n", note);
-        printf("%-20s %10s %9s %10s %9s\n",
-               "Variant", "1T MH/s", "1T vs base", "4T MH/s", "4T vs base");
+        printf("%-20s %10s %10s %10s %10s  %s\n",
+               "Variant", "1T MH/s", "1T vs base", "4T MH/s", "4T vs base", "Note");
         for (size_t i = 0; i < nvars; ++i) {
-            printf("%-20s %10.3f %8.2fx %10.3f %8.2fx\n",
+            const char *tag = (strcmp(variants[i], autotuned) == 0) ? "auto-tuned" : "";
+            printf("%-20s %10.3f %9.2fx %10.3f %9.2fx  %s\n",
                    variants[i],
                    rate1[i] * 1e-6, rate1[i] / rate1[0],
-                   rate4[i] * 1e-6, rate4[i] / rate4[0]);
+                   rate4[i] * 1e-6, rate4[i] / rate4[0],
+                   tag);
         }
+        printf("\nAuto-tuner picked:    %s\n", autotuned);
+        printf("Fastest variant (1T): %s (%.3f MH/s, %.2fx vs baseline)\n",
+               variants[best1], rate1[best1] * 1e-6, rate1[best1] / rate1[0]);
+        printf("Fastest variant (4T): %s (%.3f MH/s, %.2fx vs baseline)\n",
+               variants[best4], rate4[best4] * 1e-6, rate4[best4] / rate4[0]);
     }
 #else
     (void)show_variants;

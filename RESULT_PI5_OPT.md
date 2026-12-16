@@ -283,3 +283,64 @@ Measured with `bench_sha256d --variants 1048576` under `qemu-system-aarch64 -M v
 2. **Pre-adding `K[16..19]` into `P1_BUF` in scalar**: Rejected because raw `W[18]`/`W[19]` remain live in GPRs for `W[20..35]`, so adding `K[18..19]` in scalar costs more instructions than a single `V1` `add vWKA.4s, vW0.4s, vKA.4s`.
 3. **Combining `s31` + `r55` (92 `V0` ops/nonce)**: Rejected because `r55` costs ~28 instructions per saved `V0` op (~366 insns / 92 cycles = 3.98 IPC), whereas `3way-asm-s36` achieves the same 92 `V0` ops/nonce floor at only 333.3 insns/nonce (**3.62 IPC**).
 4. **Offloading Pass 2 `W[20..23]` `SHA256SU0` to scalar**: Rejected because it lies on the tight Pass 1 -> Pass 2 critical path (12 cycles) and requires extracting/reinserting 4 lanes across the vector/GPR boundary.
+
+---
+
+## Campaign 2 — Round 1 (starting from `e7efc53`)
+
+### Motivation & Root-Cause Findings
+1. **Unmeasured hardware ranking across the Cortex-A76 Pareto frontier**: Static `V0` op counting alone cannot guarantee which kernel wins on real Raspberry Pi 5 silicon under Debian 13 GCC (`3way-asm` at 98 `V0` ops / 2.38 IPC vs `s31`/`s35`/`s36`/`s40` at 95–91 `V0` ops / 2.97–3.86 IPC vs `r55` vs C intrinsics `2way-early`/`3way-early`/`4way-early`), and QEMU TCG does not model Cortex-A76 out-of-order pipes.
+2. **Real Pi 5 `BatchSizer` stall in `rpi5-8gb/lottery_miner/workers.py`**: `BatchSizer` initialized batches at `262,144` nonces, capped `max_batch_size` at `64,000,000`, and ignored any measurement with `elapsed < 0.005` s. On a real Pi 5 hashing at 65.5–80+ MH/s, `262,144` nonces finishes in **3.3–4.0 ms (< 5 ms)**, causing `BatchSizer.observe()` to silently drop every observation and stay permanently stuck at `262,144` nonces (~250–300 full C/pthread spawn-pin-join + Python callback round-trips per second instead of 0.5/s).
+3. **Cache-line alignment and chunk amortization**: `struct sha256d_crypto_prep` (128 B) and `struct sha256d_midstate_ctx` were 16-byte aligned rather than 64-byte cache-line aligned, hot assembly loops used `.p2align 4` instead of `.p2align 6`, and `SHA256D_CRYPTO_CHUNK_NONCES = 4096` polled atomics and ran software-pipeline epilogues every ~0.2 ms per core.
+
+### Changes Implemented
+1. **Deterministic-safe runtime crypto auto-tuner (`rpi5-8gb/native/sha256d.c`, `rpi5-8gb/native/sha256d.h`)**:
+   - Added one-time, thread-safe (`pthread_once`) calibrated startup auto-tuning across the 9 top ARMv8 SHA2 candidates (`3way-asm`, `3way-asm-r55`, `3way-asm-s31`, `3way-asm-s35`, `3way-asm-s36`, `3way-asm-s40`, `2way-early`, `3way-early`, `4way-early`) using pure 64-bit integer `CLOCK_MONOTONIC` nanoseconds (respecting `-mgeneral-regs-only` on `sha256d.o`).
+   - Runs a Bitcoin genesis self-test on every candidate before acceptance (multi-group stride-1 exact hit, 1-ULP top-word false-positive rejection, and stride-3 odd-tail exact hit); disqualified kernels are skipped, with `3way-asm-s36` and `baseline` as fallbacks.
+   - Warms up the CPU frequency governor, calibrates `trial_nonces` (~8 ms/pass, multiple of 12, clamped to `[8196, 262140]`), runs symmetric forward + reverse passes (~145 ms total) pinned briefly to CPU 0 (restoring affinity afterward), takes the best-of-2 elapsed time per candidate, and caches the winner in-process.
+   - `SHA256D_CRYPTO_VARIANT` always overrides auto-tune immediately (without running the microbenchmark when an explicit variant is requested); `auto`/`autotune`/`default`/unset selects the cached auto-tuned kernel; `SHA256D_AUTOTUNE_VERBOSE=1` prints per-candidate rates to `stderr`.
+   - Added backwards-compatible query symbol `sha256d_crypto_variant_name()` to `sha256d.h` (all existing prototypes untouched) and wired optional reporting into `lottery_miner/native_hash.py`, `lottery_miner/pool_miner.py`, and `lottery_miner/workers.py`.
+2. **Fixed Pi 5 `BatchSizer` stall (`rpi5-8gb/lottery_miner/workers.py`, `rpi5-8gb/tools/test_native_hash.py`)**:
+   - Raised `initial_batch_size` from `262,144` to `1,048,576` (~15 ms on Pi 5) and `max_batch_size` from `64,000,000` to `512,000,000` (so 2.0 s batches reach ~150M+ nonces at 75+ MH/s instead of clamping at 64M).
+   - Lowered the reliable elapsed floor from `5 ms` to `0.5 ms` and added a 4x step-up path for sub-0.5 ms batches so fast CPUs can never stall.
+   - Added unit tests covering Pi 5 75 MH/s calibration from a 262K batch, sub-0.5 ms step-up, and `NativeHasher.crypto_variant_name()`.
+3. **Memory/loop alignment, chunk sizing, and service docs**:
+   - Aligned `struct sha256d_crypto_prep` and `struct sha256d_midstate_ctx` to 64 bytes (`_Alignas(64)`).
+   - Aligned all assembly crypto functions and hot inner loops in `gen_crypto_aarch64_asm.py` -> `sha256d_crypto_aarch64.S` to 64 bytes (`.p2align 6`).
+   - Increased `SHA256D_CRYPTO_CHUNK_NONCES` from `4096` to `16384` (~0.8–0.9 ms per core on Pi 5, 4x less chunk epilogue / atomic poll overhead while preserving sub-millisecond abort latency).
+   - Added documented optional comments for `SHA256D_CRYPTO_VARIANT`, `CPUSchedulingPolicy=batch`, and `performance` CPU governor in `rpi5-8gb/systemd/lottery-miner-pi5.service` without forcing risky settings.
+4. **Upgraded Pi 5 benchmark & tests (`bench_sha256d.c`, `test_sha256d.c`, `scripts/bench-pi5.sh`)**:
+   - `bench_sha256d --variants` now reports what the auto-tuner selected, marks it in the summary table vs `baseline`, and prints explicit `Auto-tuner picked`, `Fastest variant (1T)`, and `Fastest variant (4T)` lines.
+   - `scripts/bench-pi5.sh` prints the active CPU governor and runs `SHA256D_AUTOTUNE_VERBOSE=1 bench_sha256d --variants`.
+   - `test_sha256d.c` verifies auto-tune selection, in-process caching, explicit env-var overrides across all 13 variants, and `NULL` return when `HWCAP_SHA2` is masked.
+
+### Correctness Verification
+- **AArch64 QEMU (`cortex-a76`, SHA2 enabled)**: `PI5_TEST_STATUS crypto=0 fallback=0 bench=0` — `scalar`, `NEON`, `NEON+scalar`, and `crypto` (auto-tuned default plus all 13 explicit variants: `baseline`, `2way`, `3way`, `4way`, `2way-early`, `3way-early`, `4way-early`, `3way-asm`, `3way-asm-r55`, `3way-asm-s31`, `3way-asm-s35`, `3way-asm-s36`, `3way-asm-s40`) all passed genesis, block 125552, chunk boundaries (`16384`), wraparound, odd tails, threaded multi-hit + concurrent abort, and 32-trial randomized differential vs scalar.
+- **AArch64 QEMU (`HWCAP_SHA2` masked via `--wrap=getauxval`)**: `crypto` cleanly skipped (`SHA2 unavailable`), `sha256d_crypto_variant_name()` returned `NULL`, runtime dispatch selected `NEON+scalar`, and `scalar`, `NEON`, `NEON+scalar` all passed.
+- **AArch64 `aarch64-linux-gnu` shared library (`libsha256d.so`)**: built cleanly with `-Wall -Wextra` and zero warnings.
+- **Windows native scalar + Python suite**: `test_sha256d.exe` (`scalar: passed`, zero warnings) and `python -m unittest tools.test_vectors tools.test_stratum tools.test_native_hash tools.test_display` passed (`49/49`, 5 skips for unavailable local `.so`).
+- **Script syntax check**: `bash -n rpi5-8gb/scripts/bench-pi5.sh` passed.
+
+### Emulated Relative Signals (QEMU TCG — emulated, not real Pi 5 numbers)
+Measured with `bench_sha256d --variants 1048576` under `qemu-system-aarch64 -M virt -cpu cortex-a76 -smp 4` (1,048,576 nonces per run). Because QEMU TCG executes instructions serially without modeling Cortex-A76 out-of-order issue, dual ASIMD pipes, or 4-cycle `SHA256H` latency, these figures are **emulated, not real Pi 5 numbers**:
+
+| Variant | 1T (emulated MH/s) | 1T vs baseline (emulated) | 4T (emulated MH/s) | 4T vs baseline (emulated) | Note |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `baseline` | 1.126 | 1.00x | 3.668 | 1.00x | |
+| `2way` | 1.079 | 0.96x | 3.758 | 1.02x | |
+| `3way` | 1.145 | 1.02x | 4.274 | 1.17x | |
+| `4way` | 1.264 | 1.12x | 4.235 | 1.15x | |
+| `2way-early` | 1.328 | 1.18x | 4.465 | 1.22x | |
+| `3way-early` | 1.306 | 1.16x | 4.401 | 1.20x | |
+| `4way-early` | 1.269 | 1.13x | 4.369 | 1.19x | |
+| `3way-asm` | **1.429** | **1.27x** | **4.849** | **1.32x** | auto-tuned |
+| `3way-asm-r55` | 1.366 | 1.21x | 4.627 | 1.26x | |
+| `3way-asm-s31` | 1.356 | 1.20x | 4.439 | 1.21x | |
+| `3way-asm-s35` | 1.404 | 1.25x | 4.522 | 1.23x | |
+| `3way-asm-s36` | 1.364 | 1.21x | 3.982 | 1.09x | |
+| `3way-asm-s40` | 1.015 | 0.90x | 3.369 | 0.92x | |
+
+### Honest Risk Notes
+- **Emulated vs real hardware**: In QEMU TCG, `3way-asm` measured fastest (and the auto-tuner accurately picked `3way-asm` in the 1M benchmark run), whereas on real Cortex-A76 silicon with dual LSU pipes and 4-wide out-of-order issue, the `s31`/`s35`/`s36`/`s40` kernels have a lower `V0` cycle floor (91–95 vs 98 cycles/nonce). Real Pi 5 measurement via `sudo bash scripts/bench-pi5.sh` is required to confirm which kernel wins on silicon.
+- **Auto-tuner noise under transient load**: If the Pi 5 is heavily loaded by another process during the ~145 ms startup probe, best-of-2 8 ms passes could still mis-rank two kernels that are within ~1–2% of each other. Users who want a fixed choice after running `scripts/bench-pi5.sh` can pin `SHA256D_CRYPTO_VARIANT=<variant>` in the systemd unit.
+- **1-thread probe vs 4-thread steady state**: The auto-tuner benchmarks on 1 pinned core to avoid thread-spawn noise; because all kernels fit inside private 64 KiB L1I/L1D caches and Pi 5 scales linearly (4.00x) across 4 cores, 1T ranking is expected to match 4T ranking, though 4-core thermal/frequency throttling could narrow margins slightly.

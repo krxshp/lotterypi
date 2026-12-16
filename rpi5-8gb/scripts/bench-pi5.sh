@@ -51,6 +51,9 @@ uname -m
 if [[ -r /proc/meminfo ]]; then
     awk '/^MemTotal:/ { print }' /proc/meminfo
 fi
+if [[ -r /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor ]]; then
+    printf 'CPU governor: %s\n' "$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor)"
+fi
 
 firmware_status() {
     if command -v vcgencmd >/dev/null 2>&1; then
@@ -64,7 +67,7 @@ printf '\nBefore benchmark\n'
 firmware_status
 
 printf '\nRunning Pi 5 SHA-256d benchmark (%s nonces per run)...\n' "$count"
-"$root/native/bench_sha256d" --variants "$count"
+SHA256D_AUTOTUNE_VERBOSE=1 "$root/native/bench_sha256d" --variants "$count"
 
 printf '\nAfter benchmark\n'
 firmware_status

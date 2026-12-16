@@ -21,6 +21,7 @@ from lottery_miner.config import (
 )
 from lottery_miner.messages import LOG_JACKPOT
 from lottery_miner.native_hash import (
+    IMPL_ARMV8_CRYPTO,
     MAX_NONCE,
     NativeHashUnavailable,
     NativeHasher,
@@ -90,9 +91,9 @@ class BatchSizer:
         min_seconds: float = POOL_BATCH_MIN_SECONDS,
         max_seconds: float = POOL_BATCH_MAX_SECONDS,
         fixed_batch_size: int = 0,
-        initial_batch_size: int = 262_144,
+        initial_batch_size: int = 1_048_576,
         min_batch_size: int = 65_536,
-        max_batch_size: int = 64_000_000,
+        max_batch_size: int = 512_000_000,
         align: int = 288,
     ) -> None:
         self.min_seconds = max(0.05, float(min_seconds))
@@ -127,8 +128,12 @@ class BatchSizer:
 
     def observe(self, hashed: int, elapsed: float, *, aborted: bool = False) -> int:
         """Update batch size from a completed batch's measured rate."""
-        if self.fixed_batch_size > 0 or aborted or hashed <= 0 or elapsed < 0.005:
+        if self.fixed_batch_size > 0 or aborted or hashed <= 0 or elapsed <= 0.0:
             return self.batch_size()
+        if elapsed < 0.0005:
+            # Completed faster than 0.5 ms; step up batch size instead of stalling.
+            self._current = self._clamp_align(max(self._current * 4, self._current + self.align))
+            return self._current
         rate = hashed / elapsed
         if self._measured_rate is None:
             self._measured_rate = rate
@@ -201,7 +206,9 @@ def _load_worker_hasher(worker_id: int) -> NativeHasher | None:
     except NativeHashUnavailable as exc:
         print(f"[core {worker_id}] hasher=python (hashlib): {exc}", flush=True)
         return None
-    print(f"[core {worker_id}] hasher=native ({hasher.best_impl_name})", flush=True)
+    variant = hasher.crypto_variant_name() if hasher.best_impl == IMPL_ARMV8_CRYPTO else None
+    label = f"{hasher.best_impl_name}/{variant}" if variant else hasher.best_impl_name
+    print(f"[core {worker_id}] hasher=native ({label})", flush=True)
     return hasher
 
 

@@ -48,6 +48,9 @@ class NativeHasher:
             library.sha256d_impl_available.restype = ct.c_int
         library.sha256d_impl_name.argtypes = [ct.c_int]
         library.sha256d_impl_name.restype = ct.c_char_p
+        if hasattr(library, "sha256d_crypto_variant_name"):
+            library.sha256d_crypto_variant_name.argtypes = []
+            library.sha256d_crypto_variant_name.restype = ct.c_char_p
         library.sha256d_hash.argtypes = [ct.c_char_p, ct.c_size_t, _BYTES_OUT]
         library.sha256d_hash.restype = None
         if hasattr(library, "sha256d_hash_impl"):
@@ -84,6 +87,13 @@ class NativeHasher:
     def impl_name(self, impl: int) -> str:
         name = self._library.sha256d_impl_name(impl)
         return name.decode("ascii") if name else f"impl-{impl}"
+
+    def crypto_variant_name(self) -> str | None:
+        """Return the active ARMv8 SHA2 crypto variant name, or None if unavailable."""
+        if not hasattr(self._library, "sha256d_crypto_variant_name"):
+            return None
+        name = self._library.sha256d_crypto_variant_name()
+        return name.decode("ascii") if name else None
 
     def available_impls(self) -> list[int]:
         """Return runtime-available implementation IDs (e.g. [0], [0, 1, 3], or [0, 1, 2, 3])."""

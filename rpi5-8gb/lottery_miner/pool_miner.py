@@ -30,7 +30,12 @@ from lottery_miner.config import (
     WORKER_COUNT,
 )
 from lottery_miner.display import OledDisplay, read_oled_status
-from lottery_miner.native_hash import NativeHashUnavailable, NativeHasher, load_native_hasher
+from lottery_miner.native_hash import (
+    IMPL_ARMV8_CRYPTO,
+    NativeHashUnavailable,
+    NativeHasher,
+    load_native_hasher,
+)
 from lottery_miner.network import fetch_network_hashrate
 from lottery_miner.workers import (
     BatchSizer,
@@ -221,7 +226,9 @@ class PoolMiner:
 
         hasher, impl = self._try_load_native_hasher()
         if hasher is not None and impl is not None:
-            self._hasher_backend_name = f"native ({hasher.impl_name(impl)}, {DEFAULT_WORKERS} threads)"
+            variant = hasher.crypto_variant_name() if impl == IMPL_ARMV8_CRYPTO else None
+            impl_label = f"{hasher.impl_name(impl)}/{variant}" if variant else hasher.impl_name(impl)
+            self._hasher_backend_name = f"native ({impl_label}, {DEFAULT_WORKERS} threads)"
             print(f"[pool] hasher={self._hasher_backend_name}", flush=True)
             self._job_channel = PoolJobChannel(self._stratum.get_job_snapshot())
             self._share_queue = ThreadQueue()

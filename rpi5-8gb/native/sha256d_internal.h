@@ -19,7 +19,7 @@
 #define SHA256D_NEON_WIDE_LANES 4
 #define SHA256D_NEON_HYBRID_LANES 13
 #define SHA256D_NEON_HYBRID_BATCH_GROUPS 32
-#define SHA256D_CRYPTO_CHUNK_NONCES 4096
+#define SHA256D_CRYPTO_CHUNK_NONCES 16384
 
 enum {
     SHA256D_CRYPTO_VAR_DEFAULT = 0,
@@ -56,7 +56,7 @@ static inline int sha256d_should_stop(const atomic_bool *stop_flag,
 }
 
 struct sha256d_midstate_ctx {
-    uint32_t midstate[8];
+    _Alignas(64) uint32_t midstate[8];
     uint32_t state3[8];
     uint32_t r3_a_base;
     uint32_t r3_e_base;
@@ -114,7 +114,7 @@ struct sha256d_midstate_ctx {
 
 #if defined(__aarch64__)
 struct sha256d_crypto_prep {
-    _Alignas(16) uint32_t abcd4_base[4];
+    _Alignas(64) uint32_t abcd4_base[4];
     _Alignas(16) uint32_t efgh4_base[4];
     _Alignas(16) uint32_t w16_19_base[4];
     _Alignas(16) uint32_t p1_su0_w3[4];
