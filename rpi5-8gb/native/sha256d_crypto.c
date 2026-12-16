@@ -572,6 +572,7 @@ _Static_assert(offsetof(struct sha256d_crypto_prep, r3_e_base) == 100, "prep r3_
 _Static_assert(offsetof(struct sha256d_crypto_prep, w18_base) == 104, "prep w18_base offset");
 _Static_assert(offsetof(struct sha256d_crypto_prep, w19_base) == 108, "prep w19_base offset");
 _Static_assert(offsetof(struct sha256d_crypto_prep, w32_base) == 112, "prep w32_base offset");
+_Static_assert(offsetof(struct sha256d_crypto_prep, midstate_abcd_k0) == 128, "prep midstate_abcd_k0 offset");
 
 static void build_crypto_prep(struct sha256d_crypto_prep *p, const struct sha256d_midstate_ctx *ctx)
 {
@@ -605,6 +606,9 @@ static void build_crypto_prep(struct sha256d_crypto_prep *p, const struct sha256
     p->_pad[0] = 0;
     p->_pad[1] = 0;
     p->_pad[2] = 0;
+    for (unsigned i = 0; i < 4; ++i)
+        p->midstate_abcd_k0[i] = ctx->midstate[i] + sha256d_round_constants[i];
+    memset(p->_pad2, 0, sizeof(p->_pad2));
 }
 
 typedef unsigned (*crypto_chunk_fn)(const struct sha256d_crypto_prep *prep,
@@ -1301,12 +1305,28 @@ uint64_t sha256d_scan_crypto(const struct sha256d_midstate_ctx *ctx,
         lanes = 3;
         break;
     case SHA256D_CRYPTO_VAR_3WAY_ASM_S35_V2:
-    default:
         chunk_fn = sha256d_c3_s35_v2_r60_chunk_aarch64;
         lanes = 3;
         break;
     case SHA256D_CRYPTO_VAR_3WAY_ASM_S35_V3:
         chunk_fn = sha256d_c3_s35_v3_r60_chunk_aarch64;
+        lanes = 3;
+        break;
+    case SHA256D_CRYPTO_VAR_3WAY_ASM_V4:
+        chunk_fn = sha256d_c3_v4_r60_chunk_aarch64;
+        lanes = 3;
+        break;
+    case SHA256D_CRYPTO_VAR_3WAY_ASM_S31_V4:
+    default:
+        chunk_fn = sha256d_c3_s31_v4_r60_chunk_aarch64;
+        lanes = 3;
+        break;
+    case SHA256D_CRYPTO_VAR_3WAY_ASM_S35_V3X:
+        chunk_fn = sha256d_c3_s35_v3x_r60_chunk_aarch64;
+        lanes = 3;
+        break;
+    case SHA256D_CRYPTO_VAR_3WAY_ASM_S35_V4:
+        chunk_fn = sha256d_c3_s35_v4_r60_chunk_aarch64;
         lanes = 3;
         break;
 #else

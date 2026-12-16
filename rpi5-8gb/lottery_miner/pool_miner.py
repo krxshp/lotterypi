@@ -370,6 +370,7 @@ class PoolMiner:
             "hashes_per_second": round(self._current_hps, 1),
             "pid": os.getpid(),
             "worker_count": DEFAULT_WORKERS if self._mining_active else 0,
+            "hasher_backend": getattr(self, "_hasher_backend_name", ""),
             "cpu_temp_c": round(self._cpu_temp_c, 1),
             "temp_throttled": self._temp_throttled,
             "temp_warn_c": TEMP_WARN_C,

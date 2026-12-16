@@ -417,3 +417,80 @@ Measured with `bench_sha256d --variants 1048576` under `qemu-system-aarch64 -M v
 - **QEMU TCG bias toward `V1-su0`**: In QEMU TCG, `SHA256SU0` calls a software helper whereas NEON `ushr`/`sli`/`eor` translate to host SIMD ops, so QEMU naturally favors `3way-asm-s35-v3` (which also matched the auto-tuner's selection in the 1M run). On real Cortex-A76 silicon, `V1` saturation in `s35-v3` (`88 V1` vs `90 V0`, and back-to-back `V1-su0` in Pass 2 Quads 32..43) could cause minor `V1`/issue-queue contention if `EXT`/`EOR`/`ADD` compete with `V0`; `3way-asm-s35-v2` (`91 V0`, `79 V1`), `3way-asm-s31-v2` (`93 V0`, `79 V1`, 3.22 IPC), and `3way-asm-v2` (`96 V0`, zero `P1_BUF`) cover every point along the real-silicon trade-off curve so the startup auto-tuner selects whichever actually runs fastest on Pi 5.
 - **L1I footprint**: Adding 4 kernels increases `.text` size of `libsha256d.so` by ~16 KiB, but each individual hot loop remains ~3.0–4.1 KiB (well inside Cortex-A76's private 64 KiB L1I cache).
 - **Real Pi 5 verification still required**: Hardware hashrate and winner confirmation must be measured on the Pi 5 with `sudo bash scripts/bench-pi5.sh 16000000`.
+
+---
+
+## Campaign 2 — Round 3 (starting from `75d6b40`)
+
+### Cortex-A76 Latency & Dependency Audit
+Auditing the Round 2 assembly loops instruction-by-instruction against Cortex-A76 execution latencies (4-cycle `SHA256H/H2`, 2-cycle vector `ADD`/`EOR`/`EXT`/`USHR`/`SLI`, 7-cycle `LDP q, q` vs 5-cycle `LDR q`) exposed four hidden `V0` latency bubbles and a path below 90 `V0` ops/nonce:
+1. **Schedule-free `WKA` RAW bubbles (6–7 cycles/group)**: Across schedule-free quad transitions (Pass 1 `Q16->20` in `s35`, `Q48->52->56->60`, and Pass 2 `Q44->48->52->56`), reusing `WKA` for both lane 2 of quad `q` and lane 0 of quad `q+1` forced `add vWKA, vNW0, vNK` to wait until after `sha256h2(lane 2)` (`t=5`), delaying `vWKA` until `t=7` while quad `q+1`'s `sha256h(lane 0)` wanted to issue at `t=6`. Alternating `(WKA, WKB)` parity across schedule-free quads lets `add vWK1, vNW0, vNK` issue at `t=4` (into the already-dead alternate register), arriving at `t=6` with zero bubble.
+2. **Pass 1 -> Pass 2 chained-`ADD` bubble (2 cycles/group)**: Computing `w0 = a + midstate_abcd` (2 cycles) followed by `WKA = w0 + K0` (2 cycles) chained 4 cycles after Pass 1 `Q60` `sha256h(lane 0)` (4 cycles -> `t=8`), leaving a 2-cycle `V0` gap after Pass 1 `Q60` `sha256h2(lane 2)` (`t=5`). Precomputing `midstate_abcd_k0[4] = midstate_abcd + K[0..3]` once in `struct sha256d_crypto_prep` lets `WKA = a0 + midstate_abcd_k0` issue in a single 2-cycle `ADD` at `t=4`, arriving at `t=6` with zero `V0` bubble.
+3. **Schedule-quad `LDP q, q` & `WKA` preload timing + `V1-su0` bursts**: Issuing `ldp qKA, qKB` at `t=4` (7-cycle latency -> `t=11`) and `add vWKA, vNW0, vNK` right before the final `sha256su1` (`t=10/11` -> ready `t=12/13`) stalled the next quad's `sha256h(lane 0)`, while packing all 8 `emit_v1_sigma0` instructions into the 5-cycle schedule tail created `V1` issue bursts and delayed `vVSIG` into the next quad. Hoisting `ldp qKA, qKB` to `t=2` (right after `add vWKA, vW2, vK`, ready `t=9`), hoisting `add vWKA, vNW0, vNK` before `su1[1]` (`t=9` -> ready `t=11`), and spreading the 8 `emit_v1_sigma0` ops across cycles `0..9` removes all dependency stalls and flattens `V1` issue rate.
+4. **Pass 2 `Q56..59` (`p2_tail`) `ADD` stalls**: Pre-loading `K56` into `v29` during `Q48..51` and precomputing all three `w2 + K56` vectors into `v31`, `v18`, `v29` during `Q52..55` eliminates all vector `ADD`s from `p2_tail`.
+
+### Changes Implemented
+1. **Four new zero-bubble Round 3 AArch64 assembly kernels (`rpi5-8gb/native/gen_crypto_aarch64_asm.py` -> `rpi5-8gb/native/sha256d_crypto_aarch64.S`, `sha256d_internal.h`, `sha256d_crypto.c`)**:
+   - Added internal `midstate_abcd_k0[4]` at offset 128 in 64-byte-aligned `struct sha256d_crypto_prep` (public ABI `sha256d.h` unchanged).
+   - **`3way-asm-v4`** (`sha256d_c3_v4_r60_chunk_aarch64`, **94.0 `V0` ops/nonce**, 265.7 insns/nonce, **2.83 IPC@`V0`**, `r60_gap=176`): Zero-`P1_BUF` + 12 spread `V1-su0` lanes + all zero-bubble scheduling fixes; strictly lower `V0`, IPC, and store traffic than `3way-asm-s31`.
+   - **`3way-asm-s31-v4`** (`sha256d_c3_s31_v4_r60_chunk_aarch64`, **91.0 `V0` ops/nonce**, 315.7 insns/nonce, **3.47 IPC@`V0`**, `win30=3.80`, `r60_gap=674`, `p1_gap=330`, new static fallback): Matches `s35-v2` and `s40`'s 91.0 `V0` floor with 16–36 fewer instructions/nonce and peak 30-`V0` sliding-window IPC strictly below 4.0 across the entire loop.
+   - **`3way-asm-s35-v3x`** (`sha256d_c3_s35_v3x_r60_chunk_aarch64`, **90.0 `V0` ops/nonce**, 340.7 insns/nonce, **3.79 IPC@`V0`**, `r60_gap=819`, `p1_gap=246`): Zero-bubble upgrade to `s35-v3` with 9 `V1-su0` lanes scheduled without any 3-in-a-row `V1` quads.
+   - **`3way-asm-s35-v4`** (`sha256d_c3_s35_v4_r60_chunk_aarch64`, **89.0 `V0` ops/nonce**, 348.7 insns/nonce, **3.92 IPC@`V0`**, `r60_gap=812`, `p1_gap=279`): Breaks below 90 `V0` ops/nonce by combining `s35` with 12 spread `V1-su0` lanes while remaining below Cortex-A76's 4-wide decode ceiling.
+   - All 17 prior variants (`baseline` through `3way-asm-s35-v3`) preserved verbatim and selectable via `SHA256D_CRYPTO_VARIANT` (21 selectable variants total).
+2. **Upgraded 2-stage tournament auto-tuner, compiler flags, and status visibility (`sha256d.c`, `Makefile`, `pool_miner.py`, `test_sha256d.c`, `bench_sha256d.c`)**:
+   - Expanded the genesis-verified auto-tuner candidate set to all 17 top kernels (14 assembly kernels + 3 C early-exit kernels), tuned Stage 1 to ~2.5 ms/pass (best-of-2) and upgraded Stage 2 finalist runoff to **best-of-3** (~6 ms/pass, forward + reverse + forward, ~160 ms total startup budget) for better resilience against OS timer/IRQ jitter.
+   - Added `-fno-semantic-interposition` on AArch64 C objects in `rpi5-8gb/native/Makefile`.
+   - Exposed `hasher_backend` (including the active auto-tuned crypto variant) in `PoolMiner._publish()` (`status.json`).
+   - Extended `test_sha256d.c` and `bench_sha256d.c` to cover all 21 selectable variants.
+
+### Static Pipeline Comparison (Cortex-A76 `V0` / Decode / Hazards)
+
+| Kernel | Insns/nonce | `V0` ops/nonce | IPC@`V0` | Max 30-`V0` IPC | Max non-`V0` gap | `R60` / `P1` gap | Zero-bubble fixes |
+| --- | ---: | ---: | ---: | ---: | ---: | --- | --- |
+| `3way-asm-v2` | 249.0 | 96.0 | 2.59 | 4.27 | 35 | 156 / — | Round 2 |
+| `3way-asm-v4` (new) | 265.7 | **94.0** | **2.83** | 4.30 | 35 | **176 / —** | Yes |
+| `3way-asm-s31-v2` | 299.0 | 93.0 | 3.22 | 3.63 | 10 | 629 / 307 | Round 2 |
+| `3way-asm-s35-v2` | 332.0 | 91.0 | 3.65 | 4.07 | 10 | 772 / 274 | Round 2 |
+| `3way-asm-s31-v4` (new fallback) | 315.7 | **91.0** | **3.47** | **3.80** | **10** | **674 / 330** | Yes |
+| `3way-asm-s35-v3` | 340.0 | 90.0 | 3.78 | 4.17 | 10 | 769 / 284 | Round 2 |
+| `3way-asm-s35-v3x` (new) | 340.7 | **90.0** | **3.79** | 4.17 | **10** | **819 / 246** | Yes (no 3-in-a-row `V1`) |
+| `3way-asm-s35-v4` (new) | 348.7 | **89.0** | **3.92** | 4.30 | **10** | **812 / 279** | Yes |
+
+### Correctness Verification
+- **AArch64 QEMU (`cortex-a76 -smp 4`, SHA2 enabled)**: `PI5_TEST_STATUS crypto=0 fallback=0 bench=0` — `scalar`, `NEON`, `NEON+scalar`, and `crypto` (auto-tuned default plus all 21 explicit variants: `baseline`, `2way`, `3way`, `4way`, `2way-early`, `3way-early`, `4way-early`, `3way-asm`, `3way-asm-r55`, `3way-asm-s31`, `3way-asm-s35`, `3way-asm-s36`, `3way-asm-s40`, `3way-asm-v2`, `3way-asm-s31-v2`, `3way-asm-s35-v2`, `3way-asm-s35-v3`, `3way-asm-v4`, `3way-asm-s31-v4`, `3way-asm-s35-v3x`, `3way-asm-s35-v4`) all passed genesis, block 125552, chunk boundaries, wraparound, odd tails, threaded multi-hit + concurrent abort, and 32-trial randomized differential vs scalar.
+- **AArch64 QEMU (`HWCAP_SHA2` masked via `--wrap=getauxval`)**: `crypto` cleanly skipped (`SHA2 unavailable`), `sha256d_crypto_variant_name()` returned `NULL`, runtime dispatch selected `NEON+scalar`, and `scalar`, `NEON`, `NEON+scalar` all passed.
+- **AArch64 `aarch64-linux-gnu` shared library (`libsha256d.so`)**: built cleanly with `-Wall -Wextra` and zero warnings (including `-fno-semantic-interposition -falign-functions=64 -falign-loops=64` verification).
+- **Windows native scalar + Python suite**: native scalar `test_sha256d.exe` (`scalar: passed`, zero warnings) and `python -m unittest tools.test_vectors tools.test_stratum tools.test_native_hash tools.test_display` passed (`49/49`, 5 skips for unavailable local `.so`).
+- **Script syntax check**: `bash -n rpi5-8gb/scripts/bench-pi5.sh` passed.
+
+### Emulated Relative Signals (QEMU TCG — emulated, not real Pi 5 numbers)
+Measured with `bench_sha256d --variants 1048576` under `qemu-system-aarch64 -M virt -cpu cortex-a76 -smp 4` (1,048,576 nonces per run). Because QEMU TCG translates instructions in software without modeling Cortex-A76 out-of-order issue, dual `V0`/`V1` pipes, or `SHA256*`/`LDP` latencies, these figures are **emulated, not real Pi 5 numbers**:
+
+| Variant | 1T (emulated MH/s) | 1T vs baseline (emulated) | 4T (emulated MH/s) | 4T vs baseline (emulated) | Note |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `baseline` | 1.316 | 1.00x | 4.225 | 1.00x | |
+| `2way` | 1.201 | 0.91x | 3.923 | 0.93x | |
+| `3way` | 1.080 | 0.82x | 3.789 | 0.90x | |
+| `4way` | 1.085 | 0.82x | 3.869 | 0.92x | |
+| `2way-early` | 0.872 | 0.66x | 2.543 | 0.60x | |
+| `3way-early` | 0.747 | 0.57x | 2.681 | 0.63x | |
+| `4way-early` | 0.800 | 0.61x | 2.628 | 0.62x | |
+| `3way-asm` | 0.893 | 0.68x | 2.985 | 0.71x | |
+| `3way-asm-r55` | 0.807 | 0.61x | 2.622 | 0.62x | |
+| `3way-asm-s31` | 1.022 | 0.78x | 3.915 | 0.93x | |
+| `3way-asm-s35` | 1.245 | 0.95x | 4.137 | 0.98x | |
+| `3way-asm-s36` | 1.287 | 0.98x | 3.980 | 0.94x | |
+| `3way-asm-s40` | 1.160 | 0.88x | 4.164 | 0.99x | |
+| `3way-asm-v2` | 1.251 | 0.95x | 4.174 | 0.99x | |
+| `3way-asm-s31-v2` | 1.235 | 0.94x | 4.159 | 0.98x | |
+| `3way-asm-s35-v2` | 1.247 | 0.95x | 4.292 | 1.02x | |
+| `3way-asm-s35-v3` | 1.340 | 1.02x | **4.590** | **1.09x** | |
+| `3way-asm-v4` | 1.300 | 0.99x | 4.285 | 1.01x | |
+| `3way-asm-s31-v4` | 1.265 | 0.96x | 4.234 | 1.00x | |
+| `3way-asm-s35-v3x` | 1.353 | 1.03x | 4.348 | 1.03x | auto-tuned |
+| `3way-asm-s35-v4` | **1.445** | **1.10x** | 4.544 | 1.08x | |
+
+### Honest Risk Notes
+- **QEMU TCG cannot validate cycle-level bubble elimination**: All four Round 3 latency fixes (`WKA`/`WKB` alternation, `midstate_abcd_k0`, hoisted `ldp`/`add`, and spread `V1-su0`) target real Cortex-A76 pipeline latencies that QEMU TCG does not model; real Pi 5 silicon benchmarking via `sudo bash scripts/bench-pi5.sh 16000000` is required to measure actual hardware gains and confirm the real winner.
+- **Decode & `V1` saturation trade-off at 89–90 `V0` ops/nonce**: `3way-asm-s35-v4` (`89.0 V0/n`, `3.92 IPC@V0`) runs very close to Cortex-A76's 4-wide decode ceiling and includes 3-in-a-row `V1-su0` quads (12 `V1` ops in 11 `V0` cycles in the middle quad); if real silicon sees decode or `V1` issue-queue pressure there, `3way-asm-s35-v3x` (`90.0 V0/n`, no 3-in-a-row `V1`), `3way-asm-s31-v4` (`91.0 V0/n`, `3.47 IPC`, `win30=3.80`), or `3way-asm-v4` (`94.0 V0/n`, `2.83 IPC`, zero `P1_BUF`) are all probed by the startup auto-tuner and will automatically take over if faster.
+- **Code size**: Adding 4 more kernels brings `sha256d_crypto_aarch64.S` to 14 assembly kernels (~56 KiB total `.text` across all variants), while each active inner loop remains ~3.2–4.2 KiB (well inside Cortex-A76's private 64 KiB L1I cache).

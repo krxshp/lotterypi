@@ -1071,6 +1071,8 @@ int main(void)
                 "3way-asm-s36", "3way-asm-s40",
                 "3way-asm-v2", "3way-asm-s31-v2",
                 "3way-asm-s35-v2", "3way-asm-s35-v3",
+                "3way-asm-v4", "3way-asm-s31-v4",
+                "3way-asm-s35-v3x", "3way-asm-s35-v4",
             };
             const char *saved_env = getenv("SHA256D_CRYPTO_VARIANT");
             char saved_copy[64] = {0};
