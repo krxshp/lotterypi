@@ -44,7 +44,32 @@ enum {
     SHA256D_CRYPTO_VAR_3WAY_ASM_S31_V4 = 19,
     SHA256D_CRYPTO_VAR_3WAY_ASM_S35_V3X = 20,
     SHA256D_CRYPTO_VAR_3WAY_ASM_S35_V4 = 21,
-    SHA256D_CRYPTO_VAR_COUNT = 22
+    SHA256D_CRYPTO_VAR_3WAY_ASM_S31_R3 = 22,
+    SHA256D_CRYPTO_VAR_3WAY_ASM_S35_R3 = 23,
+    SHA256D_CRYPTO_VAR_3WAY_ASM_S36_R3 = 24,
+    SHA256D_CRYPTO_VAR_3WAY_ASM_S40_R3 = 25,
+    SHA256D_CRYPTO_VAR_3WAY_ASM_S44_R3 = 26,
+    SHA256D_CRYPTO_VAR_4WAY_ASM_S31_PP = 27,
+    SHA256D_CRYPTO_VAR_4WAY_ASM_S35_PP = 28,
+    SHA256D_CRYPTO_VAR_4WAY_ASM_S36_PP = 29,
+    SHA256D_CRYPTO_VAR_4WAY_ASM_S40_PP = 30,
+    SHA256D_CRYPTO_VAR_4WAY_ASM_S44_PP = 31,
+    SHA256D_CRYPTO_VAR_4WAY_ASM_S36_PP2 = 32,
+    SHA256D_CRYPTO_VAR_4WAY_ASM_S40_PP2 = 33,
+    SHA256D_CRYPTO_VAR_4WAY_ASM_S41_PP2 = 34,
+    SHA256D_CRYPTO_VAR_4WAY_ASM_S42_PP2 = 35,
+    SHA256D_CRYPTO_VAR_4WAY_ASM_S44_PP2 = 36,
+    SHA256D_CRYPTO_VAR_4WAY_ASM_S36_PP3 = 37,
+    SHA256D_CRYPTO_VAR_4WAY_ASM_S40_PP3 = 38,
+    SHA256D_CRYPTO_VAR_4WAY_ASM_S41_PP3 = 39,
+    SHA256D_CRYPTO_VAR_4WAY_ASM_S42_PP3 = 40,
+    SHA256D_CRYPTO_VAR_4WAY_ASM_S43_PP3 = 41,
+    SHA256D_CRYPTO_VAR_4WAY_ASM_S40_PP4 = 42,
+    SHA256D_CRYPTO_VAR_4WAY_ASM_S41_PP4 = 43,
+    SHA256D_CRYPTO_VAR_4WAY_ASM_S42_PP4 = 44,
+    SHA256D_CRYPTO_VAR_4WAY_ASM_S43_PP4 = 45,
+    SHA256D_CRYPTO_VAR_4WAY_ASM_S44_PP4 = 46,
+    SHA256D_CRYPTO_VAR_COUNT = 47
 };
 
 extern SHA256D_HIDDEN const uint32_t sha256d_round_constants[64];
@@ -194,6 +219,106 @@ SHA256D_HIDDEN unsigned sha256d_c3_s35_v4_r60_chunk_aarch64(const struct sha256d
                                                             uint32_t nonce, uint32_t stride,
                                                             uint32_t groups, uint32_t target_top,
                                                             uint32_t *groups_done);
+SHA256D_HIDDEN unsigned sha256d_c3_s31_r3_chunk_aarch64(const struct sha256d_crypto_prep *prep,
+                                                        uint32_t nonce, uint32_t stride,
+                                                        uint32_t groups, uint32_t target_top,
+                                                        uint32_t *groups_done);
+SHA256D_HIDDEN unsigned sha256d_c3_s35_r3_chunk_aarch64(const struct sha256d_crypto_prep *prep,
+                                                        uint32_t nonce, uint32_t stride,
+                                                        uint32_t groups, uint32_t target_top,
+                                                        uint32_t *groups_done);
+SHA256D_HIDDEN unsigned sha256d_c3_s36_r3_chunk_aarch64(const struct sha256d_crypto_prep *prep,
+                                                        uint32_t nonce, uint32_t stride,
+                                                        uint32_t groups, uint32_t target_top,
+                                                        uint32_t *groups_done);
+SHA256D_HIDDEN unsigned sha256d_c3_s40_r3_chunk_aarch64(const struct sha256d_crypto_prep *prep,
+                                                        uint32_t nonce, uint32_t stride,
+                                                        uint32_t groups, uint32_t target_top,
+                                                        uint32_t *groups_done);
+SHA256D_HIDDEN unsigned sha256d_c3_s44_r3_chunk_aarch64(const struct sha256d_crypto_prep *prep,
+                                                        uint32_t nonce, uint32_t stride,
+                                                        uint32_t groups, uint32_t target_top,
+                                                        uint32_t *groups_done);
+SHA256D_HIDDEN unsigned sha256d_c4_s31_pp_chunk_aarch64(const struct sha256d_crypto_prep *prep,
+                                                        uint32_t nonce, uint32_t stride,
+                                                        uint32_t groups, uint32_t target_top,
+                                                        uint32_t *groups_done);
+SHA256D_HIDDEN unsigned sha256d_c4_s35_pp_chunk_aarch64(const struct sha256d_crypto_prep *prep,
+                                                        uint32_t nonce, uint32_t stride,
+                                                        uint32_t groups, uint32_t target_top,
+                                                        uint32_t *groups_done);
+SHA256D_HIDDEN unsigned sha256d_c4_s36_pp_chunk_aarch64(const struct sha256d_crypto_prep *prep,
+                                                        uint32_t nonce, uint32_t stride,
+                                                        uint32_t groups, uint32_t target_top,
+                                                        uint32_t *groups_done);
+SHA256D_HIDDEN unsigned sha256d_c4_s40_pp_chunk_aarch64(const struct sha256d_crypto_prep *prep,
+                                                        uint32_t nonce, uint32_t stride,
+                                                        uint32_t groups, uint32_t target_top,
+                                                        uint32_t *groups_done);
+SHA256D_HIDDEN unsigned sha256d_c4_s44_pp_chunk_aarch64(const struct sha256d_crypto_prep *prep,
+                                                        uint32_t nonce, uint32_t stride,
+                                                        uint32_t groups, uint32_t target_top,
+                                                        uint32_t *groups_done);
+SHA256D_HIDDEN unsigned sha256d_c4_s36_pp2_chunk_aarch64(const struct sha256d_crypto_prep *prep,
+                                                         uint32_t nonce, uint32_t stride,
+                                                         uint32_t groups, uint32_t target_top,
+                                                         uint32_t *groups_done);
+SHA256D_HIDDEN unsigned sha256d_c4_s40_pp2_chunk_aarch64(const struct sha256d_crypto_prep *prep,
+                                                         uint32_t nonce, uint32_t stride,
+                                                         uint32_t groups, uint32_t target_top,
+                                                         uint32_t *groups_done);
+SHA256D_HIDDEN unsigned sha256d_c4_s41_pp2_chunk_aarch64(const struct sha256d_crypto_prep *prep,
+                                                         uint32_t nonce, uint32_t stride,
+                                                         uint32_t groups, uint32_t target_top,
+                                                         uint32_t *groups_done);
+SHA256D_HIDDEN unsigned sha256d_c4_s42_pp2_chunk_aarch64(const struct sha256d_crypto_prep *prep,
+                                                         uint32_t nonce, uint32_t stride,
+                                                         uint32_t groups, uint32_t target_top,
+                                                         uint32_t *groups_done);
+SHA256D_HIDDEN unsigned sha256d_c4_s44_pp2_chunk_aarch64(const struct sha256d_crypto_prep *prep,
+                                                         uint32_t nonce, uint32_t stride,
+                                                         uint32_t groups, uint32_t target_top,
+                                                         uint32_t *groups_done);
+SHA256D_HIDDEN unsigned sha256d_c4_s36_pp3_chunk_aarch64(const struct sha256d_crypto_prep *prep,
+                                                         uint32_t nonce, uint32_t stride,
+                                                         uint32_t groups, uint32_t target_top,
+                                                         uint32_t *groups_done);
+SHA256D_HIDDEN unsigned sha256d_c4_s40_pp3_chunk_aarch64(const struct sha256d_crypto_prep *prep,
+                                                         uint32_t nonce, uint32_t stride,
+                                                         uint32_t groups, uint32_t target_top,
+                                                         uint32_t *groups_done);
+SHA256D_HIDDEN unsigned sha256d_c4_s41_pp3_chunk_aarch64(const struct sha256d_crypto_prep *prep,
+                                                         uint32_t nonce, uint32_t stride,
+                                                         uint32_t groups, uint32_t target_top,
+                                                         uint32_t *groups_done);
+SHA256D_HIDDEN unsigned sha256d_c4_s42_pp3_chunk_aarch64(const struct sha256d_crypto_prep *prep,
+                                                         uint32_t nonce, uint32_t stride,
+                                                         uint32_t groups, uint32_t target_top,
+                                                         uint32_t *groups_done);
+SHA256D_HIDDEN unsigned sha256d_c4_s43_pp3_chunk_aarch64(const struct sha256d_crypto_prep *prep,
+                                                         uint32_t nonce, uint32_t stride,
+                                                         uint32_t groups, uint32_t target_top,
+                                                         uint32_t *groups_done);
+SHA256D_HIDDEN unsigned sha256d_c4_s40_pp4_chunk_aarch64(const struct sha256d_crypto_prep *prep,
+                                                         uint32_t nonce, uint32_t stride,
+                                                         uint32_t groups, uint32_t target_top,
+                                                         uint32_t *groups_done);
+SHA256D_HIDDEN unsigned sha256d_c4_s41_pp4_chunk_aarch64(const struct sha256d_crypto_prep *prep,
+                                                         uint32_t nonce, uint32_t stride,
+                                                         uint32_t groups, uint32_t target_top,
+                                                         uint32_t *groups_done);
+SHA256D_HIDDEN unsigned sha256d_c4_s42_pp4_chunk_aarch64(const struct sha256d_crypto_prep *prep,
+                                                         uint32_t nonce, uint32_t stride,
+                                                         uint32_t groups, uint32_t target_top,
+                                                         uint32_t *groups_done);
+SHA256D_HIDDEN unsigned sha256d_c4_s43_pp4_chunk_aarch64(const struct sha256d_crypto_prep *prep,
+                                                         uint32_t nonce, uint32_t stride,
+                                                         uint32_t groups, uint32_t target_top,
+                                                         uint32_t *groups_done);
+SHA256D_HIDDEN unsigned sha256d_c4_s44_pp4_chunk_aarch64(const struct sha256d_crypto_prep *prep,
+                                                         uint32_t nonce, uint32_t stride,
+                                                         uint32_t groups, uint32_t target_top,
+                                                         uint32_t *groups_done);
 SHA256D_HIDDEN void sha256d_compress_neon(uint32_t state[8],
                                           const uint32_t block[16]);
 SHA256D_HIDDEN void sha256d_compress_crypto(uint32_t state[8],

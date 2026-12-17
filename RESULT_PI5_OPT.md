@@ -494,3 +494,118 @@ Measured with `bench_sha256d --variants 1048576` under `qemu-system-aarch64 -M v
 - **QEMU TCG cannot validate cycle-level bubble elimination**: All four Round 3 latency fixes (`WKA`/`WKB` alternation, `midstate_abcd_k0`, hoisted `ldp`/`add`, and spread `V1-su0`) target real Cortex-A76 pipeline latencies that QEMU TCG does not model; real Pi 5 silicon benchmarking via `sudo bash scripts/bench-pi5.sh 16000000` is required to measure actual hardware gains and confirm the real winner.
 - **Decode & `V1` saturation trade-off at 89–90 `V0` ops/nonce**: `3way-asm-s35-v4` (`89.0 V0/n`, `3.92 IPC@V0`) runs very close to Cortex-A76's 4-wide decode ceiling and includes 3-in-a-row `V1-su0` quads (12 `V1` ops in 11 `V0` cycles in the middle quad); if real silicon sees decode or `V1` issue-queue pressure there, `3way-asm-s35-v3x` (`90.0 V0/n`, no 3-in-a-row `V1`), `3way-asm-s31-v4` (`91.0 V0/n`, `3.47 IPC`, `win30=3.80`), or `3way-asm-v4` (`94.0 V0/n`, `2.83 IPC`, zero `P1_BUF`) are all probed by the startup auto-tuner and will automatically take over if faster.
 - **Code size**: Adding 4 more kernels brings `sha256d_crypto_aarch64.S` to 14 assembly kernels (~56 KiB total `.text` across all variants), while each active inner loop remains ~3.2–4.2 KiB (well inside Cortex-A76's private 64 KiB L1I cache).
+
+
+---
+
+## Real Raspberry Pi 5 Hardware Measurement & Optimization (starting from `e843626`)
+
+All figures in this section were measured directly on real Raspberry Pi 5 hardware (`Raspberry Pi 5 Model B Rev 1.1`, 8 GB, Cortex-A76 4 cores, Debian 13 arm64, Linux 6.18.34 aarch64, GCC 14.2.0, stock 2.40 GHz, `ondemand` governor).
+
+### Hardware Baselines (Before Optimization)
+- **Live installed miner (`v1.4.0`, Dec 11 build, `libsha256d.so` sha256 `f68411127683e6f2...`)**: **63.89 MH/s** live pool mining (4 threads, `public-pool.io`, 65.3°C).
+- **Branch `e843626` (`scripts/bench-pi5.sh 16000000`, real Pi 5)**: Auto-tuner selected `3way-asm-s40` (**24.151 MH/s 1T / 96.467 MH/s 4T** main pass; 3×64M median **24.152 MH/s 1T / 96.505 MH/s 4T**, peak `96.577 MH/s`, vs `baseline` `16.348 / 65.204 MH/s`).
+
+### Real-Silicon Cortex-A76 Microarchitectural Findings
+Running `scripts/bench-pi5.sh` on real Pi 5 silicon and profiling the hot loops with Cortex-A76 PMU counters and targeted assembly microbenchmarks overturned several assumptions from static documentation and exposed the real hardware bottlenecks:
+1. **`V1-su0` NEON shifts (`USHR`/`SLI`) contend with `V0` on Cortex-A76**: On real Pi 5 silicon, all `*-v2`/`*-v3`/`*-v4` kernels ran slower than pure scalar-offload kernels (`3way-asm-s35-v4` dropped to `22.057 MH/s` 1T vs `3way-asm-s40` at `24.150 MH/s`). Removing `V1-su0` shifts while keeping Round 3's zero-bubble scheduling (`midstate_abcd_k0`, alternating `WKA`/`WKB`, early single-`ldr` `K` loads, precomputed `Q56`) immediately jumped to `24.663 MH/s` 1T (`3way-asm-s36-r3`).
+2. **3-way schedule-free quads leak `+0.50` cycles/quad vs 4-way exact `1.000` `V0` efficiency**: Microbenchmarking `mov + sha256h + sha256h2` confirmed 4-cycle `SHA256H`/`H2` latency and a 6-cycle chain. In 3-way, lanes repeat every 6 cycles with zero slack (`13.00` measured cycles per 12 `V0` ops), whereas 4-way repeats every 8 cycles and executes at exact `16.00 / 16` (`1.000` `V0` efficiency) even with 28 interleaved scalar ALU ops.
+3. **`FMOV` + `INS` cross-domain transfers contend for `V0`**: Computing Pass 2 `W[28..31]` via `fmov w, s` + scalar `sigma0` + `mov v.s[3], w` added `+3.69` `V0` cycles per 3 lanes. Replacing it with stack-backed `str s -> ldr w -> sigma0 + 256 -> str w -> ldr q` eliminated the contention (`+0.001` cycle overhead).
+4. **Integer shifted ALU ops run at 3/cycle (`I0` + `I1` + `M`)**: `ror #imm`, `eor ..., ror #imm`, `eor ..., lsr #imm`, and `lsr #imm` all sustain 3 instructions/cycle on Cortex-A76, providing ample scalar headroom for Pass 1 schedule offloading.
+5. **FP/ASIMD store-data ops execute on `V0`/`V1` (`str q`, `stp d,d`, `stp q,q`)**: Bisection and store microbenchmarks revealed that vector stores add `+0.000` cycles when `V1` is idle (during `su0`/`su1` quads, `p2_tail`, or `p1_read` Q4..Q11), but steal `V0` cycles when placed in `V1`-saturated schedule-free quads (`Q44..Q55`). Moving all `R60_BUF` stores into idle `V1` windows (deferring `8x str q{a56,e60}` to the next iteration's `p1_read` Q4..Q11 with an epilogue flush) pushed `V0` efficiency to **99.5%**. Using `stp q,q` instead of `str q` still stole `V0` cycles and regressed `-0.09 MH/s` 1T.
+6. **4-wide decode ceiling**: Cortex-A76 sustains `decode_cyc = (insns/nonce + 3.6) / 4.0`. Slimming the `target_top == 0` fast path (`4way-asm-s42-pp4`: 90.50 `V0` ops/nonce, 356.75 insns/nonce) aligns the `V0` floor (`90.50` cycles) and the 4-wide decode floor (`90.09` cycles), achieving `90.94` measured cycles/nonce (**99.5% `V0` efficiency** and **99.1% decode efficiency** simultaneously).
+
+### Changes Implemented (Trials 1–5 Kept, Trials 6–9 Reverted)
+All 21 prior variants (`baseline` through `3way-asm-s35-v4`) were preserved intact; 25 new selectable assembly variants were added (`46` total crypto variants, public ABI `sha256d.h` unchanged):
+1. **Trial 1 — Zero-bubble pure scalar-offload 3-way kernels (`3way-asm-s31-r3`..`s44-r3`)**: Applied Round 3 zero-bubble scheduling without `V1-su0` shifts (`3way-asm-s36-r3`: `24.663 / 98.121 MH/s` 3×64M median). Added `--crypto-only` flag to `native/bench_sha256d.c`.
+2. **Trial 2 — 4-way zero-bubble ping-pong `P1_BUF` kernels (`4way-asm-s31-pp`..`s44-pp`)**: Moved to 4-way interleaving with double-buffered ping-pong `P1_BUF`, Pass 1->2 `(a,e) <-> (w0,w1)` register-role swap, and stack-backed zero-`V0` Pass 2 `W[28..31]` scalar `su0` (`4way-asm-s40-pp`: `25.697 / 102.742 MH/s` 3×64M median).
+3. **Trial 3 — Store-balanced fractional `su0_44` 4-way kernels (`4way-asm-s36-pp2`..`s44-pp2`)**: Kept `w17` live in `w23` (-2 `ldr`/nonce), spread Pass 1->2 adds, loaded `PAD_W1` via `ldr q`, and added fractional `su0_44` lane offload (`4way-asm-s42-pp2`: `25.816 / 103.211 MH/s` 3×64M median).
+4. **Trial 4 — Zero-`V0`-contention store placement (`4way-asm-s36-pp3`..`s43-pp3`)**: Placed `4x stp d{w3,w1}` in Q40..43 `su0`, `4x str q{w2}` in Q40..43 `su1` + `p2_tail`, deferred `8x str q{a56,e60}` into next iteration's `p1_read` Q4..Q11 idle `V1` slots (with epilogue flush), and hoisted Pass 2 Q0..3 `add WKA4` into `su0[3]` (`4way-asm-s41-pp3`: `26.282 / 105.099 MH/s` 3×64M median).
+5. **Trial 5 — Decode-slimmed `target_top == 0` fast-path kernels (`4way-asm-s40-pp4`..`s44-pp4`, new best & fallback)**: Saved 24 instructions/group (-6.00 insns/nonce) via `4x cbz w8` early exit (prologue zeroes iter-0 `R60_BUF` so iter-0 evaluates to `K60_H7 = 0xec9fcd13 != 0`), zero-`[x0]`-load `p1_prep` (`w24=w16`, `w23=w17`, `w4=SIGMA0_640`, `w26=w31_base`, in-place `w1` advance), and centered `x28`/`x29`. Non-zero `target_top` dispatches to the general `pp3` kernel in `sha256d_crypto.c`. Updated the 2-stage startup auto-tuner in `sha256d.c` to probe all 42 top candidates and set `SHA256D_CRYPTO_VAR_FALLBACK` to `4way-asm-s42-pp4` (`26.391 / 105.520 MH/s` 3×64M median, peak `105.539 MH/s`).
+6. **Trials 6–9 (Reverted — 4 consecutive no-gain trials, stopping optimization)**:
+   - Trial 6: `SHA256D_CRYPTO_CHUNK_NONCES = 65536` (`26.395` 1T / `104.871` 4T median vs `105.520`, no 4T gain; reverted to `16384`).
+   - Trial 7: Replacing `8x str q` with `4x stp q,q` in `p1_read` Q4..Q11 regressed to `26.300` 1T (`stp q,q` steals `V0` slots; reverted).
+   - Trial 8: Uop-weighted centered chunk interleaving regressed to `26.336` 1T (reverted).
+   - Trial 9: `-flto=auto` in `Makefile` measured `26.386` 1T / `105.431` 4T median (within noise since the hot loop is hand-written `.S` assembly; reverted).
+
+### Real Pi 5 Apples-to-Apples Progression (3×64M Nonces, 2.40 GHz, `throttled=0x0`, `EXT5V_V=5.075V`, `54.9–60.4°C`)
+
+| Milestone / Variant | Insns/n | `V0` ops/n | 1T Median (MH/s) | 4T Median (MH/s) | 4T Peak (MH/s) | 4T vs `e843626` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `3way-asm-s40` (`e843626` best) | 351.3 | 91.0 | 24.152 | 96.505 | 96.577 | 1.000x |
+| `3way-asm-s36-r3` (Trial 1) | 334.3 | 92.0 | 24.663 | 98.121 | 98.127 | 1.017x |
+| `4way-asm-s40-pp` (Trial 2) | 354.5 | 91.0 | 25.697 | 102.742 | 102.759 | 1.065x |
+| `4way-asm-s42-pp2` (Trial 3) | 362.8 | 90.5 | 25.816 | 103.211 | 103.230 | 1.069x |
+| `4way-asm-s41-pp3` (Trial 4) | 358.2 | 90.8 | 26.282 | 105.099 | 105.104 | 1.089x |
+| **`4way-asm-s42-pp4` (Trial 5, auto-tuned)** | **356.8** | **90.5** | **26.391** | **105.520** | **105.539** | **1.093x (+9.34%)** |
+
+### Full Real Pi 5 `bench-pi5.sh 16000000` Comparison (Before `e843626` vs Final)
+Measured with `sudo bash scripts/bench-pi5.sh 16000000` (2.40 GHz, `ondemand`, final run `59.8–60.4°C`, `throttled=0x0`, `EXT5V_V=5.036V`):
+
+#### Backends (Main Pass, 16M Nonces)
+
+| Backend | Before `e843626` 1T (MH/s) | Before `e843626` 4T (MH/s) | Final 1T (MH/s) | Final 4T (MH/s) |
+| --- | ---: | ---: | ---: | ---: |
+| `scalar` | 2.228 | 8.903 | 2.228 | 8.907 |
+| `NEON` | 3.520 | 13.714 | 3.520 | 14.079 |
+| `NEON+scalar` | 5.004 | 19.728 | 5.012 | 20.028 |
+| **`crypto` (auto-tuned)** | **24.151** (`3way-asm-s40`) | **96.467** (`3way-asm-s40`) | **26.388** (`4way-asm-s42-pp4`) | **105.482** (`4way-asm-s42-pp4`) |
+
+#### All 46 Selectable ARMv8 SHA2 Variants (16M Nonces, Real Pi 5)
+
+| Variant | Final 1T (MH/s) | 1T vs `baseline` | Final 4T (MH/s) | 4T vs `baseline` | Note |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `baseline` | 16.348 | 1.00x | 65.204 | 1.00x | |
+| `2way` | 18.273 | 1.12x | 73.072 | 1.12x | |
+| `3way` | 19.402 | 1.19x | 77.584 | 1.19x | |
+| `4way` | 19.275 | 1.18x | 77.069 | 1.18x | |
+| `2way-early` | 15.755 | 0.96x | 62.984 | 0.97x | |
+| `3way-early` | 17.407 | 1.06x | 69.581 | 1.07x | |
+| `4way-early` | 17.543 | 1.07x | 70.140 | 1.08x | |
+| `3way-asm` | 21.947 | 1.34x | 87.804 | 1.35x | |
+| `3way-asm-r55` | 22.229 | 1.36x | 88.820 | 1.36x | |
+| `3way-asm-s31` | 23.533 | 1.44x | 93.957 | 1.44x | |
+| `3way-asm-s35` | 23.829 | 1.46x | 95.834 | 1.47x | |
+| `3way-asm-s36` | 24.101 | 1.47x | 96.352 | 1.48x | |
+| `3way-asm-s40` | 24.150 | 1.48x | 96.558 | 1.48x | `e843626` auto-tuned |
+| `3way-asm-v2` | 21.788 | 1.33x | 87.113 | 1.34x | |
+| `3way-asm-s31-v2` | 23.133 | 1.42x | 92.534 | 1.42x | |
+| `3way-asm-s35-v2` | 23.675 | 1.45x | 94.621 | 1.45x | |
+| `3way-asm-s35-v3` | 23.001 | 1.41x | 91.819 | 1.41x | |
+| `3way-asm-v4` | 21.019 | 1.29x | 84.016 | 1.29x | |
+| `3way-asm-s31-v4` | 22.158 | 1.36x | 88.564 | 1.36x | |
+| `3way-asm-s35-v3x` | 22.887 | 1.40x | 91.472 | 1.40x | |
+| `3way-asm-s35-v4` | 22.057 | 1.35x | 88.215 | 1.35x | |
+| `3way-asm-s31-r3` | 23.902 | 1.46x | 95.599 | 1.47x | Trial 1 |
+| `3way-asm-s35-r3` | 24.276 | 1.48x | 97.087 | 1.49x | Trial 1 |
+| `3way-asm-s36-r3` | 24.662 | 1.51x | 98.518 | 1.51x | Trial 1 best |
+| `3way-asm-s40-r3` | 24.558 | 1.50x | 98.199 | 1.51x | Trial 1 |
+| `3way-asm-s44-r3` | 23.595 | 1.44x | 94.349 | 1.45x | Trial 1 |
+| `4way-asm-s31-pp` | 24.692 | 1.51x | 98.553 | 1.51x | Trial 2 |
+| `4way-asm-s35-pp` | 25.210 | 1.54x | 100.402 | 1.54x | Trial 2 |
+| `4way-asm-s36-pp` | 25.493 | 1.56x | 101.930 | 1.56x | Trial 2 |
+| `4way-asm-s40-pp` | 25.697 | 1.57x | 102.753 | 1.58x | Trial 2 best |
+| `4way-asm-s44-pp` | 25.261 | 1.55x | 101.031 | 1.55x | Trial 2 |
+| `4way-asm-s36-pp2` | 25.489 | 1.56x | 101.939 | 1.56x | Trial 3 |
+| `4way-asm-s40-pp2` | 25.751 | 1.58x | 102.963 | 1.58x | Trial 3 |
+| `4way-asm-s41-pp2` | 25.762 | 1.58x | 102.871 | 1.58x | Trial 3 |
+| `4way-asm-s42-pp2` | 25.812 | 1.58x | 103.237 | 1.58x | Trial 3 best |
+| `4way-asm-s44-pp2` | 25.443 | 1.56x | 101.658 | 1.56x | Trial 3 |
+| `4way-asm-s36-pp3` | 25.961 | 1.59x | 103.819 | 1.59x | Trial 4 |
+| `4way-asm-s40-pp3` | 26.209 | 1.60x | 104.809 | 1.61x | Trial 4 |
+| `4way-asm-s41-pp3` | 26.280 | 1.61x | 105.027 | 1.61x | Trial 4 best |
+| `4way-asm-s42-pp3` | 26.191 | 1.60x | 104.692 | 1.61x | Trial 4 |
+| `4way-asm-s43-pp3` | 25.838 | 1.58x | 103.319 | 1.58x | Trial 4 |
+| `4way-asm-s40-pp4` | 26.175 | 1.60x | 104.667 | 1.61x | Trial 5 |
+| `4way-asm-s41-pp4` | 26.310 | 1.61x | 105.083 | 1.61x | Trial 5 |
+| **`4way-asm-s42-pp4`** | **26.386** | **1.61x** | **105.538** | **1.62x** | **auto-tuned (fastest 1T & 4T)** |
+| `4way-asm-s43-pp4` | 26.279 | 1.61x | 105.066 | 1.61x | Trial 5 |
+| `4way-asm-s44-pp4` | 25.994 | 1.59x | 103.952 | 1.59x | Trial 5 |
+
+### Real Pi 5 Correctness & Live Deployment Verification
+- **Native test suite (`native/test_sha256d`)**: Passed on Pi 5 across `scalar`, `NEON`, `NEON+scalar`, auto-tuned `crypto[auto -> 4way-asm-s42-pp4]`, and all 46 explicit crypto variants (`baseline` through `4way-asm-s44-pp4`).
+- **Python unit suite (`python3 -m unittest tools.test_vectors tools.test_stratum tools.test_native_hash tools.test_display`)**: Passed (`49/49 OK` in 28.56s on Pi 5).
+- **Live deployment (`/home/lotterypi/lottery-miner-pi5`, `lottery-miner-pi5.service`)**:
+  - Service status: `active` and `enabled` (preserving `status.json`, `collector.json`, pool/wallet config, and existing systemd drop-ins).
+  - Active hasher: `native (crypto/4way-asm-s42-pp4, 4 threads)`, `libsha256d.so` sha256 `1dc2085ae555b6364cf3f2751b97f6bb44cfdecd7ae2d0a893c0d9873529ee92`.
+  - Live mining (`status.json` via port 8765): **105.26 MH/s** rolling (`~102.4 MH/s` cumulative over first 80 s including startup; up **+64.7%** from prior installed live baseline of **63.89 MH/s**), `pool_connected=true`, `pool_authorized=true`, 4 shares accepted / 0 rejected / 0 stale, 2.40 GHz, CPU temperature `71.6–72.5°C` (`temp_throttled=false`). Note: `vcgencmd get_throttled` reported `0x50000` (historical under-voltage bit under sustained 4-core load, `EXT5V_V=4.78V`, current throttle bits `0x0`).

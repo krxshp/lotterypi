@@ -1188,6 +1188,30 @@ def emit_p1_prep_lane_chunks(li: int, rel_base: int, level: int) -> list[list[st
             "\teor w27, w27, w14, lsr #10",
             "\tadd w16, w16, w27",
         ])
+        if level >= 4:
+            # su0_44 = sha256su0(W[28..31], W[32..35]) while W[28..32] live in w12..w16
+            chunks.append([
+                "\tror w30, w13, #7",
+                "\teor w30, w30, w13, ror #18",
+                "\teor w30, w30, w13, lsr #3",
+                "\tadd w30, w12, w30",
+                "\tror w27, w14, #7",
+                "\teor w27, w27, w14, ror #18",
+                "\teor w27, w27, w14, lsr #3",
+                "\tadd w27, w13, w27",
+                _emit_stp_w("w30", "w27", rel_base + 144),
+            ])
+            chunks.append([
+                "\tror w30, w15, #7",
+                "\teor w30, w30, w15, ror #18",
+                "\teor w30, w30, w15, lsr #3",
+                "\tadd w30, w14, w30",
+                "\tror w27, w16, #7",
+                "\teor w27, w27, w16, ror #18",
+                "\teor w27, w27, w16, lsr #3",
+                "\tadd w27, w15, w27",
+                _emit_stp_w("w30", "w27", rel_base + 152),
+            ])
         # W[33] = w17 + s0(W[18]) + W[26] + s1(W[31])
         chunks.append([
             "\tror w27, w9, #7",
@@ -3665,6 +3689,3730 @@ def emit_chunk_function_pipelined_r3(
     )
 
 
+# ---------------------------------------------------------------------------
+# Round 4 (Real Pi 5 silicon): Zero-bubble scheduling without V1-su0 shifts
+# (On Cortex-A76, ASIMD USHR/SLI execute on V0, competing with SHA256*.)
+# Keeps V_PAD_W1/V_PAD2_W3/V_P2_SU0_W3_BASE permanently live by reusing dead
+# w0_0..2 (v2, v8, v14) for Q56..59 precomputation, and extends scalar Pass 1
+# offloading through s44 (90 V0 ops/nonce).
+# ---------------------------------------------------------------------------
+
+
+def emit_pass1_pipelined_zb(
+    p1_off: int,
+    lane_stride: int,
+    level: int,
+) -> tuple[list[str], list[str]]:
+    """Zero-bubble Pass 1 rounds 4..59 for pure scalar-offload kernels (level 0..4)."""
+    assert level in (0, 1, 2, 3, 4)
+    p1_read = [
+        f"\tldp q0, q1, [sp, #{p1_off + 0 * lane_stride}]",
+        f"\tldp q6, q7, [sp, #{p1_off + 1 * lane_stride}]",
+        f"\tldp q12, q13, [sp, #{p1_off + 2 * lane_stride}]",
+    ]
+    # Rounds 4..7 (V_P1_WK4) + W[16..23] loads + early loads of k_p1_wk12 (KB) and K16 (KA)
+    for li in range(3):
+        a, e, w0, w1 = LANES[li][0], LANES[li][1], LANES[li][2], LANES[li][3]
+        p1_read.append(f"\tmov v{SAVED}.16b, v{a}.16b")
+        p1_read.append(f"\tldp q{w0}, q{w1}, [sp, #{p1_off + li * lane_stride + 32}]")
+        p1_read.append(f"\tsha256h q{a}, q{e}, v{V_P1_WK4}.4s")
+        if li == 0:
+            p1_read.append(f"\tldr q{KB}, [x6, #{OFF_P1_WK12}]")
+        elif li == 1:
+            p1_read.append(f"\tldr q{KA}, [x6, #{OFF_K16}]")
+        p1_read.append(f"\tsha256h2 q{e}, q{SAVED}, v{V_P1_WK4}.4s")
+
+    # Rounds 8..11 (V_P1_WK8) + W[24..31] loads
+    for li in range(3):
+        a, e, w2, w3 = LANES[li][0], LANES[li][1], LANES[li][4], LANES[li][5]
+        p1_read.append(f"\tmov v{SAVED}.16b, v{a}.16b")
+        p1_read.append(f"\tldp q{w2}, q{w3}, [sp, #{p1_off + li * lane_stride + 64}]")
+        p1_read.append(f"\tsha256h q{a}, q{e}, v{V_P1_WK8}.4s")
+        p1_read.append(f"\tsha256h2 q{e}, q{SAVED}, v{V_P1_WK8}.4s")
+
+    # Rounds 12..15 (KB = k_p1_wk12): preload Q16..19 lane 0 wk early + load K20 into KB
+    q16_wk0 = WKB if level >= 1 else WKA
+    p1_read += [
+        f"\tmov v{SAVED}.16b, v{LANES[0][0]}.16b",
+        f"\tsha256h q{LANES[0][0]}, q{LANES[0][1]}, v{KB}.4s",
+        f"\tsha256h2 q{LANES[0][1]}, q{SAVED}, v{KB}.4s",
+        f"\tmov v{SAVED}.16b, v{LANES[1][0]}.16b",
+        f"\tsha256h q{LANES[1][0]}, q{LANES[1][1]}, v{KB}.4s",
+        f"\tadd v{q16_wk0}.4s, v{LANES[0][2]}.4s, v{KA}.4s",
+        f"\tsha256h2 q{LANES[1][1]}, q{SAVED}, v{KB}.4s",
+        f"\tmov v{SAVED}.16b, v{LANES[2][0]}.16b",
+        f"\tsha256h q{LANES[2][0]}, q{LANES[2][1]}, v{KB}.4s",
+        f"\tsha256h2 q{LANES[2][1]}, q{SAVED}, v{KB}.4s",
+        f"\tldr q{KB}, [x6, #{OFF_K20}]",
+    ]
+
+    p1_rest: list[str] = []
+    a0, e0, w0_0, w1_0, w2_0, w3_0 = LANES[0]
+    a1, e1, w0_1, w1_1, w2_1, w3_1 = LANES[1]
+    a2, e2, w0_2, w1_2, w2_2, w3_2 = LANES[2]
+
+    if level >= 1:
+        # Q16..19 (wk_parity=1): load W[32..35] from P1_BUF, preload Q20..23 lane 0 into WKA at t=4
+        p1_read += [
+            f"\tmov v{SAVED}.16b, v{a0}.16b",
+            f"\tadd v{WKA}.4s, v{w0_1}.4s, v{KA}.4s",
+            f"\tsha256h q{a0}, q{e0}, v{WKB}.4s",
+            f"\tldr q{w0_0}, [sp, #{p1_off + 0 * lane_stride + 96}]",
+            f"\tsha256h2 q{e0}, q{SAVED}, v{WKB}.4s",
+
+            f"\tmov v{SAVED}.16b, v{a1}.16b",
+            f"\tadd v{WKB}.4s, v{w0_2}.4s, v{KA}.4s",
+            f"\tsha256h q{a1}, q{e1}, v{WKA}.4s",
+            f"\tldr q{w0_1}, [sp, #{p1_off + 1 * lane_stride + 96}]",
+            f"\tldr q{w0_2}, [sp, #{p1_off + 2 * lane_stride + 96}]",
+            f"\tsha256h2 q{e1}, q{SAVED}, v{WKA}.4s",
+
+            f"\tmov v{SAVED}.16b, v{a2}.16b",
+            f"\tadd v{WKA}.4s, v{w1_0}.4s, v{KB}.4s",
+            f"\tsha256h q{a2}, q{e2}, v{WKB}.4s",
+            f"\tsha256h2 q{e2}, q{SAVED}, v{WKB}.4s",
+        ]
+
+    if level >= 2:
+        # Q20..23 (KB=K20, KA=K16 dead): early-load K24 into KA at t=0 and K28 into KB at t=2
+        # so single 5-cycle ldr q finishes well before add WKA, w2_0, KA at t=7!
+        p1_read += [
+            f"\tmov v{SAVED}.16b, v{a0}.16b",
+            f"\tadd v{WKB}.4s, v{w1_1}.4s, v{KB}.4s",
+            f"\tldr q{KA}, [x6, #{OFF_K24}]",
+            f"\tsha256h q{a0}, q{e0}, v{WKA}.4s",
+            f"\tldr q{w1_0}, [sp, #{p1_off + 0 * lane_stride + 112}]",
+            f"\tsha256h2 q{e0}, q{SAVED}, v{WKA}.4s",
+
+            f"\tmov v{SAVED}.16b, v{a1}.16b",
+            f"\tadd v{WKA}.4s, v{w1_2}.4s, v{KB}.4s",
+            f"\tldr q{KB}, [x6, #{OFF_K28}]",
+            f"\tsha256h q{a1}, q{e1}, v{WKB}.4s",
+            f"\tldr q{w1_1}, [sp, #{p1_off + 1 * lane_stride + 112}]",
+            f"\tldr q{w1_2}, [sp, #{p1_off + 2 * lane_stride + 112}]",
+            f"\tsha256h2 q{e1}, q{SAVED}, v{WKB}.4s",
+
+            f"\tmov v{SAVED}.16b, v{a2}.16b",
+            f"\tsha256h q{a2}, q{e2}, v{WKA}.4s",
+            f"\tsha256h2 q{e2}, q{SAVED}, v{WKA}.4s",
+        ]
+        q20_su1 = [
+            f"\tsha256su1 v{w1_0}.4s, v{w3_0}.4s, v{w0_0}.4s",
+            f"\tadd v{WKA}.4s, v{w2_0}.4s, v{KA}.4s",
+            f"\tsha256su1 v{w1_1}.4s, v{w3_1}.4s, v{w0_1}.4s",
+            f"\tsha256su1 v{w1_2}.4s, v{w3_2}.4s, v{w0_2}.4s",
+        ]
+        if level == 2:
+            p1_rest += q20_su1
+        else:
+            p1_read += q20_su1
+
+    if level >= 3:
+        # Q24..27 (KA=K24, KB=K28): load precomputed su0_40 from P1_BUF + 128.
+        # For level >= 4, also early-load K32 into KA at t=2 (ready 5 cycles later, before Q28 su1).
+        q24_k32 = [f"\tldr q{KA}, [x6, #{OFF_K32}]"] if level >= 4 else []
+        p1_read += [
+            f"\tmov v{SAVED}.16b, v{a0}.16b",
+            f"\tadd v{WKB}.4s, v{w2_1}.4s, v{KA}.4s",
+            f"\tsha256h q{a0}, q{e0}, v{WKA}.4s",
+            f"\tldr q{w2_0}, [sp, #{p1_off + 0 * lane_stride + 128}]",
+            f"\tsha256h2 q{e0}, q{SAVED}, v{WKA}.4s",
+
+            f"\tmov v{SAVED}.16b, v{a1}.16b",
+            f"\tadd v{WKA}.4s, v{w2_2}.4s, v{KA}.4s",
+            *q24_k32,
+            f"\tsha256h q{a1}, q{e1}, v{WKB}.4s",
+            f"\tldr q{w2_1}, [sp, #{p1_off + 1 * lane_stride + 128}]",
+            f"\tldr q{w2_2}, [sp, #{p1_off + 2 * lane_stride + 128}]",
+            f"\tsha256h2 q{e1}, q{SAVED}, v{WKB}.4s",
+
+            f"\tmov v{SAVED}.16b, v{a2}.16b",
+            f"\tsha256h q{a2}, q{e2}, v{WKA}.4s",
+            f"\tsha256h2 q{e2}, q{SAVED}, v{WKA}.4s",
+        ]
+        q24_su1 = [
+            f"\tsha256su1 v{w2_0}.4s, v{w0_0}.4s, v{w1_0}.4s",
+            f"\tadd v{WKA}.4s, v{w3_0}.4s, v{KB}.4s",
+            f"\tsha256su1 v{w2_1}.4s, v{w0_1}.4s, v{w1_1}.4s",
+            f"\tsha256su1 v{w2_2}.4s, v{w0_2}.4s, v{w1_2}.4s",
+        ]
+        if level == 3:
+            p1_rest += q24_su1
+        else:
+            p1_read += q24_su1
+
+    if level >= 4:
+        # Q28..31 (KA=K32 already loaded, KB=K28): load precomputed su0_44 from P1_BUF + 144,
+        # early-load K36 into KB at t=2 (ready before Q36).
+        p1_read += [
+            f"\tmov v{SAVED}.16b, v{a0}.16b",
+            f"\tadd v{WKB}.4s, v{w3_1}.4s, v{KB}.4s",
+            f"\tsha256h q{a0}, q{e0}, v{WKA}.4s",
+            f"\tldr q{w3_0}, [sp, #{p1_off + 0 * lane_stride + 144}]",
+            f"\tsha256h2 q{e0}, q{SAVED}, v{WKA}.4s",
+
+            f"\tmov v{SAVED}.16b, v{a1}.16b",
+            f"\tadd v{WKA}.4s, v{w3_2}.4s, v{KB}.4s",
+            f"\tldr q{KB}, [x6, #{OFF_K36}]",
+            f"\tsha256h q{a1}, q{e1}, v{WKB}.4s",
+            f"\tldr q{w3_1}, [sp, #{p1_off + 1 * lane_stride + 144}]",
+            f"\tldr q{w3_2}, [sp, #{p1_off + 2 * lane_stride + 144}]",
+            f"\tsha256h2 q{e1}, q{SAVED}, v{WKB}.4s",
+
+            f"\tmov v{SAVED}.16b, v{a2}.16b",
+            f"\tsha256h q{a2}, q{e2}, v{WKA}.4s",
+            f"\tsha256h2 q{e2}, q{SAVED}, v{WKA}.4s",
+        ]
+        p1_rest += [
+            f"\tsha256su1 v{w3_0}.4s, v{w1_0}.4s, v{w2_0}.4s",
+            f"\tadd v{WKA}.4s, v{w0_0}.4s, v{KA}.4s",
+            f"\tsha256su1 v{w3_1}.4s, v{w1_1}.4s, v{w2_1}.4s",
+            f"\tsha256su1 v{w3_2}.4s, v{w1_2}.4s, v{w2_2}.4s",
+        ]
+
+    all_quads_16_47 = [
+        (0, KA, None, (0, 1, 2, 3), 1, KB),
+        (1, KB, f"\tldp q{KA}, q{KB}, [x6, #{OFF_K24}]", (1, 2, 3, 0), 2, KA),
+        (2, KA, None, (2, 3, 0, 1), 3, KB),
+        (3, KB, f"\tldp q{KA}, q{KB}, [x6, #{OFF_K32}]", (3, 0, 1, 2), 0, KA),
+        (0, KA, None, (0, 1, 2, 3), 1, KB),
+        (1, KB, f"\tldp q{KA}, q{KB}, [x6, #{OFF_K40}]", (1, 2, 3, 0), 2, KA),
+        (2, KA, None, (2, 3, 0, 1), 3, KB),
+        (3, KB, f"\tldp q{KA}, q{KB}, [x6, #{OFF_K48}]", (3, 0, 1, 2), 0, KA),
+    ]
+    for w_slot, kreg, ld, sched, nw, nk in all_quads_16_47[level:]:
+        p1_rest += emit_rounds3_var_r3(
+            w_slot, kreg, load_pair=ld, post_sched=sched,
+            next_w_slot=nw, next_kreg=nk, wk_parity=0,
+        )
+
+    # Pass 1 rounds 48..59 (schedule-free, alternating parity 0 -> 1 -> 0 -> 1 into Q60):
+    # V_PAD_W1/V_PAD2_W3/V_P2_SU0_W3_BASE stay live across the loop — zero constant reloads!
+    p1_rest += emit_rounds3_var_r3(
+        0, KA,
+        post_w2_loads=[f"\tldr q{KA}, [x6, #{OFF_K56}]"],
+        next_w_slot=1, next_kreg=KB, wk_parity=0,
+    )
+    p1_rest += emit_rounds3_var_r3(
+        1, KB,
+        post_w2_loads=[f"\tldr q{KB}, [x6, #{OFF_K60}]"],
+        next_w_slot=2, next_kreg=KA, wk_parity=1,
+    )
+    p1_rest += emit_rounds3_var_r3(
+        2, KA,
+        post_w2_loads=[f"\tldr q{KA}, [x0, #{PREP_OFF_MIDSTATE_ABCD_K0}]"],
+        next_w_slot=3, next_kreg=KB, wk_parity=0,
+    )
+
+    return p1_read, p1_rest
+
+
+def emit_pass2_main_r60_hoisted_zb() -> tuple[list[str], list[str]]:
+    """Zero-bubble Pass 2 rounds 16..59h2 reusing dead w0_0..2 for Q56 precomputation.
+
+    Preserves V_PAD_W1 (v27), V_PAD2_W3 (v29), and V_P2_SU0_W3_BASE (v31) across the loop!
+    """
+    quads_16_43 = [
+        (0, KA, None, None, (0, 1, 2, 3), 1, KB),
+        (1, KB, f"\tldp q{KA}, q{KB}, [x6, #{OFF_K24}]", None, (1, 2, 3, 0), 2, KA),
+        (2, KA, None, None, (2, 3, 0, 1), 3, KB),
+        (3, KB, f"\tldp q{KA}, q{KB}, [x6, #{OFF_K32}]", None, (3, 0, 1, 2), 0, KA),
+        (0, KA, None, None, (0, 1, 2, 3), 1, KB),
+        (1, KB, f"\tldp q{KA}, q{KB}, [x6, #{OFF_K40}]", None, (1, 2, 3, 0), 2, KA),
+        (2, KA, None, [f"\tldr q{KA}, [x6, #{OFF_K48}]"], (2, 3, 0, 1), 3, KB),
+    ]
+    p2_head: list[str] = []
+    for w_slot, kreg, ld, pw2, sched, nw, nk in quads_16_43:
+        p2_head += emit_rounds3_var_r3(
+            w_slot, kreg, load_pair=ld, post_w2_loads=pw2, post_sched=sched,
+            next_w_slot=nw, next_kreg=nk, wk_parity=0,
+        )
+
+    a0, e0, w0_0, w1_0, w2_0, w3_0 = LANES[0]
+    a1, e1, w0_1, w1_1, w2_1, w3_1 = LANES[1]
+    a2, e2, w0_2, w1_2, w2_2, w3_2 = LANES[2]
+
+    # Q44..47 (KB=K44, KA=K48 ready, parity=0 -> preloads WKB = w0_0 + K48 at t=4)
+    p2_head += emit_rounds3_var_r3(
+        3, KB,
+        post_w2_loads=[f"\tldr q{KB}, [x6, #{OFF_K52}]"],
+        next_w_slot=0, next_kreg=KA, wk_parity=0,
+    )
+    p2_head += [
+        f"\tstr q{w2_0}, [sp, #32]",
+        f"\tstp d{w3_0}, d{w1_0}, [sp, #48]",
+    ]
+
+    # Q48..51 (KA=K48, KB=K52 ready, parity=1 -> preloads WKA = w1_0 + K52 at t=4):
+    # w0_0 (v2) was already consumed at t=4 of Q44..47 -> load K56 directly into v2!
+    p2_head += emit_rounds3_var_r3(
+        0, KA,
+        early_loads=[f"\tldr q{w0_0}, [x6, #{OFF_K56}]"],
+        next_w_slot=1, next_kreg=KB, wk_parity=1,
+    )
+
+    # Q52..55 (KB=K52, w0_0=K56, w0_1/w0_2 dead, parity=0):
+    # Precompute w2_0+K56 -> w0_1 (v8), w2_1+K56 -> w0_2 (v14), w2_2+K56 -> w0_0 (v2)!
+    p2_head += [
+        f"\tmov v{SAVED}.16b, v{a0}.16b",
+        f"\tadd v{WKB}.4s, v{w1_1}.4s, v{KB}.4s",
+        f"\tadd v{w0_1}.4s, v{w2_0}.4s, v{w0_0}.4s",
+        f"\tsha256h q{a0}, q{e0}, v{WKA}.4s",
+        f"\tsha256h2 q{e0}, q{SAVED}, v{WKA}.4s",
+
+        f"\tmov v{SAVED}.16b, v{a1}.16b",
+        f"\tadd v{WKA}.4s, v{w1_2}.4s, v{KB}.4s",
+        f"\tadd v{w0_2}.4s, v{w2_1}.4s, v{w0_0}.4s",
+        f"\tsha256h q{a1}, q{e1}, v{WKB}.4s",
+        f"\tsha256h2 q{e1}, q{SAVED}, v{WKB}.4s",
+
+        f"\tmov v{SAVED}.16b, v{a2}.16b",
+        f"\tadd v{w0_0}.4s, v{w2_2}.4s, v{w0_0}.4s",
+        f"\tsha256h q{a2}, q{e2}, v{WKA}.4s",
+        f"\tsha256h2 q{e2}, q{SAVED}, v{WKA}.4s",
+
+        f"\tstr q{w2_1}, [sp, #96]",
+        f"\tstp d{w3_1}, d{w1_1}, [sp, #112]",
+    ]
+
+    p2_tail = [
+        f"\tstr q{w2_2}, [sp, #160]",
+        f"\tstp d{w3_2}, d{w1_2}, [sp, #176]",
+        f"\tsha256h2 q{e0}, q{a0}, v{w0_1}.4s",
+        "\tcmp w7, w3",
+        "\tcsel w26, wzr, w26, eq",
+        f"\tsha256h2 q{e1}, q{a1}, v{w0_2}.4s",
+        f"\tstp q{a0}, q{e0}, [sp, #0]",
+        f"\tsha256h2 q{e2}, q{a2}, v{w0_0}.4s",
+        f"\tstp q{a1}, q{e1}, [sp, #64]",
+        f"\tstp q{a2}, q{e2}, [sp, #128]",
+    ]
+    return p2_head, p2_tail
+
+
+def emit_chunk_function_pipelined_zb(name: str, level: int) -> tuple[list[str], dict]:
+    """Emit zero-bubble pure-scalar-offload 3-way SHA2 chunk scanner (level 0..4)."""
+    assert level in (0, 1, 2, 3, 4)
+    r60_bytes = 192
+    lane_strides = {0: 96, 1: 112, 2: 128, 3: 144, 4: 160}
+    center_offs = {0: 96, 1: 112, 2: 128, 3: 192, 4: 224}
+    lane_stride = lane_strides[level]
+    center_off = center_offs[level]
+    p1_off = r60_bytes
+    p1_bytes = 3 * lane_stride
+    save_off = p1_off + p1_bytes
+    frame_size = save_off + 176
+    assert frame_size % 16 == 0
+
+    lbl_loop = f".L{name}_loop"
+    lbl_hit_prev = f".L{name}_hit_prev"
+    lbl_done = f".L{name}_done"
+    lbl_empty = f".L{name}_empty"
+
+    p1_read, p1_rest = emit_pass1_pipelined_zb(p1_off, lane_stride, level)
+    p1q60_p2e, p2e_blocked = emit_p1_q60_and_p2_early_r3(p2_q16_v1_lane=None)
+    p2_head, p2_tail = emit_pass2_main_r60_hoisted_zb()
+
+    r60_lanes = emit_scalar_check_r60_lanes()
+    r60_all = r60_lanes[0] + r60_lanes[1] + r60_lanes[2]
+
+    prep_chunks = (
+        [["\tadd w1, w1, w24"]]
+        + emit_p1_prep_lane_chunks(0, 0 * lane_stride - center_off, level)
+        + emit_p1_prep_lane_chunks(1, 1 * lane_stride - center_off, level)
+        + emit_p1_prep_lane_chunks(2, 2 * lane_stride - center_off, level)
+    )
+
+    p1_read_sched = p1_read
+    r60_chunks = [[s] for s in r60_all]
+
+    unified_crypto = p1_rest + p1q60_p2e + p2_head
+    p2e_offset = len(p1_rest)
+    unified_blocked = {p2e_offset + idx for idx in p2e_blocked}
+
+    unified_sched = interleave_chunks(
+        unified_crypto, prep_chunks + r60_chunks, unified_blocked
+    )
+
+    loop_body = (
+        p1_read_sched
+        + unified_sched
+        + p2_tail
+        + [
+            f"\tcbnz w26, {lbl_hit_prev}",
+            "\tsubs w7, w7, #1",
+            f"\tb.ne {lbl_loop}",
+        ]
+    )
+
+    min_r60_gap, min_p1_gap = _verify_pipelined_loop(
+        name, loop_body, p1_off, lane_stride, center_off
+    )
+
+    zero_r60 = [f"\tstp xzr, xzr, [sp, #{off}]" for off in range(0, r60_bytes, 16)]
+    init_p1_templates = [
+        "\tldp q0, q1, [x0]",
+        "\tldr q2, [x0, #32]",
+    ]
+    for li in range(3):
+        b = p1_off + li * lane_stride
+        init_p1_templates.append(f"\tstp q0, q1, [sp, #{b}]")
+        init_p1_templates.append(f"\tstr q2, [sp, #{b + 32}]")
+    init_group0: list[str] = []
+    for li in range(3):
+        for ch in emit_p1_prep_lane_chunks(li, li * lane_stride - center_off, level):
+            init_group0.extend(ch)
+
+    lines = [
+        "\t.text",
+        f"\t.hidden {name}",
+        f"\t.globl {name}",
+        "\t.p2align 6",
+        f"\t.type {name}, %function",
+        f"{name}:",
+        "\t.cfi_startproc",
+        f"\tcbz w3, {lbl_empty}",
+        f"\tsub sp, sp, #{frame_size}",
+        f"\t.cfi_def_cfa_offset {frame_size}",
+        f"\tadd x9, sp, #{save_off}",
+        "\tstp x19, x20, [x9, #0]",
+        "\tstp x21, x22, [x9, #16]",
+        "\tstp x23, x24, [x9, #32]",
+        "\tstp x25, x26, [x9, #48]",
+        "\tstp x27, x28, [x9, #64]",
+        "\tstp x29, x30, [x9, #80]",
+        "\tstp d8, d9, [x9, #96]",
+        "\tstp d10, d11, [x9, #112]",
+        "\tstp d12, d13, [x9, #128]",
+        "\tstp d14, d15, [x9, #144]",
+        "\tstr x5, [x9, #160]",
+        "\tadrp x6, .Lcrypto_k",
+        "\tadd x6, x6, :lo12:.Lcrypto_k",
+        "\tldp w19, w20, [x0, #96]",
+        "\tldp w21, w22, [x0, #104]",
+        "\tldr w5, [x0, #112]",
+        "\tlsl w23, w2, #1",
+        "\tadd w24, w23, w2",
+        f"\tmovz w25, #0x{K60_H7 & 0xFFFF:04x}",
+        f"\tmovk w25, #0x{(K60_H7 >> 16) & 0xFFFF:04x}, lsl #16",
+        f"\tadd x29, sp, #{p1_off + center_off}",
+        f"\tldp q{V_MID_ABCD}, q{V_MID_EFGH}, [x0, #64]",
+        f"\tldp q{V_INIT2_ABCD}, q{V_INIT2_EFGH}, [x6, #{OFF_INIT2_ABCD}]",
+        f"\tldr q{V_PAD_W1}, [x6, #{OFF_PAD_W1}]",
+        f"\tldp q{V_P1_WK4}, q{V_P1_WK8}, [x6, #{OFF_P1_WK4}]",
+        f"\tldp q{V_PAD2_W3}, q{V_P2_SU0_W3_BASE}, [x6, #{OFF_PAD2_W3}]",
+        *zero_r60,
+        *init_p1_templates,
+        *init_group0,
+        "\tmov w7, w3",
+        "\t.p2align 6",
+        f"{lbl_loop}:",
+        *loop_body,
+        *r60_all,
+        f"\tldr x5, [sp, #{save_off + 160}]",
+        "\tcbz w26, 1f",
+        "\tsub w7, w3, #1",
+        "\tstr w7, [x5]",
+        "\tmov w0, w26",
+        f"\tb {lbl_done}",
+        "1:",
+        "\tstr w3, [x5]",
+        "\tmov w0, wzr",
+        f"\tb {lbl_done}",
+        f"{lbl_hit_prev}:",
+        f"\tldr x5, [sp, #{save_off + 160}]",
+        "\tsub w7, w3, w7",
+        "\tsub w7, w7, #1",
+        "\tstr w7, [x5]",
+        "\tmov w0, w26",
+        f"{lbl_done}:",
+        f"\tadd x9, sp, #{save_off}",
+        "\tldp d14, d15, [x9, #144]",
+        "\tldp d12, d13, [x9, #128]",
+        "\tldp d10, d11, [x9, #112]",
+        "\tldp d8, d9, [x9, #96]",
+        "\tldp x29, x30, [x9, #80]",
+        "\tldp x27, x28, [x9, #64]",
+        "\tldp x25, x26, [x9, #48]",
+        "\tldp x23, x24, [x9, #32]",
+        "\tldp x21, x22, [x9, #16]",
+        "\tldp x19, x20, [x9, #0]",
+        f"\tadd sp, sp, #{frame_size}",
+        "\t.cfi_def_cfa_offset 0",
+        "\tret",
+        f"{lbl_empty}:",
+        "\tstr wzr, [x5]",
+        "\tmov w0, wzr",
+        "\tret",
+        "\t.cfi_endproc",
+        f"\t.size {name}, .-{name}",
+        "",
+    ]
+    return lines, _collect_loop_stats(
+        loop_body, {"min_r60_gap": min_r60_gap, "min_p1_gap": min_p1_gap}
+    )
+
+
+# ---------------------------------------------------------------------------
+# Round 5 (Real Pi 5 silicon): 4-way zero-bubble ping-pong P1_BUF kernels
+#
+# Silicon findings on Cortex-A76 (Raspberry Pi 5):
+#   1. In 3-way kernels, schedule-free quads repeat a lane every 6 V0 cycles,
+#      matching the 6-cycle mov+sha256h2 chain with zero slack and leaking
+#      +0.50 cycles/quad (13.00 cycles per 2 quads instead of 12.00).
+#      In 4-way kernels, lanes repeat every 8 V0 cycles -> exact 1.000 V0
+#      utilization on both schedule and schedule-free quads (16.00/16).
+#   2. FMOV Wd, Sn and MOV Vd.S[i], Wn both compete for V0 on Cortex-A76
+#      (+3.69 cycles per 3 lanes). Using stack-backed scalar su0 for Pass 2
+#      W[28..31] (str s -> ldr w -> s0+256 -> str w -> ldr q 16+ cycles later)
+#      eliminates all FMOV/INS V0 contention while keeping 1 V0 op/nonce saved.
+#   3. Swapping (a,e) <-> (w0,w1) register roles across Pass 1 -> Pass 2 lets
+#      INIT2_ABCD/EFGH load via ldp q during P1 Q56..59 (0 V0/V1 ops) and
+#      eliminates all 8 mov instructions in the P1 -> P2 transition.
+#   4. Ping-pong P1_BUF (x28=read_ptr, x29=write_ptr) removes the P1_BUF
+#      anti-dependence so p1_prep and r60_check spread across 100% of the loop,
+#      flattening sliding-window IPC below 4.0 even at s40 (91 V0 ops/nonce).
+# ---------------------------------------------------------------------------
+
+LANES4 = [
+    (0, 1, 2, 3, 4, 5),
+    (6, 7, 8, 9, 10, 11),
+    (12, 13, 14, 15, 16, 17),
+    (18, 19, 20, 21, 22, 23),
+]
+
+# Pass 2 swaps (a, e) <-> (w0, w1) so Pass 2 INIT2 loads into dead P1 w0/w1
+# while Pass 1 final (a64, e64) stay in place to become Pass 2 (w0, w1).
+P2_LANES4 = [
+    (2, 3, 0, 1, 4, 5),
+    (8, 9, 6, 7, 10, 11),
+    (14, 15, 12, 13, 16, 17),
+    (20, 21, 18, 19, 22, 23),
+]
+
+SAVED4 = 24
+WKA4 = 25
+WKB4 = 26
+KA4 = 27
+KB4 = 28
+V4_MID_ABCD = 29
+V4_MID_EFGH = 30
+V4_PAD_W1 = 31
+
+
+def emit_p1_prep_lane_chunks_4way(li: int, lane_stride: int, level: int) -> list[list[str]]:
+    """Compute Pass 1 a4, e4, and schedule words into [x29 + 0..159] for 4-way ping-pong.
+
+    Never modifies x28 (p1_read_ptr) or w26 (r60 hit mask).
+    Keeps w27 and w30 dead at every chunk boundary so p2_su0 can safely interleave.
+    For lanes 0..2, appends `add x29, x29, #lane_stride` at the end of the lane.
+    """
+    chunks: list[list[str]] = []
+
+    if li == 0:
+        chunks.append(["\trev w8, w1"])
+    elif li == 1:
+        chunks.append(["\tadd w8, w1, w2", "\trev w8, w8"])
+    elif li == 2:
+        chunks.append(["\tadd w8, w1, w23", "\trev w8, w8"])
+    else:
+        chunks.append(["\tadd w8, w1, w24", "\trev w8, w8"])
+
+    # a4, e4
+    chunks.append([
+        "\tadd w9, w8, w19",
+        "\tadd w10, w8, w20",
+        "\tstr w9, [x29, #0]",
+        "\tstr w10, [x29, #16]",
+    ])
+    # W[18] = w18_base + s0(w3), W[19] = w19_base + w3
+    chunks.append([
+        "\tror w9, w8, #7",
+        "\teor w9, w9, w8, ror #18",
+        "\teor w9, w9, w8, lsr #3",
+        "\tadd w9, w9, w21",
+    ])
+    chunks.append([
+        "\tadd w10, w8, w22",
+        "\tstp w9, w10, [x29, #40]",
+    ])
+    # W[20] = 0x80000000 ^ s1(W[18]), W[21] = s1(W[19])
+    chunks.append([
+        "\tror w11, w9, #17",
+        "\teor w11, w11, w9, ror #19",
+        "\teor w11, w11, w9, lsr #10",
+        "\teor w11, w11, #0x80000000",
+    ])
+    chunks.append([
+        "\tror w12, w10, #17",
+        "\teor w12, w12, w10, ror #19",
+        "\teor w12, w12, w10, lsr #10",
+        "\tstp w11, w12, [x29, #48]",
+    ])
+    # W[22] = 640 + s1(W[20])
+    chunks.append([
+        "\tror w13, w11, #17",
+        "\teor w13, w13, w11, ror #19",
+        "\teor w13, w13, w11, lsr #10",
+        "\tadd w13, w13, #640",
+    ])
+    # W[23] = w16 + s1(W[21])
+    chunks.append([
+        "\tldr w27, [x0, #32]",
+        "\tror w14, w12, #17",
+        "\teor w14, w14, w12, ror #19",
+        "\teor w14, w14, w12, lsr #10",
+        "\tadd w14, w14, w27",
+        "\tstp w13, w14, [x29, #56]",
+    ])
+    # W[24] = w17 + s1(W[22])
+    chunks.append([
+        "\tldr w27, [x0, #36]",
+        "\tror w15, w13, #17",
+        "\teor w15, w15, w13, ror #19",
+        "\teor w15, w15, w13, lsr #10",
+        "\tadd w15, w15, w27",
+    ])
+    if level >= 2:
+        # su0_36 = sha256su0(W[20..23], W[24..27])
+        chunks.append([
+            "\tror w27, w12, #7",
+            "\teor w27, w27, w12, ror #18",
+            "\teor w27, w27, w12, lsr #3",
+            "\tadd w16, w11, w27",
+        ])
+        chunks.append([
+            "\tror w27, w13, #7",
+            "\teor w27, w27, w13, ror #18",
+            "\teor w27, w27, w13, lsr #3",
+            "\tadd w17, w12, w27",
+            "\tstp w16, w17, [x29, #112]",
+        ])
+        chunks.append([
+            "\tror w27, w14, #7",
+            "\teor w27, w27, w14, ror #18",
+            "\teor w27, w27, w14, lsr #3",
+            "\tadd w16, w13, w27",
+        ])
+        chunks.append([
+            "\tror w27, w15, #7",
+            "\teor w27, w27, w15, ror #18",
+            "\teor w27, w27, w15, lsr #3",
+            "\tadd w17, w14, w27",
+            "\tstp w16, w17, [x29, #120]",
+        ])
+    # W[25] = W[18] + s1(W[23])
+    chunks.append([
+        "\tror w16, w14, #17",
+        "\teor w16, w16, w14, ror #19",
+        "\teor w16, w16, w14, lsr #10",
+        "\tadd w16, w16, w9",
+        "\tstp w15, w16, [x29, #64]",
+    ])
+    # W[26] = W[19] + s1(W[24]), W[27] = W[20] + s1(W[25])
+    chunks.append([
+        "\tror w17, w15, #17",
+        "\teor w17, w17, w15, ror #19",
+        "\teor w17, w17, w15, lsr #10",
+        "\tadd w17, w17, w10",
+    ])
+    chunks.append([
+        "\tror w8, w16, #17",
+        "\teor w8, w8, w16, ror #19",
+        "\teor w8, w8, w16, lsr #10",
+        "\tadd w8, w8, w11",
+        "\tstp w17, w8, [x29, #72]",
+    ])
+    # W[28] = W[21] + s1(W[26]), W[29] = W[22] + s1(W[27])
+    chunks.append([
+        "\tror w27, w17, #17",
+        "\teor w27, w27, w17, ror #19",
+        "\teor w27, w27, w17, lsr #10",
+        "\tadd w12, w12, w27",
+    ])
+    chunks.append([
+        "\tror w27, w8, #17",
+        "\teor w27, w27, w8, ror #19",
+        "\teor w27, w27, w8, lsr #10",
+        "\tadd w13, w13, w27",
+        "\tstp w12, w13, [x29, #80]",
+    ])
+    if level >= 3:
+        # su0_40 = sha256su0(W[24..27], W[28..31])
+        chunks.append([
+            "\tror w30, w16, #7",
+            "\teor w30, w30, w16, ror #18",
+            "\teor w30, w30, w16, lsr #3",
+            "\tadd w30, w15, w30",
+            "\tror w27, w17, #7",
+            "\teor w27, w27, w17, ror #18",
+            "\teor w27, w27, w17, lsr #3",
+            "\tadd w27, w16, w27",
+            "\tstp w30, w27, [x29, #128]",
+        ])
+        chunks.append([
+            "\tror w30, w8, #7",
+            "\teor w30, w30, w8, ror #18",
+            "\teor w30, w30, w8, lsr #3",
+            "\tadd w30, w17, w30",
+            "\tror w27, w12, #7",
+            "\teor w27, w27, w12, ror #18",
+            "\teor w27, w27, w12, lsr #3",
+            "\tadd w27, w8, w27",
+            "\tstp w30, w27, [x29, #136]",
+        ])
+    # W[30] = SIGMA0_640 + W[23] + s1(W[28]), W[31] = w31_base + W[24] + s1(W[29])
+    chunks.append([
+        "\tldp w27, w30, [x0, #56]",
+        "\tadd w14, w14, w27",
+        "\tror w27, w12, #17",
+        "\teor w27, w27, w12, ror #19",
+        "\teor w27, w27, w12, lsr #10",
+        "\tadd w14, w14, w27",
+        "\tadd w15, w15, w30",
+    ])
+    chunks.append([
+        "\tror w27, w13, #17",
+        "\teor w27, w27, w13, ror #19",
+        "\teor w27, w27, w13, lsr #10",
+        "\tadd w15, w15, w27",
+        "\tstp w14, w15, [x29, #88]",
+    ])
+    if level >= 1:
+        # W[32] = w32_base(w5) + W[25] + s1(W[30])
+        chunks.append([
+            "\tadd w16, w16, w5",
+            "\tror w27, w14, #17",
+            "\teor w27, w27, w14, ror #19",
+            "\teor w27, w27, w14, lsr #10",
+            "\tadd w16, w16, w27",
+        ])
+        if level >= 4:
+            # su0_44 = sha256su0(W[28..31], W[32..35])
+            chunks.append([
+                "\tror w30, w13, #7",
+                "\teor w30, w30, w13, ror #18",
+                "\teor w30, w30, w13, lsr #3",
+                "\tadd w30, w12, w30",
+                "\tror w27, w14, #7",
+                "\teor w27, w27, w14, ror #18",
+                "\teor w27, w27, w14, lsr #3",
+                "\tadd w27, w13, w27",
+                "\tstp w30, w27, [x29, #144]",
+            ])
+            chunks.append([
+                "\tror w30, w15, #7",
+                "\teor w30, w30, w15, ror #18",
+                "\teor w30, w30, w15, lsr #3",
+                "\tadd w30, w14, w30",
+                "\tror w27, w16, #7",
+                "\teor w27, w27, w16, ror #18",
+                "\teor w27, w27, w16, lsr #3",
+                "\tadd w27, w15, w27",
+                "\tstp w30, w27, [x29, #152]",
+            ])
+        # W[33] = w17 + s0(W[18]) + W[26] + s1(W[31])
+        chunks.append([
+            "\tldr w30, [x0, #36]",
+            "\tror w27, w9, #7",
+            "\teor w27, w27, w9, ror #18",
+            "\teor w27, w27, w9, lsr #3",
+            "\tadd w17, w17, w30",
+            "\tadd w17, w17, w27",
+        ])
+        chunks.append([
+            "\tror w30, w15, #17",
+            "\teor w30, w30, w15, ror #19",
+            "\teor w30, w30, w15, lsr #10",
+            "\tadd w17, w17, w30",
+            "\tstp w16, w17, [x29, #96]",
+        ])
+        # W[34] = W[18] + s0(W[19]) + W[27] + s1(W[32])
+        chunks.append([
+            "\tror w27, w10, #7",
+            "\teor w27, w27, w10, ror #18",
+            "\teor w27, w27, w10, lsr #3",
+            "\tadd w8, w8, w9",
+            "\tadd w8, w8, w27",
+        ])
+        chunks.append([
+            "\tror w30, w16, #17",
+            "\teor w30, w30, w16, ror #19",
+            "\teor w30, w30, w16, lsr #10",
+            "\tadd w8, w8, w30",
+        ])
+        # W[35] = W[19] + s0(W[20]) + W[28] + s1(W[33])
+        chunks.append([
+            "\tror w27, w11, #7",
+            "\teor w27, w27, w11, ror #18",
+            "\teor w27, w27, w11, lsr #3",
+            "\tadd w12, w12, w10",
+            "\tadd w12, w12, w27",
+        ])
+        chunks.append([
+            "\tror w30, w17, #17",
+            "\teor w30, w30, w17, ror #19",
+            "\teor w30, w30, w17, lsr #10",
+            "\tadd w12, w12, w30",
+            "\tstp w8, w12, [x29, #104]",
+        ])
+
+    if li < 3:
+        chunks[-1].append(f"\tadd x29, x29, #{lane_stride}")
+    return chunks
+
+
+def emit_scalar_check_r60_lanes4() -> list[list[str]]:
+    """Return [lane0, lane1, lane2, lane3] for 4-way compact round-60 check."""
+    l0 = emit_scalar_check_r60_lane(0)
+    assert l0[-2] == "\tcset w9, ls" and l0[-1] == "\torr w26, w26, w9, lsl #0"
+    l0 = l0[:-2] + ["\tcset w26, ls"]
+    return [
+        l0,
+        emit_scalar_check_r60_lane(1),
+        emit_scalar_check_r60_lane(2),
+        emit_scalar_check_r60_lane(3),
+    ]
+
+
+def emit_rounds4_var_zb(
+    lanes: list[tuple[int, int, int, int, int, int]],
+    w_slot: int,
+    kreg: int,
+    load_pair=None,
+    early_loads=None,
+    post_w3_loads=None,
+    post_sched=None,
+    next_w_slot=None,
+    next_kreg=None,
+    wk_parity: int = 0,
+) -> list[str]:
+    """Zero-bubble 4-way rounds with alternating WKA4/WKB4 and hoisted K loads.
+
+    In 4-way, lane 0 repeats every 8 V0 cycles (> 6-cycle mov+sha256h2 chain),
+    delivering 1.000 V0 utilization even on schedule-free quads.
+    Note: on 4 lanes with alternating wk0/wk1:
+      lane 0 uses wk0 (preloaded), preloads lane 1 into wk1
+      lane 1 uses wk1, preloads lane 2 into wk0
+      lane 2 uses wk0, preloads lane 3 into wk1 (kreg is dead after lane 3's add!)
+      lane 3 uses wk1; when post_sched is None, preloads next quad lane 0 into wk0
+      -> next quad enters with the SAME wk_parity!
+    """
+    insns: list[str] = []
+    wk0 = WKA4 if wk_parity == 0 else WKB4
+    wk1 = WKB4 if wk_parity == 0 else WKA4
+    a0, e0 = lanes[0][0], lanes[0][1]
+    a1, e1 = lanes[1][0], lanes[1][1]
+    a2, e2 = lanes[2][0], lanes[2][1]
+    a3, e3 = lanes[3][0], lanes[3][1]
+    w1 = lanes[1][2 + w_slot]
+    w2 = lanes[2][2 + w_slot]
+    w3 = lanes[3][2 + w_slot]
+
+    # t=0..1: lane 0
+    insns.append(f"\tmov v{SAVED4}.16b, v{a0}.16b")
+    insns.append(f"\tadd v{wk1}.4s, v{w1}.4s, v{kreg}.4s")
+    if early_loads:
+        insns.extend(early_loads)
+    insns.append(f"\tsha256h q{a0}, q{e0}, v{wk0}.4s")
+    insns.append(f"\tsha256h2 q{e0}, q{SAVED4}, v{wk0}.4s")
+
+    # t=2..3: lane 1
+    insns.append(f"\tmov v{SAVED4}.16b, v{a1}.16b")
+    insns.append(f"\tadd v{wk0}.4s, v{w2}.4s, v{kreg}.4s")
+    insns.append(f"\tsha256h q{a1}, q{e1}, v{wk1}.4s")
+    insns.append(f"\tsha256h2 q{e1}, q{SAVED4}, v{wk1}.4s")
+
+    # t=4..5: lane 2 (kreg dead right after add wk1, w3, kreg -> hoist K loads here!)
+    insns.append(f"\tmov v{SAVED4}.16b, v{a2}.16b")
+    insns.append(f"\tadd v{wk1}.4s, v{w3}.4s, v{kreg}.4s")
+    if load_pair is not None:
+        insns.append(load_pair)
+    if post_w3_loads:
+        insns.extend(post_w3_loads)
+    insns.append(f"\tsha256h q{a2}, q{e2}, v{wk0}.4s")
+    insns.append(f"\tsha256h2 q{e2}, q{SAVED4}, v{wk0}.4s")
+
+    # t=6..7: lane 3 (wk0 is dead -> preload next quad lane 0 into wk0 when schedule-free!)
+    insns.append(f"\tmov v{SAVED4}.16b, v{a3}.16b")
+    if post_sched is None and next_w_slot is not None and next_kreg is not None:
+        nw0 = lanes[0][2 + next_w_slot]
+        insns.append(f"\tadd v{wk0}.4s, v{nw0}.4s, v{next_kreg}.4s")
+    insns.append(f"\tsha256h q{a3}, q{e3}, v{wk1}.4s")
+    insns.append(f"\tsha256h2 q{e3}, q{SAVED4}, v{wk1}.4s")
+
+    if post_sched is not None:
+        s0, s1, s2, s3 = post_sched
+        assert s0 == w_slot
+        for li in range(4):
+            insns.append(
+                f"\tsha256su0 v{lanes[li][2 + s0]}.4s, v{lanes[li][2 + s1]}.4s"
+            )
+        for li in range(4):
+            if li == 2 and next_w_slot is not None and next_kreg is not None:
+                nw0 = lanes[0][2 + next_w_slot]
+                insns.append(f"\tadd v{wk0}.4s, v{nw0}.4s, v{next_kreg}.4s")
+            insns.append(
+                f"\tsha256su1 v{lanes[li][2 + s0]}.4s, "
+                f"v{lanes[li][2 + s2]}.4s, v{lanes[li][2 + s3]}.4s"
+            )
+    return insns
+
+
+def emit_pass1_4way_pp(lane_stride: int, level: int) -> list[str]:
+    """Zero-bubble 4-way Pass 1 rounds 4..59 reading from [x28] (ping-pong P1_BUF)."""
+    assert level in (0, 1, 2, 3, 4)
+    insns: list[str] = [
+        f"\tldp q{KA4}, q{KB4}, [x6, #{OFF_P1_WK4}]",
+        f"\tldp q{LANES4[0][0]}, q{LANES4[0][1]}, [x28, #{0 * lane_stride}]",
+        f"\tldp q{LANES4[1][0]}, q{LANES4[1][1]}, [x28, #{1 * lane_stride}]",
+        f"\tldp q{LANES4[2][0]}, q{LANES4[2][1]}, [x28, #{2 * lane_stride}]",
+        f"\tldp q{LANES4[3][0]}, q{LANES4[3][1]}, [x28, #{3 * lane_stride}]",
+    ]
+
+    # Rounds 4..7 (KA4 = P1_WK4) + W[16..23] loads
+    for li in range(4):
+        a, e, w0, w1 = LANES4[li][0], LANES4[li][1], LANES4[li][2], LANES4[li][3]
+        insns.append(f"\tmov v{SAVED4}.16b, v{a}.16b")
+        insns.append(f"\tldp q{w0}, q{w1}, [x28, #{li * lane_stride + 32}]")
+        insns.append(f"\tsha256h q{a}, q{e}, v{KA4}.4s")
+        insns.append(f"\tsha256h2 q{e}, q{SAVED4}, v{KA4}.4s")
+
+    # Rounds 8..11 (KB4 = P1_WK8, KA4 dead -> load P1_WK12 into KA4) + W[24..31] loads
+    for li in range(4):
+        a, e, w2, w3 = LANES4[li][0], LANES4[li][1], LANES4[li][4], LANES4[li][5]
+        insns.append(f"\tmov v{SAVED4}.16b, v{a}.16b")
+        insns.append(f"\tldp q{w2}, q{w3}, [x28, #{li * lane_stride + 64}]")
+        if li == 0:
+            insns.append(f"\tldr q{KA4}, [x6, #{OFF_P1_WK12}]")
+        insns.append(f"\tsha256h q{a}, q{e}, v{KB4}.4s")
+        insns.append(f"\tsha256h2 q{e}, q{SAVED4}, v{KB4}.4s")
+
+    # Rounds 12..15 (KA4 = P1_WK12, KB4 dead -> load K16 into KB4 early, then K20 into KA4)
+    # Note: after Q12..15, KA4 = K16 and KB4 = K20!
+    # Wait: load K16 into KB4 at li=0 (ready at t=5), add WKA4 = w0_0 + KB4 at li=3 (t=6 -> ready t=8)!
+    # Better: load K16 into KA4 after li=3? No, KA4 is used at li=3!
+    # So load K16 into KB4 at li=0, then after li=3 swap roles: Q16 uses KB4 (=K16) and loads K20 into KA4!
+    # Check: if Q16 uses KA4=K16, just load K16 into KB4 at li=0 and K20 into KA4 at li=3!
+    # Let's keep standard convention (KA4=K16, KB4=K20) by loading P1_WK12 into KB4 at Q8? No, KB4 is P1_WK8!
+    # Even simpler: Q8..11 uses KB4 -> load K16 into KA4 at Q8 li=0... no, we need P1_WK12 too!
+    # Just put P1_WK12 in WKA4 at Q8 li=0 (WKA4 is unused in Q4..11!), load K16 into KA4 at Q8 li=2,
+    # load K20 into KB4 at Q12 li=0, and preload WKA4? Use WKB4 for P1_WK12 so WKA4 is free for Q16 preload!
+    insns = [
+        f"\tldp q{KA4}, q{KB4}, [x6, #{OFF_P1_WK4}]",
+        f"\tldp q{LANES4[0][0]}, q{LANES4[0][1]}, [x28, #{0 * lane_stride}]",
+        f"\tldp q{LANES4[1][0]}, q{LANES4[1][1]}, [x28, #{1 * lane_stride}]",
+        f"\tldp q{LANES4[2][0]}, q{LANES4[2][1]}, [x28, #{2 * lane_stride}]",
+        f"\tldp q{LANES4[3][0]}, q{LANES4[3][1]}, [x28, #{3 * lane_stride}]",
+    ]
+    for li in range(4):
+        a, e, w0, w1 = LANES4[li][0], LANES4[li][1], LANES4[li][2], LANES4[li][3]
+        insns.append(f"\tmov v{SAVED4}.16b, v{a}.16b")
+        insns.append(f"\tldp q{w0}, q{w1}, [x28, #{li * lane_stride + 32}]")
+        if li == 0:
+            insns.append(f"\tldr q{WKB4}, [x6, #{OFF_P1_WK12}]")
+        insns.append(f"\tsha256h q{a}, q{e}, v{KA4}.4s")
+        insns.append(f"\tsha256h2 q{e}, q{SAVED4}, v{KA4}.4s")
+
+    for li in range(4):
+        a, e, w2, w3 = LANES4[li][0], LANES4[li][1], LANES4[li][4], LANES4[li][5]
+        insns.append(f"\tmov v{SAVED4}.16b, v{a}.16b")
+        insns.append(f"\tldp q{w2}, q{w3}, [x28, #{li * lane_stride + 64}]")
+        if li == 0:
+            insns.append(f"\tldr q{KA4}, [x6, #{OFF_K16}]")
+        insns.append(f"\tsha256h q{a}, q{e}, v{KB4}.4s")
+        insns.append(f"\tsha256h2 q{e}, q{SAVED4}, v{KB4}.4s")
+
+    # Rounds 12..15 (WKB4 = P1_WK12, KA4 = K16 ready, KB4 dead -> load K20 into KB4 at li=0,
+    # preload WKA4 = w0_0 + K16 at li=2 -> ready 4 V0 cycles before Q16..19!)
+    for li in range(4):
+        a, e = LANES4[li][0], LANES4[li][1]
+        insns.append(f"\tmov v{SAVED4}.16b, v{a}.16b")
+        if li == 0:
+            insns.append(f"\tldr q{KB4}, [x6, #{OFF_K20}]")
+        elif li == 2:
+            insns.append(f"\tadd v{WKA4}.4s, v{LANES4[0][2]}.4s, v{KA4}.4s")
+        insns.append(f"\tsha256h q{a}, q{e}, v{WKB4}.4s")
+        insns.append(f"\tsha256h2 q{e}, q{SAVED4}, v{WKB4}.4s")
+
+    # Optional precomputed Pass 1 schedule quads (level 1..4)
+    if level >= 1:
+        # Q16..19 (KA4=K16, KB4=K20, WKA4=w0_0+K16 ready): load precomputed W[32..35] from [x28 + li*S + 96]
+        for li in range(4):
+            a, e, w0 = LANES4[li][0], LANES4[li][1], LANES4[li][2]
+            wk_cur = WKA4 if (li & 1) == 0 else WKB4
+            wk_nxt = WKB4 if (li & 1) == 0 else WKA4
+            insns.append(f"\tmov v{SAVED4}.16b, v{a}.16b")
+            if li < 3:
+                insns.append(f"\tadd v{wk_nxt}.4s, v{LANES4[li + 1][2]}.4s, v{KA4}.4s")
+            else:
+                insns.append(f"\tadd v{wk_nxt}.4s, v{LANES4[0][3]}.4s, v{KB4}.4s")
+            insns.append(f"\tsha256h q{a}, q{e}, v{wk_cur}.4s")
+            insns.append(f"\tldr q{w0}, [x28, #{li * lane_stride + 96}]")
+            insns.append(f"\tsha256h2 q{e}, q{SAVED4}, v{wk_cur}.4s")
+
+    if level >= 2:
+        # Q20..23 (KB4=K20, KA4 dead -> early-load K24 into KA4 at li=0, K28 into KB4 at li=2):
+        # Load precomputed su0_36 from [x28 + li*S + 112], then 4x sha256su1.
+        for li in range(4):
+            a, e, w1 = LANES4[li][0], LANES4[li][1], LANES4[li][3]
+            wk_cur = WKA4 if (li & 1) == 0 else WKB4
+            wk_nxt = WKB4 if (li & 1) == 0 else WKA4
+            insns.append(f"\tmov v{SAVED4}.16b, v{a}.16b")
+            if li < 3:
+                insns.append(f"\tadd v{wk_nxt}.4s, v{LANES4[li + 1][3]}.4s, v{KB4}.4s")
+            if li == 0:
+                insns.append(f"\tldr q{KA4}, [x6, #{OFF_K24}]")
+            elif li == 2:
+                insns.append(f"\tldr q{KB4}, [x6, #{OFF_K28}]")
+            insns.append(f"\tsha256h q{a}, q{e}, v{wk_cur}.4s")
+            insns.append(f"\tldr q{w1}, [x28, #{li * lane_stride + 112}]")
+            insns.append(f"\tsha256h2 q{e}, q{SAVED4}, v{wk_cur}.4s")
+        for li in range(4):
+            if li == 2:
+                insns.append(f"\tadd v{WKA4}.4s, v{LANES4[0][4]}.4s, v{KA4}.4s")
+            insns.append(
+                f"\tsha256su1 v{LANES4[li][3]}.4s, v{LANES4[li][5]}.4s, v{LANES4[li][2]}.4s"
+            )
+
+    if level >= 3:
+        # Q24..27 (KA4=K24, KB4=K28): load precomputed su0_40 from [x28 + li*S + 128], then 4x sha256su1.
+        for li in range(4):
+            a, e, w2 = LANES4[li][0], LANES4[li][1], LANES4[li][4]
+            wk_cur = WKA4 if (li & 1) == 0 else WKB4
+            wk_nxt = WKB4 if (li & 1) == 0 else WKA4
+            insns.append(f"\tmov v{SAVED4}.16b, v{a}.16b")
+            if li < 3:
+                insns.append(f"\tadd v{wk_nxt}.4s, v{LANES4[li + 1][4]}.4s, v{KA4}.4s")
+            if level >= 4 and li == 2:
+                insns.append(f"\tldr q{KA4}, [x6, #{OFF_K32}]")
+            insns.append(f"\tsha256h q{a}, q{e}, v{wk_cur}.4s")
+            insns.append(f"\tldr q{w2}, [x28, #{li * lane_stride + 128}]")
+            insns.append(f"\tsha256h2 q{e}, q{SAVED4}, v{wk_cur}.4s")
+        for li in range(4):
+            if li == 2:
+                insns.append(f"\tadd v{WKA4}.4s, v{LANES4[0][5]}.4s, v{KB4}.4s")
+            insns.append(
+                f"\tsha256su1 v{LANES4[li][4]}.4s, v{LANES4[li][2]}.4s, v{LANES4[li][3]}.4s"
+            )
+
+    if level >= 4:
+        # Q28..31 (KA4=K32 already loaded, KB4=K28): load precomputed su0_44 from [x28 + li*S + 144],
+        # early-load K36 into KB4 at li=2.
+        for li in range(4):
+            a, e, w3 = LANES4[li][0], LANES4[li][1], LANES4[li][5]
+            wk_cur = WKA4 if (li & 1) == 0 else WKB4
+            wk_nxt = WKB4 if (li & 1) == 0 else WKA4
+            insns.append(f"\tmov v{SAVED4}.16b, v{a}.16b")
+            if li < 3:
+                insns.append(f"\tadd v{wk_nxt}.4s, v{LANES4[li + 1][5]}.4s, v{KB4}.4s")
+            if li == 2:
+                insns.append(f"\tldr q{KB4}, [x6, #{OFF_K36}]")
+            insns.append(f"\tsha256h q{a}, q{e}, v{wk_cur}.4s")
+            insns.append(f"\tldr q{w3}, [x28, #{li * lane_stride + 144}]")
+            insns.append(f"\tsha256h2 q{e}, q{SAVED4}, v{wk_cur}.4s")
+        for li in range(4):
+            if li == 2:
+                insns.append(f"\tadd v{WKA4}.4s, v{LANES4[0][2]}.4s, v{KA4}.4s")
+            insns.append(
+                f"\tsha256su1 v{LANES4[li][5]}.4s, v{LANES4[li][3]}.4s, v{LANES4[li][4]}.4s"
+            )
+
+    all_quads_16_47 = [
+        (0, KA4, None, (0, 1, 2, 3), 1, KB4),
+        (1, KB4, f"\tldp q{KA4}, q{KB4}, [x6, #{OFF_K24}]", (1, 2, 3, 0), 2, KA4),
+        (2, KA4, None, (2, 3, 0, 1), 3, KB4),
+        (3, KB4, f"\tldp q{KA4}, q{KB4}, [x6, #{OFF_K32}]", (3, 0, 1, 2), 0, KA4),
+        (0, KA4, None, (0, 1, 2, 3), 1, KB4),
+        (1, KB4, f"\tldp q{KA4}, q{KB4}, [x6, #{OFF_K40}]", (1, 2, 3, 0), 2, KA4),
+        (2, KA4, None, (2, 3, 0, 1), 3, KB4),
+        (3, KB4, f"\tldp q{KA4}, q{KB4}, [x6, #{OFF_K48}]", (3, 0, 1, 2), 0, KA4),
+    ]
+    for w_slot, kreg, ld, sched, nw, nk in all_quads_16_47[level:]:
+        insns += emit_rounds4_var_zb(
+            LANES4, w_slot, kreg, load_pair=ld, post_sched=sched,
+            next_w_slot=nw, next_kreg=nk, wk_parity=0,
+        )
+
+    # Pass 1 rounds 48..59 (schedule-free, wk_parity stays 0 across 4-lane quads!):
+    # During Q56..59, dead w0_0..3 and w1_0..3 are loaded with INIT2_ABCD/EFGH
+    # so Pass 2 enters with (a,e) = (w0,w1) and ZERO mov instructions!
+    insns += emit_rounds4_var_zb(
+        LANES4, 0, KA4,
+        post_w3_loads=[f"\tldr q{KA4}, [x6, #{OFF_K56}]"],
+        next_w_slot=1, next_kreg=KB4, wk_parity=0,
+    )
+    insns += emit_rounds4_var_zb(
+        LANES4, 1, KB4,
+        post_w3_loads=[f"\tldr q{KB4}, [x6, #{OFF_K60}]"],
+        next_w_slot=2, next_kreg=KA4, wk_parity=0,
+    )
+    # Q56..59: load Pass 2 INIT2_ABCD/EFGH into dead P1 (w0_i, w1_i) on load pipes!
+    init2_loads = [
+        f"\tldp q{LANES4[0][2]}, q{LANES4[0][3]}, [x6, #{OFF_INIT2_ABCD}]",
+        f"\tldp q{LANES4[1][2]}, q{LANES4[1][3]}, [x6, #{OFF_INIT2_ABCD}]",
+    ]
+    init2_loads_late = [
+        f"\tldp q{LANES4[2][2]}, q{LANES4[2][3]}, [x6, #{OFF_INIT2_ABCD}]",
+        f"\tldp q{LANES4[3][2]}, q{LANES4[3][3]}, [x6, #{OFF_INIT2_ABCD}]",
+        f"\tldr q{KA4}, [x0, #{PREP_OFF_MIDSTATE_ABCD_K0}]",
+    ]
+    insns += emit_rounds4_var_zb(
+        LANES4, 2, KA4,
+        early_loads=init2_loads,
+        post_w3_loads=init2_loads_late,
+        next_w_slot=3, next_kreg=KB4, wk_parity=0,
+    )
+    return insns
+
+
+def emit_p1_q60_and_p2_early_4way(p2_su0_off: int) -> tuple[list[str], set[int]]:
+    """Zero-bubble 4-way Pass 1 Q60..63 -> Pass 2 Q0..15 with register-role swap & stack su0.
+
+    On entry:
+      KB4 = K60, KA4 = prep->midstate_abcd_k0, WKA4 = w3_0 + K60
+      P2 (a_i, e_i) = LANES4[li][2..3] ALREADY hold (INIT2_ABCD, INIT2_EFGH)!
+      LANES4[li][4] (w2_0..3) are all DEAD -> reuse w2_0=v4 for INIT2_ABCD, w2_1=v10 for PAD2_W3.
+    """
+    insns: list[str] = []
+    blocked: set[int] = set()
+
+    def add_line(line: str, lock: bool = False) -> None:
+        idx = len(insns)
+        insns.append(line)
+        if lock and is_v0_op(line):
+            blocked.add(idx)
+
+    v_init2_abcd = LANES4[0][4]  # v4 (dead until P2 Q8..11)
+    v_pad2_w3 = LANES4[1][4]     # v10 (dead until P2 Q8..11)
+
+    a0, e0, p2a0, p2e0, _, w3_0 = LANES4[0]
+    a1, e1, p2a1, p2e1, _, w3_1 = LANES4[1]
+    a2, e2, p2a2, p2e2, _, w3_2 = LANES4[2]
+    a3, e3, p2a3, p2e3, _, w3_3 = LANES4[3]
+
+    # Pass 1 Q60..63 (t=0..7):
+    # t=0..1: lane 0
+    add_line(f"\tmov v{SAVED4}.16b, v{a0}.16b")
+    add_line(f"\tadd v{WKB4}.4s, v{w3_1}.4s, v{KB4}.4s")
+    add_line(f"\tldr q{v_init2_abcd}, [x6, #{OFF_INIT2_ABCD}]")
+    add_line(f"\tsha256h q{a0}, q{e0}, v{WKA4}.4s")
+    add_line(f"\tldr q{v_pad2_w3}, [x6, #{OFF_PAD2_W3}]")
+    add_line(f"\tsha256h2 q{e0}, q{SAVED4}, v{WKA4}.4s")
+
+    # t=2..3: lane 1
+    add_line(f"\tmov v{SAVED4}.16b, v{a1}.16b")
+    add_line(f"\tadd v{WKA4}.4s, v{w3_2}.4s, v{KB4}.4s")
+    add_line(f"\tsha256h q{a1}, q{e1}, v{WKB4}.4s")
+    add_line(f"\tsha256h2 q{e1}, q{SAVED4}, v{WKB4}.4s")
+
+    # t=4..5: lane 2 (a0 ready at t=4, e0 ready at t=5; KB4 dead after w3_3+KB4 -> early-load K4)
+    add_line(f"\tmov v{SAVED4}.16b, v{a2}.16b")
+    add_line(f"\tadd v{WKB4}.4s, v{w3_3}.4s, v{KB4}.4s")
+    add_line(f"\tldr q{KB4}, [x6, #{OFF_K4}]")
+    add_line(f"\tsha256h q{a2}, q{e2}, v{WKA4}.4s")
+    add_line(f"\tadd v{e0}.4s, v{e0}.4s, v{V4_MID_EFGH}.4s")
+    add_line(f"\tsha256h2 q{e2}, q{SAVED4}, v{WKA4}.4s")
+
+    # t=6..7: lane 3 (WKA4 now dead -> compute WKA4 = a0+KA4 before overwriting a0 with a0+MID_ABCD!)
+    add_line(f"\tmov v{SAVED4}.16b, v{a3}.16b")
+    add_line(f"\tadd v{WKA4}.4s, v{a0}.4s, v{KA4}.4s")
+    add_line(f"\tsha256h q{a3}, q{e3}, v{WKB4}.4s")
+    add_line(f"\tadd v{a0}.4s, v{a0}.4s, v{V4_MID_ABCD}.4s")
+    add_line(f"\tsha256h2 q{e3}, q{SAVED4}, v{WKB4}.4s")
+
+    # Pass 2 Q0..3 (t=8..15): ZERO mov! Exactly 1 non-V0 ASIMD op per V0 cycle!
+    # t=8..9: lane 0 (WKA4 ready at t=6; WKB4 = a1+KA4 at t=8 -> ready t=10!)
+    add_line(f"\tadd v{WKB4}.4s, v{a1}.4s, v{KA4}.4s")
+    add_line(f"\tsha256h q{p2a0}, q{p2e0}, v{WKA4}.4s")
+    add_line(f"\tadd v{a1}.4s, v{a1}.4s, v{V4_MID_ABCD}.4s")
+    add_line(f"\tsha256h2 q{p2e0}, q{v_init2_abcd}, v{WKA4}.4s")
+
+    # t=10..11: lane 1 (a2 ready at t=8 -> WKA4 = a2+KA4 at t=10 -> ready t=12!)
+    add_line(f"\tadd v{WKA4}.4s, v{a2}.4s, v{KA4}.4s")
+    add_line(f"\tsha256h q{p2a1}, q{p2e1}, v{WKB4}.4s")
+    add_line(f"\tadd v{e1}.4s, v{e1}.4s, v{V4_MID_EFGH}.4s")
+    add_line(f"\tsha256h2 q{p2e1}, q{v_init2_abcd}, v{WKB4}.4s")
+
+    # t=12..13: lane 2 (a3 ready at t=10 -> WKB4 = a3+KA4 at t=12 -> ready t=14!)
+    add_line(f"\tadd v{WKB4}.4s, v{a3}.4s, v{KA4}.4s")
+    add_line(f"\tsha256h q{p2a2}, q{p2e2}, v{WKA4}.4s")
+    add_line(f"\tadd v{a2}.4s, v{a2}.4s, v{V4_MID_ABCD}.4s")
+    add_line(f"\tsha256h2 q{p2e2}, q{v_init2_abcd}, v{WKA4}.4s")
+
+    # t=14..15: lane 3
+    add_line(f"\tadd v{e2}.4s, v{e2}.4s, v{V4_MID_EFGH}.4s")
+    add_line(f"\tsha256h q{p2a3}, q{p2e3}, v{WKB4}.4s")
+    add_line(f"\tadd v{a3}.4s, v{a3}.4s, v{V4_MID_ABCD}.4s")
+    add_line(f"\tsha256h2 q{p2e3}, q{v_init2_abcd}, v{WKB4}.4s")
+
+    # Pass 2 Q0..3 schedule: W[16..19] into p2_w0 (a0..3)
+    # Note: e3 = e3 + MID_EFGH placed at t=16 (3 V0 cycles before sha256su0(a3, e3) at t=19!)
+    add_line(f"\tadd v{e3}.4s, v{e3}.4s, v{V4_MID_EFGH}.4s")
+    for li in range(4):
+        add_line(f"\tsha256su0 v{P2_LANES4[li][2]}.4s, v{P2_LANES4[li][3]}.4s")
+    for li in range(4):
+        if li == 2:
+            add_line(f"\tadd v{WKA4}.4s, v{P2_LANES4[0][3]}.4s, v{KB4}.4s")
+        add_line(
+            f"\tsha256su1 v{P2_LANES4[li][2]}.4s, v{V4_PAD_W1}.4s, v{v_pad2_w3}.4s"
+        )
+        # Store W[16] (lane 0 word of W[16..19]) to stack for zero-V0 scalar su0 of W[28..31]
+        add_line(f"\tstr s{P2_LANES4[li][2]}, [sp, #{p2_su0_off + li * 16 + 12}]")
+
+    # Pass 2 Q4..7 (KB4 = K4) + hoisted ldp P2_WK8/WK12 + W[20..23] schedule + stack scalar su0
+    q4_insns = emit_rounds4_var_zb(
+        P2_LANES4, 1, KB4, load_pair=f"\tldp q{KA4}, q{KB4}, [x6, #{OFF_P2_WK8}]", wk_parity=0
+    )
+    for li in range(4):
+        q4_insns.append(f"\tsha256su0 v{P2_LANES4[li][3]}.4s, v{V4_PAD_W1}.4s")
+    for li in range(4):
+        q4_insns.append(
+            f"\tsha256su1 v{P2_LANES4[li][3]}.4s, v{v_pad2_w3}.4s, v{P2_LANES4[li][2]}.4s"
+        )
+
+    # Inject 4 lanes of stack scalar su0 (using ONLY w27, w30) starting after 4th V0 op of Q4..7
+    # (6+ V0 cycles after str s, and completing 16+ V0 cycles before ldr q at Q12..15!).
+    p2_su0_lanes = []
+    for li in range(4):
+        off = p2_su0_off + li * 16 + 12
+        p2_su0_lanes.append([
+            f"\tldr w27, [sp, #{off}]",
+            "\tror w30, w27, #7",
+            "\teor w30, w30, w27, ror #18",
+            "\teor w30, w30, w27, lsr #3",
+            "\tadd w30, w30, #256",
+            f"\tstr w30, [sp, #{off}]",
+        ])
+
+    # Place lane li's 6 scalar ops across V0 slots (4 + li*3 .. 4 + li*3 + 2) of q4_insns,
+    # locking those V0 slots against outer prep/r60 interleaving.
+    v0_seen = 0
+    for line in q4_insns:
+        if is_v0_op(line):
+            # Emit scalar ops right before locked V0 ops
+            if 4 <= v0_seen < 16:
+                li = (v0_seen - 4) // 3
+                sub = (v0_seen - 4) % 3
+                add_line(p2_su0_lanes[li][sub * 2])
+                add_line(p2_su0_lanes[li][sub * 2 + 1])
+                add_line(line, lock=(sub < 2))
+            else:
+                add_line(line)
+            v0_seen += 1
+        else:
+            add_line(line)
+
+    # Pass 2 Q8..11 (KA4 = P2_WK8; v_init2_abcd and v_pad2_w3 are now DEAD!) + W[24..27]
+    for li in range(4):
+        a, e = P2_LANES4[li][0], P2_LANES4[li][1]
+        add_line(f"\tmov v{SAVED4}.16b, v{a}.16b")
+        add_line(f"\tmov v{P2_LANES4[li][4]}.16b, v{V4_PAD_W1}.16b")
+        add_line(f"\tsha256h q{a}, q{e}, v{KA4}.4s")
+        add_line(f"\tsha256h2 q{e}, q{SAVED4}, v{KA4}.4s")
+    add_line(f"\tldr q{KA4}, [x6, #{OFF_K16}]")
+    for li in range(4):
+        add_line(
+            f"\tsha256su1 v{P2_LANES4[li][4]}.4s, v{P2_LANES4[li][2]}.4s, v{P2_LANES4[li][3]}.4s"
+        )
+
+    # Pass 2 Q12..15 (KB4 = P2_WK12) + load precomputed su0_28 from P2_SU0_BUF + W[28..31]
+    for li in range(4):
+        a, e = P2_LANES4[li][0], P2_LANES4[li][1]
+        add_line(f"\tmov v{SAVED4}.16b, v{a}.16b")
+        add_line(f"\tldr q{P2_LANES4[li][5]}, [sp, #{p2_su0_off + li * 16}]")
+        add_line(f"\tsha256h q{a}, q{e}, v{KB4}.4s")
+        add_line(f"\tsha256h2 q{e}, q{SAVED4}, v{KB4}.4s")
+    add_line(f"\tldr q{KB4}, [x6, #{OFF_K20}]")
+    for li in range(4):
+        if li == 2:
+            add_line(f"\tadd v{WKA4}.4s, v{P2_LANES4[0][2]}.4s, v{KA4}.4s")
+        add_line(
+            f"\tsha256su1 v{P2_LANES4[li][5]}.4s, v{P2_LANES4[li][3]}.4s, v{P2_LANES4[li][4]}.4s"
+        )
+
+    return insns, blocked
+
+
+def emit_pass2_main_4way_zb() -> tuple[list[str], list[str]]:
+    """Zero-bubble 4-way Pass 2 rounds 16..59h2 with hoisted R60 saves and Q56 precompute."""
+    quads_16_43 = [
+        (0, KA4, None, None, (0, 1, 2, 3), 1, KB4),
+        (1, KB4, f"\tldp q{KA4}, q{KB4}, [x6, #{OFF_K24}]", None, (1, 2, 3, 0), 2, KA4),
+        (2, KA4, None, None, (2, 3, 0, 1), 3, KB4),
+        (3, KB4, f"\tldp q{KA4}, q{KB4}, [x6, #{OFF_K32}]", None, (3, 0, 1, 2), 0, KA4),
+        (0, KA4, None, None, (0, 1, 2, 3), 1, KB4),
+        (1, KB4, f"\tldp q{KA4}, q{KB4}, [x6, #{OFF_K40}]", None, (1, 2, 3, 0), 2, KA4),
+        (2, KA4, None, [f"\tldr q{KA4}, [x6, #{OFF_K48}]"], (2, 3, 0, 1), 3, KB4),
+    ]
+    p2_head: list[str] = []
+    for w_slot, kreg, ld, pw3, sched, nw, nk in quads_16_43:
+        p2_head += emit_rounds4_var_zb(
+            P2_LANES4, w_slot, kreg, load_pair=ld, post_w3_loads=pw3,
+            post_sched=sched, next_w_slot=nw, next_kreg=nk, wk_parity=0,
+        )
+
+    a0, e0, w0_0, w1_0, w2_0, w3_0 = P2_LANES4[0]
+    a1, e1, w0_1, w1_1, w2_1, w3_1 = P2_LANES4[1]
+    a2, e2, w0_2, w1_2, w2_2, w3_2 = P2_LANES4[2]
+    a3, e3, w0_3, w1_3, w2_3, w3_3 = P2_LANES4[3]
+
+    # Q44..47 (KB4=K44, KA4=K48 ready) + hoist R60_BUF[0..1] w2/w3/w1 saves
+    p2_head += emit_rounds4_var_zb(
+        P2_LANES4, 3, KB4,
+        post_w3_loads=[f"\tldr q{KB4}, [x6, #{OFF_K52}]"],
+        next_w_slot=0, next_kreg=KA4, wk_parity=0,
+    )
+    p2_head += [
+        f"\tstr q{w2_0}, [sp, #32]",
+        f"\tstp d{w3_0}, d{w1_0}, [sp, #48]",
+        f"\tstr q{w2_1}, [sp, #96]",
+        f"\tstp d{w3_1}, d{w1_1}, [sp, #112]",
+    ]
+
+    # Q48..51 (KA4=K48, KB4=K52 ready): load K56 into dead w0_0 after lane 0 consumes it!
+    p2_head += emit_rounds4_var_zb(
+        P2_LANES4, 0, KA4,
+        early_loads=[f"\tldr q{w0_0}, [x6, #{OFF_K56}]"],
+        next_w_slot=1, next_kreg=KB4, wk_parity=0,
+    )
+
+    # Q52..55 (KB4=K52, w0_0=K56, w0_1..3 dead):
+    # Precompute w2_0+K56 -> w0_1, w2_1+K56 -> w0_2, w2_2+K56 -> w0_3, w2_3+K56 -> w0_0!
+    p2_head += [
+        f"\tmov v{SAVED4}.16b, v{a0}.16b",
+        f"\tadd v{WKB4}.4s, v{w1_1}.4s, v{KB4}.4s",
+        f"\tsha256h q{a0}, q{e0}, v{WKA4}.4s",
+        f"\tadd v{w0_1}.4s, v{w2_0}.4s, v{w0_0}.4s",
+        f"\tsha256h2 q{e0}, q{SAVED4}, v{WKA4}.4s",
+
+        f"\tmov v{SAVED4}.16b, v{a1}.16b",
+        f"\tadd v{WKA4}.4s, v{w1_2}.4s, v{KB4}.4s",
+        f"\tsha256h q{a1}, q{e1}, v{WKB4}.4s",
+        f"\tadd v{w0_2}.4s, v{w2_1}.4s, v{w0_0}.4s",
+        f"\tsha256h2 q{e1}, q{SAVED4}, v{WKB4}.4s",
+
+        f"\tmov v{SAVED4}.16b, v{a2}.16b",
+        f"\tadd v{WKB4}.4s, v{w1_3}.4s, v{KB4}.4s",
+        f"\tsha256h q{a2}, q{e2}, v{WKA4}.4s",
+        f"\tadd v{w0_3}.4s, v{w2_2}.4s, v{w0_0}.4s",
+        f"\tsha256h2 q{e2}, q{SAVED4}, v{WKA4}.4s",
+
+        f"\tmov v{SAVED4}.16b, v{a3}.16b",
+        f"\tadd v{w0_0}.4s, v{w2_3}.4s, v{w0_0}.4s",
+        f"\tsha256h q{a3}, q{e3}, v{WKB4}.4s",
+        f"\tsha256h2 q{e3}, q{SAVED4}, v{WKB4}.4s",
+
+        f"\tstr q{w2_2}, [sp, #160]",
+        f"\tstp d{w3_2}, d{w1_2}, [sp, #176]",
+    ]
+
+    p2_tail = [
+        f"\tstr q{w2_3}, [sp, #224]",
+        f"\tstp d{w3_3}, d{w1_3}, [sp, #240]",
+        f"\tsha256h2 q{e0}, q{a0}, v{w0_1}.4s",
+        "\tcmp w7, w3",
+        "\tcsel w26, wzr, w26, eq",
+        f"\tsha256h2 q{e1}, q{a1}, v{w0_2}.4s",
+        f"\tstp q{a0}, q{e0}, [sp, #0]",
+        f"\tsha256h2 q{e2}, q{a2}, v{w0_3}.4s",
+        f"\tstp q{a1}, q{e1}, [sp, #64]",
+        f"\tsha256h2 q{e3}, q{a3}, v{w0_0}.4s",
+        f"\tstp q{a2}, q{e2}, [sp, #128]",
+        f"\tstp q{a3}, q{e3}, [sp, #192]",
+    ]
+    return p2_head, p2_tail
+
+
+def _verify_4way_pp_loop(name: str, loop_body: list[str], p2_su0_off: int) -> int:
+    """Verify R60_BUF and P2_SU0_BUF ordering and safety margins in 4-way ping-pong loop."""
+    real = [
+        s.strip() for s in loop_body
+        if s.strip() and not s.strip().startswith("//") and not s.strip().startswith(".")
+    ]
+    r60_reads: dict[int, list[int]] = {0: [], 1: [], 2: [], 3: []}
+    r60_writes: dict[int, list[int]] = {0: [], 1: [], 2: [], 3: []}
+    p2_su0_w: dict[int, list[int]] = {0: [], 1: [], 2: [], 3: []}
+    p2_su0_q: dict[int, list[int]] = {0: [], 1: [], 2: [], 3: []}
+    for i, insn in enumerate(real):
+        op = insn.split()[0]
+        if "[sp" in insn:
+            off_str = insn.split("#")[1].split("]")[0] if "#" in insn else "0"
+            off = int(off_str)
+            if 0 <= off < 256:
+                li = off // 64
+                if op in ("ldr", "ldp", "ldur"):
+                    r60_reads[li].append(i)
+                elif op in ("str", "stp", "stur"):
+                    r60_writes[li].append(i)
+            elif p2_su0_off <= off < p2_su0_off + 64:
+                li = (off - p2_su0_off) // 16
+                if op == "str" and "w30" in insn:
+                    p2_su0_w[li].append(i)
+                elif op == "ldr" and " q" in insn:
+                    p2_su0_q[li].append(i)
+    for li in range(4):
+        assert r60_reads[li] and r60_writes[li], f"{name}: missing R60_BUF[{li}] access"
+        assert max(r60_reads[li]) < min(r60_writes[li]), (
+            f"{name}: R60_BUF[{li}] anti-dep: read@{max(r60_reads[li])} >= write@{min(r60_writes[li])}"
+        )
+        assert p2_su0_w[li] and p2_su0_q[li], f"{name}: missing P2_SU0_BUF[{li}]"
+        assert max(p2_su0_w[li]) < min(p2_su0_q[li]), f"{name}: P2_SU0_BUF[{li}] order error"
+    min_r60_gap = min(
+        (len(real) - max(r60_writes[li])) + min(r60_reads[li]) for li in range(4)
+    )
+    assert min_r60_gap >= 120, f"{name}: R60_BUF wrap gap too small ({min_r60_gap})"
+    return min_r60_gap
+
+
+def emit_chunk_function_4way_pp(name: str, level: int) -> tuple[list[str], dict]:
+    """Emit 4-way zero-bubble ping-pong P1_BUF SHA2 chunk scanner (level 0..4)."""
+    assert level in (0, 1, 2, 3, 4)
+    r60_bytes = 256
+    p2_su0_off = r60_bytes
+    p2_su0_bytes = 64
+    lane_strides = {0: 96, 1: 112, 2: 128, 3: 144, 4: 160}
+    lane_stride = lane_strides[level]
+    p1_off = p2_su0_off + p2_su0_bytes
+    p1_bytes = 4 * lane_stride
+    save_off = p1_off + 2 * p1_bytes
+    frame_size = save_off + 176
+    assert frame_size % 16 == 0 and frame_size < 4096
+
+    lbl_loop = f".L{name}_loop"
+    lbl_hit_prev = f".L{name}_hit_prev"
+    lbl_done = f".L{name}_done"
+    lbl_empty = f".L{name}_empty"
+
+    p1_all = emit_pass1_4way_pp(lane_stride, level)
+    p1q60_p2e, p2e_blocked = emit_p1_q60_and_p2_early_4way(p2_su0_off)
+    p2_head, p2_tail = emit_pass2_main_4way_zb()
+
+    r60_lanes = emit_scalar_check_r60_lanes4()
+    r60_all = r60_lanes[0] + r60_lanes[1] + r60_lanes[2] + r60_lanes[3]
+    r60_chunks = [[s] for s in r60_all]
+
+    prep_l0 = [["\tadd w1, w1, w2, lsl #2"]] + emit_p1_prep_lane_chunks_4way(0, lane_stride, level)
+    prep_l1 = emit_p1_prep_lane_chunks_4way(1, lane_stride, level)
+    prep_l2 = emit_p1_prep_lane_chunks_4way(2, lane_stride, level)
+    prep_l3 = emit_p1_prep_lane_chunks_4way(3, lane_stride, level)
+
+    # Ordering: prep_l0 first (gives 60+ V0-cycle wrap gap before r60 reads R60_BUF),
+    # then all 4 r60 lanes (completes well before P2 Q44..47 overwrites R60_BUF),
+    # then prep_l1..3 (completes before p2_tail; ping-pong P1_BUF gives zero anti-dep!).
+    scalar_chunks = prep_l0 + r60_chunks + prep_l1 + prep_l2 + prep_l3
+
+    unified_crypto = p1_all + p1q60_p2e + p2_head
+    p2e_offset = len(p1_all)
+    unified_blocked = {p2e_offset + idx for idx in p2e_blocked}
+
+    unified_sched = interleave_chunks(unified_crypto, scalar_chunks, unified_blocked)
+
+    loop_body = (
+        unified_sched
+        + p2_tail
+        + [
+            f"\tcbnz w26, {lbl_hit_prev}",
+            f"\tsub x8, x29, #{3 * lane_stride}",
+            "\tmov x29, x28",
+            "\tmov x28, x8",
+            "\tsubs w7, w7, #1",
+            f"\tb.ne {lbl_loop}",
+        ]
+    )
+
+    min_r60_gap = _verify_4way_pp_loop(name, loop_body, p2_su0_off)
+
+    zero_r60 = [f"\tstp xzr, xzr, [sp, #{off}]" for off in range(0, r60_bytes, 16)]
+    init_p2_su0 = [
+        f"\tldr q0, [x6, #{OFF_P2_SU0_W3_BASE}]",
+        f"\tstp q0, q0, [sp, #{p2_su0_off}]",
+        f"\tstp q0, q0, [sp, #{p2_su0_off + 32}]",
+    ]
+    init_p1_templates = [
+        "\tldp q0, q1, [x0]",
+        "\tldr q2, [x0, #32]",
+    ]
+    for buf_idx in range(2):
+        buf_base = p1_off + buf_idx * p1_bytes
+        init_p1_templates.append(f"\tadd x9, sp, #{buf_base}")
+        for li in range(4):
+            off = li * lane_stride
+            init_p1_templates.append(f"\tstp q0, q1, [x9, #{off}]")
+            init_p1_templates.append(f"\tstr q2, [x9, #{off + 32}]")
+
+    init_group0: list[str] = [f"\tadd x29, sp, #{p1_off}"]
+    for li in range(4):
+        for ch in emit_p1_prep_lane_chunks_4way(li, lane_stride, level):
+            init_group0.extend(ch)
+
+    lines = [
+        "\t.text",
+        f"\t.hidden {name}",
+        f"\t.globl {name}",
+        "\t.p2align 6",
+        f"\t.type {name}, %function",
+        f"{name}:",
+        "\t.cfi_startproc",
+        f"\tcbz w3, {lbl_empty}",
+        f"\tsub sp, sp, #{frame_size}",
+        f"\t.cfi_def_cfa_offset {frame_size}",
+        f"\tadd x9, sp, #{save_off}",
+        "\tstp x19, x20, [x9, #0]",
+        "\tstp x21, x22, [x9, #16]",
+        "\tstp x23, x24, [x9, #32]",
+        "\tstp x25, x26, [x9, #48]",
+        "\tstp x27, x28, [x9, #64]",
+        "\tstp x29, x30, [x9, #80]",
+        "\tstp d8, d9, [x9, #96]",
+        "\tstp d10, d11, [x9, #112]",
+        "\tstp d12, d13, [x9, #128]",
+        "\tstp d14, d15, [x9, #144]",
+        "\tstr x5, [x9, #160]",
+        "\tadrp x6, .Lcrypto_k",
+        "\tadd x6, x6, :lo12:.Lcrypto_k",
+        "\tldp w19, w20, [x0, #96]",
+        "\tldp w21, w22, [x0, #104]",
+        "\tldr w5, [x0, #112]",
+        "\tlsl w23, w2, #1",
+        "\tadd w24, w23, w2",
+        f"\tmovz w25, #0x{K60_H7 & 0xFFFF:04x}",
+        f"\tmovk w25, #0x{(K60_H7 >> 16) & 0xFFFF:04x}, lsl #16",
+        f"\tldp q{V4_MID_ABCD}, q{V4_MID_EFGH}, [x0, #64]",
+        f"\tldr q{V4_PAD_W1}, [x6, #{OFF_PAD_W1}]",
+        *zero_r60,
+        *init_p2_su0,
+        *init_p1_templates,
+        *init_group0,
+        f"\tadd x28, sp, #{p1_off}",
+        f"\tadd x29, sp, #{p1_off + p1_bytes}",
+        "\tmov w7, w3",
+        "\t.p2align 6",
+        f"{lbl_loop}:",
+        *loop_body,
+        *r60_all,
+        f"\tadd x9, sp, #{save_off}",
+        "\tldr x5, [x9, #160]",
+        "\tcbz w26, 1f",
+        "\tsub w7, w3, #1",
+        "\tstr w7, [x5]",
+        "\tmov w0, w26",
+        f"\tb {lbl_done}",
+        "1:",
+        "\tstr w3, [x5]",
+        "\tmov w0, wzr",
+        f"\tb {lbl_done}",
+        f"{lbl_hit_prev}:",
+        f"\tadd x9, sp, #{save_off}",
+        "\tldr x5, [x9, #160]",
+        "\tsub w7, w3, w7",
+        "\tsub w7, w7, #1",
+        "\tstr w7, [x5]",
+        "\tmov w0, w26",
+        f"{lbl_done}:",
+        f"\tadd x9, sp, #{save_off}",
+        "\tldp d14, d15, [x9, #144]",
+        "\tldp d12, d13, [x9, #128]",
+        "\tldp d10, d11, [x9, #112]",
+        "\tldp d8, d9, [x9, #96]",
+        "\tldp x29, x30, [x9, #80]",
+        "\tldp x27, x28, [x9, #64]",
+        "\tldp x25, x26, [x9, #48]",
+        "\tldp x23, x24, [x9, #32]",
+        "\tldp x21, x22, [x9, #16]",
+        "\tldp x19, x20, [x9, #0]",
+        f"\tadd sp, sp, #{frame_size}",
+        "\t.cfi_def_cfa_offset 0",
+        "\tret",
+        f"{lbl_empty}:",
+        "\tstr wzr, [x5]",
+        "\tmov w0, wzr",
+        "\tret",
+        "\t.cfi_endproc",
+        f"\t.size {name}, .-{name}",
+        "",
+    ]
+    stats = _collect_loop_stats(loop_body, {"min_r60_gap": min_r60_gap})
+    # Override per-nonce stats for 4 lanes (instead of 3)
+    stats["insns_per_nonce"] = stats["loop_insns"] / 4.0
+    stats["v0_per_nonce"] = stats["v0_ops"] / 4.0
+    stats["loads_per_nonce"] = (stats["loads_per_nonce"] * 3.0) / 4.0
+    stats["stores_per_nonce"] = (stats["stores_per_nonce"] * 3.0) / 4.0
+    return lines, stats
+
+
+# ---------------------------------------------------------------------------
+# Round 6 (Real Pi 5 silicon): 4-way store-balanced ping-pong P1_BUF kernels
+#
+# Silicon bisection of 4way-asm-*-pp showed:
+#   - p1_all:      176.00 / 176 V0 (+0.00 cycles!)
+#   - p1q60_p2e:    66.00 /  64 V0 (+2.00 cycles from P1->P2 ASIMD burst)
+#   - p2_main:     146.25 / 140 V0 (+6.25 cycles from 10x16B store burst at
+#                                    p2_tail + Q52..55 ASIMD burst)
+# Fixes:
+#   1. Keep w17 in w23 (replace `add w8, w1, w23` with `add w8, w1, w2, lsl #1`),
+#      saving 8 loads/group (2.0 insns/nonce) across all levels.
+#   2. Spread P1->P2 MID_ABCD/EFGH adds evenly across t=7..17 (<=1 V1 op/V0)
+#      and use ldr q for PAD_W1 in P2 Q8..11.
+#   3. Hoist ALL 4 lanes' R60_BUF w2/w3/w1 stores into P2 Q44..51, split a56
+#      stores (str q{a_i}) into Q52..59, spread Q56 w2+K56 precomputes across
+#      Q48..59, leaving only 4x str q{e_i} at loop end (0 store-pipe stall).
+#   4. Support fractional su0_44 offload (e.g. s41 = 1 of 4 lanes -> 90.75 V0/n)
+#      to sit right on the V0 == 4-wide-decode optimum.
+# ---------------------------------------------------------------------------
+
+
+def emit_p1_prep_lane_chunks_4way_v2(
+    li: int, lane_stride: int, level: int, do_su0_44: bool
+) -> list[list[str]]:
+    """4-way ping-pong Pass 1 prep keeping w17 in w23 (saves 2 ldr/lane)."""
+    chunks: list[list[str]] = []
+
+    if li == 0:
+        chunks.append(["\trev w8, w1"])
+    elif li == 1:
+        chunks.append(["\tadd w8, w1, w2", "\trev w8, w8"])
+    elif li == 2:
+        chunks.append(["\tadd w8, w1, w2, lsl #1", "\trev w8, w8"])
+    else:
+        chunks.append(["\tadd w8, w1, w24", "\trev w8, w8"])
+
+    # a4, e4
+    chunks.append([
+        "\tadd w9, w8, w19",
+        "\tadd w10, w8, w20",
+        "\tstr w9, [x29, #0]",
+        "\tstr w10, [x29, #16]",
+    ])
+    # W[18] = w18_base + s0(w3), W[19] = w19_base + w3
+    chunks.append([
+        "\tror w9, w8, #7",
+        "\teor w9, w9, w8, ror #18",
+        "\teor w9, w9, w8, lsr #3",
+        "\tadd w9, w9, w21",
+    ])
+    chunks.append([
+        "\tadd w10, w8, w22",
+        "\tstp w9, w10, [x29, #40]",
+    ])
+    # W[20] = 0x80000000 ^ s1(W[18]), W[21] = s1(W[19])
+    chunks.append([
+        "\tror w11, w9, #17",
+        "\teor w11, w11, w9, ror #19",
+        "\teor w11, w11, w9, lsr #10",
+        "\teor w11, w11, #0x80000000",
+    ])
+    chunks.append([
+        "\tror w12, w10, #17",
+        "\teor w12, w12, w10, ror #19",
+        "\teor w12, w12, w10, lsr #10",
+        "\tstp w11, w12, [x29, #48]",
+    ])
+    # W[22] = 640 + s1(W[20])
+    chunks.append([
+        "\tror w13, w11, #17",
+        "\teor w13, w13, w11, ror #19",
+        "\teor w13, w13, w11, lsr #10",
+        "\tadd w13, w13, #640",
+    ])
+    # W[23] = w16 + s1(W[21])
+    chunks.append([
+        "\tldr w27, [x0, #32]",
+        "\tror w14, w12, #17",
+        "\teor w14, w14, w12, ror #19",
+        "\teor w14, w14, w12, lsr #10",
+        "\tadd w14, w14, w27",
+        "\tstp w13, w14, [x29, #56]",
+    ])
+    # W[24] = w17(w23) + s1(W[22])
+    chunks.append([
+        "\tror w15, w13, #17",
+        "\teor w15, w15, w13, ror #19",
+        "\teor w15, w15, w13, lsr #10",
+        "\tadd w15, w15, w23",
+    ])
+    if level >= 2:
+        # su0_36 = sha256su0(W[20..23], W[24..27])
+        chunks.append([
+            "\tror w27, w12, #7",
+            "\teor w27, w27, w12, ror #18",
+            "\teor w27, w27, w12, lsr #3",
+            "\tadd w16, w11, w27",
+        ])
+        chunks.append([
+            "\tror w27, w13, #7",
+            "\teor w27, w27, w13, ror #18",
+            "\teor w27, w27, w13, lsr #3",
+            "\tadd w17, w12, w27",
+            "\tstp w16, w17, [x29, #112]",
+        ])
+        chunks.append([
+            "\tror w27, w14, #7",
+            "\teor w27, w27, w14, ror #18",
+            "\teor w27, w27, w14, lsr #3",
+            "\tadd w16, w13, w27",
+        ])
+        chunks.append([
+            "\tror w27, w15, #7",
+            "\teor w27, w27, w15, ror #18",
+            "\teor w27, w27, w15, lsr #3",
+            "\tadd w17, w14, w27",
+            "\tstp w16, w17, [x29, #120]",
+        ])
+    # W[25] = W[18] + s1(W[23])
+    chunks.append([
+        "\tror w16, w14, #17",
+        "\teor w16, w16, w14, ror #19",
+        "\teor w16, w16, w14, lsr #10",
+        "\tadd w16, w16, w9",
+        "\tstp w15, w16, [x29, #64]",
+    ])
+    # W[26] = W[19] + s1(W[24]), W[27] = W[20] + s1(W[25])
+    chunks.append([
+        "\tror w17, w15, #17",
+        "\teor w17, w17, w15, ror #19",
+        "\teor w17, w17, w15, lsr #10",
+        "\tadd w17, w17, w10",
+    ])
+    chunks.append([
+        "\tror w8, w16, #17",
+        "\teor w8, w8, w16, ror #19",
+        "\teor w8, w8, w16, lsr #10",
+        "\tadd w8, w8, w11",
+        "\tstp w17, w8, [x29, #72]",
+    ])
+    # W[28] = W[21] + s1(W[26]), W[29] = W[22] + s1(W[27])
+    chunks.append([
+        "\tror w27, w17, #17",
+        "\teor w27, w27, w17, ror #19",
+        "\teor w27, w27, w17, lsr #10",
+        "\tadd w12, w12, w27",
+    ])
+    chunks.append([
+        "\tror w27, w8, #17",
+        "\teor w27, w27, w8, ror #19",
+        "\teor w27, w27, w8, lsr #10",
+        "\tadd w13, w13, w27",
+        "\tstp w12, w13, [x29, #80]",
+    ])
+    if level >= 3:
+        # su0_40 = sha256su0(W[24..27], W[28..31])
+        chunks.append([
+            "\tror w30, w16, #7",
+            "\teor w30, w30, w16, ror #18",
+            "\teor w30, w30, w16, lsr #3",
+            "\tadd w30, w15, w30",
+            "\tror w27, w17, #7",
+            "\teor w27, w27, w17, ror #18",
+            "\teor w27, w27, w17, lsr #3",
+            "\tadd w27, w16, w27",
+            "\tstp w30, w27, [x29, #128]",
+        ])
+        chunks.append([
+            "\tror w30, w8, #7",
+            "\teor w30, w30, w8, ror #18",
+            "\teor w30, w30, w8, lsr #3",
+            "\tadd w30, w17, w30",
+            "\tror w27, w12, #7",
+            "\teor w27, w27, w12, ror #18",
+            "\teor w27, w27, w12, lsr #3",
+            "\tadd w27, w8, w27",
+            "\tstp w30, w27, [x29, #136]",
+        ])
+    # W[30] = SIGMA0_640 + W[23] + s1(W[28]), W[31] = w31_base + W[24] + s1(W[29])
+    chunks.append([
+        "\tldp w27, w30, [x0, #56]",
+        "\tadd w14, w14, w27",
+        "\tror w27, w12, #17",
+        "\teor w27, w27, w12, ror #19",
+        "\teor w27, w27, w12, lsr #10",
+        "\tadd w14, w14, w27",
+        "\tadd w15, w15, w30",
+    ])
+    chunks.append([
+        "\tror w27, w13, #17",
+        "\teor w27, w27, w13, ror #19",
+        "\teor w27, w27, w13, lsr #10",
+        "\tadd w15, w15, w27",
+        "\tstp w14, w15, [x29, #88]",
+    ])
+    if level >= 1:
+        # W[32] = w32_base(w5) + W[25] + s1(W[30])
+        chunks.append([
+            "\tadd w16, w16, w5",
+            "\tror w27, w14, #17",
+            "\teor w27, w27, w14, ror #19",
+            "\teor w27, w27, w14, lsr #10",
+            "\tadd w16, w16, w27",
+        ])
+        if do_su0_44:
+            # su0_44 = sha256su0(W[28..31], W[32..35])
+            chunks.append([
+                "\tror w30, w13, #7",
+                "\teor w30, w30, w13, ror #18",
+                "\teor w30, w30, w13, lsr #3",
+                "\tadd w30, w12, w30",
+                "\tror w27, w14, #7",
+                "\teor w27, w27, w14, ror #18",
+                "\teor w27, w27, w14, lsr #3",
+                "\tadd w27, w13, w27",
+                "\tstp w30, w27, [x29, #144]",
+            ])
+            chunks.append([
+                "\tror w30, w15, #7",
+                "\teor w30, w30, w15, ror #18",
+                "\teor w30, w30, w15, lsr #3",
+                "\tadd w30, w14, w30",
+                "\tror w27, w16, #7",
+                "\teor w27, w27, w16, ror #18",
+                "\teor w27, w27, w16, lsr #3",
+                "\tadd w27, w15, w27",
+                "\tstp w30, w27, [x29, #152]",
+            ])
+        # W[33] = w17(w23) + s0(W[18]) + W[26] + s1(W[31])
+        chunks.append([
+            "\tror w27, w9, #7",
+            "\teor w27, w27, w9, ror #18",
+            "\teor w27, w27, w9, lsr #3",
+            "\tadd w17, w17, w23",
+            "\tadd w17, w17, w27",
+        ])
+        chunks.append([
+            "\tror w30, w15, #17",
+            "\teor w30, w30, w15, ror #19",
+            "\teor w30, w30, w15, lsr #10",
+            "\tadd w17, w17, w30",
+            "\tstp w16, w17, [x29, #96]",
+        ])
+        # W[34] = W[18] + s0(W[19]) + W[27] + s1(W[32])
+        chunks.append([
+            "\tror w27, w10, #7",
+            "\teor w27, w27, w10, ror #18",
+            "\teor w27, w27, w10, lsr #3",
+            "\tadd w8, w8, w9",
+            "\tadd w8, w8, w27",
+        ])
+        chunks.append([
+            "\tror w30, w16, #17",
+            "\teor w30, w30, w16, ror #19",
+            "\teor w30, w30, w16, lsr #10",
+            "\tadd w8, w8, w30",
+        ])
+        # W[35] = W[19] + s0(W[20]) + W[28] + s1(W[33])
+        chunks.append([
+            "\tror w27, w11, #7",
+            "\teor w27, w27, w11, ror #18",
+            "\teor w27, w27, w11, lsr #3",
+            "\tadd w12, w12, w10",
+            "\tadd w12, w12, w27",
+        ])
+        chunks.append([
+            "\tror w30, w17, #17",
+            "\teor w30, w30, w17, ror #19",
+            "\teor w30, w30, w17, lsr #10",
+            "\tadd w12, w12, w30",
+            "\tstp w8, w12, [x29, #104]",
+        ])
+
+    if li < 3:
+        chunks[-1].append(f"\tadd x29, x29, #{lane_stride}")
+    return chunks
+
+
+def emit_pass1_4way_pp_v2(lane_stride: int, level: int, su0_44_lanes: int) -> list[str]:
+    """4-way Pass 1 supporting fractional su0_44_lanes (0..4) when level >= 3."""
+    if su0_44_lanes == 0 or su0_44_lanes == 4:
+        return emit_pass1_4way_pp(lane_stride, 4 if su0_44_lanes == 4 else level)
+    assert level == 3 and 1 <= su0_44_lanes <= 3
+    # Start from level=3 Pass 1 up through Q24..27, then handle Q28..31 partially!
+    insns: list[str] = [
+        f"\tldp q{KA4}, q{KB4}, [x6, #{OFF_P1_WK4}]",
+        f"\tldp q{LANES4[0][0]}, q{LANES4[0][1]}, [x28, #{0 * lane_stride}]",
+        f"\tldp q{LANES4[1][0]}, q{LANES4[1][1]}, [x28, #{1 * lane_stride}]",
+        f"\tldp q{LANES4[2][0]}, q{LANES4[2][1]}, [x28, #{2 * lane_stride}]",
+        f"\tldp q{LANES4[3][0]}, q{LANES4[3][1]}, [x28, #{3 * lane_stride}]",
+    ]
+    for li in range(4):
+        a, e, w0, w1 = LANES4[li][0], LANES4[li][1], LANES4[li][2], LANES4[li][3]
+        insns.append(f"\tmov v{SAVED4}.16b, v{a}.16b")
+        insns.append(f"\tldp q{w0}, q{w1}, [x28, #{li * lane_stride + 32}]")
+        if li == 0:
+            insns.append(f"\tldr q{WKB4}, [x6, #{OFF_P1_WK12}]")
+        insns.append(f"\tsha256h q{a}, q{e}, v{KA4}.4s")
+        insns.append(f"\tsha256h2 q{e}, q{SAVED4}, v{KA4}.4s")
+    for li in range(4):
+        a, e, w2, w3 = LANES4[li][0], LANES4[li][1], LANES4[li][4], LANES4[li][5]
+        insns.append(f"\tmov v{SAVED4}.16b, v{a}.16b")
+        insns.append(f"\tldp q{w2}, q{w3}, [x28, #{li * lane_stride + 64}]")
+        if li == 0:
+            insns.append(f"\tldr q{KA4}, [x6, #{OFF_K16}]")
+        insns.append(f"\tsha256h q{a}, q{e}, v{KB4}.4s")
+        insns.append(f"\tsha256h2 q{e}, q{SAVED4}, v{KB4}.4s")
+    for li in range(4):
+        a, e = LANES4[li][0], LANES4[li][1]
+        insns.append(f"\tmov v{SAVED4}.16b, v{a}.16b")
+        if li == 0:
+            insns.append(f"\tldr q{KB4}, [x6, #{OFF_K20}]")
+        elif li == 2:
+            insns.append(f"\tadd v{WKA4}.4s, v{LANES4[0][2]}.4s, v{KA4}.4s")
+        insns.append(f"\tsha256h q{a}, q{e}, v{WKB4}.4s")
+        insns.append(f"\tsha256h2 q{e}, q{SAVED4}, v{WKB4}.4s")
+
+    # Q16..19
+    for li in range(4):
+        a, e, w0 = LANES4[li][0], LANES4[li][1], LANES4[li][2]
+        wk_cur = WKA4 if (li & 1) == 0 else WKB4
+        wk_nxt = WKB4 if (li & 1) == 0 else WKA4
+        insns.append(f"\tmov v{SAVED4}.16b, v{a}.16b")
+        if li < 3:
+            insns.append(f"\tadd v{wk_nxt}.4s, v{LANES4[li + 1][2]}.4s, v{KA4}.4s")
+        else:
+            insns.append(f"\tadd v{wk_nxt}.4s, v{LANES4[0][3]}.4s, v{KB4}.4s")
+        insns.append(f"\tsha256h q{a}, q{e}, v{wk_cur}.4s")
+        insns.append(f"\tldr q{w0}, [x28, #{li * lane_stride + 96}]")
+        insns.append(f"\tsha256h2 q{e}, q{SAVED4}, v{wk_cur}.4s")
+
+    # Q20..23
+    for li in range(4):
+        a, e, w1 = LANES4[li][0], LANES4[li][1], LANES4[li][3]
+        wk_cur = WKA4 if (li & 1) == 0 else WKB4
+        wk_nxt = WKB4 if (li & 1) == 0 else WKA4
+        insns.append(f"\tmov v{SAVED4}.16b, v{a}.16b")
+        if li < 3:
+            insns.append(f"\tadd v{wk_nxt}.4s, v{LANES4[li + 1][3]}.4s, v{KB4}.4s")
+        if li == 0:
+            insns.append(f"\tldr q{KA4}, [x6, #{OFF_K24}]")
+        elif li == 2:
+            insns.append(f"\tldr q{KB4}, [x6, #{OFF_K28}]")
+        insns.append(f"\tsha256h q{a}, q{e}, v{wk_cur}.4s")
+        insns.append(f"\tldr q{w1}, [x28, #{li * lane_stride + 112}]")
+        insns.append(f"\tsha256h2 q{e}, q{SAVED4}, v{wk_cur}.4s")
+    for li in range(4):
+        if li == 2:
+            insns.append(f"\tadd v{WKA4}.4s, v{LANES4[0][4]}.4s, v{KA4}.4s")
+        insns.append(
+            f"\tsha256su1 v{LANES4[li][3]}.4s, v{LANES4[li][5]}.4s, v{LANES4[li][2]}.4s"
+        )
+
+    # Q24..27 (early-load K32 into KA4 at li=2)
+    for li in range(4):
+        a, e, w2 = LANES4[li][0], LANES4[li][1], LANES4[li][4]
+        wk_cur = WKA4 if (li & 1) == 0 else WKB4
+        wk_nxt = WKB4 if (li & 1) == 0 else WKA4
+        insns.append(f"\tmov v{SAVED4}.16b, v{a}.16b")
+        if li < 3:
+            insns.append(f"\tadd v{wk_nxt}.4s, v{LANES4[li + 1][4]}.4s, v{KA4}.4s")
+        if li == 2:
+            insns.append(f"\tldr q{KA4}, [x6, #{OFF_K32}]")
+        insns.append(f"\tsha256h q{a}, q{e}, v{wk_cur}.4s")
+        insns.append(f"\tldr q{w2}, [x28, #{li * lane_stride + 128}]")
+        insns.append(f"\tsha256h2 q{e}, q{SAVED4}, v{wk_cur}.4s")
+    for li in range(4):
+        if li == 2:
+            insns.append(f"\tadd v{WKA4}.4s, v{LANES4[0][5]}.4s, v{KB4}.4s")
+        insns.append(
+            f"\tsha256su1 v{LANES4[li][4]}.4s, v{LANES4[li][2]}.4s, v{LANES4[li][3]}.4s"
+        )
+
+    # Q28..31: lanes < su0_44_lanes load precomputed su0_44 from P1_BUF; remaining lanes do sha256su0!
+    for li in range(4):
+        a, e, w3 = LANES4[li][0], LANES4[li][1], LANES4[li][5]
+        wk_cur = WKA4 if (li & 1) == 0 else WKB4
+        wk_nxt = WKB4 if (li & 1) == 0 else WKA4
+        insns.append(f"\tmov v{SAVED4}.16b, v{a}.16b")
+        if li < 3:
+            insns.append(f"\tadd v{wk_nxt}.4s, v{LANES4[li + 1][5]}.4s, v{KB4}.4s")
+        if li == 2:
+            insns.append(f"\tldr q{KB4}, [x6, #{OFF_K36}]")
+        insns.append(f"\tsha256h q{a}, q{e}, v{wk_cur}.4s")
+        if li < su0_44_lanes:
+            insns.append(f"\tldr q{w3}, [x28, #{li * lane_stride + 144}]")
+        insns.append(f"\tsha256h2 q{e}, q{SAVED4}, v{wk_cur}.4s")
+    # Schedule: sha256su0 only for lanes >= su0_44_lanes, then sha256su1 for all 4 lanes
+    # (put scalar-su0 lanes first in sha256su1 so non-scalar su0 has 2+ cycles latency!)
+    for li in range(su0_44_lanes, 4):
+        insns.append(f"\tsha256su0 v{LANES4[li][5]}.4s, v{LANES4[li][2]}.4s")
+    su1_order = list(range(su0_44_lanes)) + list(range(su0_44_lanes, 4))
+    for idx_o, li in enumerate(su1_order):
+        if idx_o == 2:
+            insns.append(f"\tadd v{WKA4}.4s, v{LANES4[0][2]}.4s, v{KA4}.4s")
+        insns.append(
+            f"\tsha256su1 v{LANES4[li][5]}.4s, v{LANES4[li][3]}.4s, v{LANES4[li][4]}.4s"
+        )
+
+    quads_32_47 = [
+        (0, KA4, None, (0, 1, 2, 3), 1, KB4),
+        (1, KB4, f"\tldp q{KA4}, q{KB4}, [x6, #{OFF_K40}]", (1, 2, 3, 0), 2, KA4),
+        (2, KA4, None, (2, 3, 0, 1), 3, KB4),
+        (3, KB4, f"\tldp q{KA4}, q{KB4}, [x6, #{OFF_K48}]", (3, 0, 1, 2), 0, KA4),
+    ]
+    for w_slot, kreg, ld, sched, nw, nk in quads_32_47:
+        insns += emit_rounds4_var_zb(
+            LANES4, w_slot, kreg, load_pair=ld, post_sched=sched,
+            next_w_slot=nw, next_kreg=nk, wk_parity=0,
+        )
+    insns += emit_rounds4_var_zb(
+        LANES4, 0, KA4,
+        post_w3_loads=[f"\tldr q{KA4}, [x6, #{OFF_K56}]"],
+        next_w_slot=1, next_kreg=KB4, wk_parity=0,
+    )
+    insns += emit_rounds4_var_zb(
+        LANES4, 1, KB4,
+        post_w3_loads=[f"\tldr q{KB4}, [x6, #{OFF_K60}]"],
+        next_w_slot=2, next_kreg=KA4, wk_parity=0,
+    )
+    insns += emit_rounds4_var_zb(
+        LANES4, 2, KA4,
+        early_loads=[
+            f"\tldp q{LANES4[0][2]}, q{LANES4[0][3]}, [x6, #{OFF_INIT2_ABCD}]",
+            f"\tldp q{LANES4[1][2]}, q{LANES4[1][3]}, [x6, #{OFF_INIT2_ABCD}]",
+        ],
+        post_w3_loads=[
+            f"\tldp q{LANES4[2][2]}, q{LANES4[2][3]}, [x6, #{OFF_INIT2_ABCD}]",
+            f"\tldp q{LANES4[3][2]}, q{LANES4[3][3]}, [x6, #{OFF_INIT2_ABCD}]",
+            f"\tldr q{KA4}, [x0, #{PREP_OFF_MIDSTATE_ABCD_K0}]",
+        ],
+        next_w_slot=3, next_kreg=KB4, wk_parity=0,
+    )
+    return insns
+
+
+def emit_p1_q60_and_p2_early_4way_v2(p2_su0_off: int) -> tuple[list[str], set[int]]:
+    """Zero-overflow 4-way Pass 1 Q60..63 -> Pass 2 Q0..15 (<= 1 V1 op/V0 everywhere)."""
+    insns: list[str] = []
+    blocked: set[int] = set()
+
+    def add_line(line: str, lock: bool = False) -> None:
+        idx = len(insns)
+        insns.append(line)
+        if lock and is_v0_op(line):
+            blocked.add(idx)
+
+    v_init2_abcd = LANES4[0][4]
+    v_pad2_w3 = LANES4[1][4]
+
+    a0, e0, p2a0, p2e0, _, w3_0 = LANES4[0]
+    a1, e1, p2a1, p2e1, _, w3_1 = LANES4[1]
+    a2, e2, p2a2, p2e2, _, w3_2 = LANES4[2]
+    a3, e3, p2a3, p2e3, _, w3_3 = LANES4[3]
+
+    # Pass 1 Q60..63 (t=0..7): strictly <= 2 ASIMD ops/cycle
+    add_line(f"\tmov v{SAVED4}.16b, v{a0}.16b")
+    add_line(f"\tadd v{WKB4}.4s, v{w3_1}.4s, v{KB4}.4s")
+    add_line(f"\tldr q{v_init2_abcd}, [x6, #{OFF_INIT2_ABCD}]")
+    add_line(f"\tsha256h q{a0}, q{e0}, v{WKA4}.4s")
+    add_line(f"\tldr q{v_pad2_w3}, [x6, #{OFF_PAD2_W3}]")
+    add_line(f"\tsha256h2 q{e0}, q{SAVED4}, v{WKA4}.4s")
+
+    add_line(f"\tmov v{SAVED4}.16b, v{a1}.16b")
+    add_line(f"\tadd v{WKA4}.4s, v{w3_2}.4s, v{KB4}.4s")
+    add_line(f"\tsha256h q{a1}, q{e1}, v{WKB4}.4s")
+    add_line(f"\tsha256h2 q{e1}, q{SAVED4}, v{WKB4}.4s")
+
+    add_line(f"\tmov v{SAVED4}.16b, v{a2}.16b")
+    add_line(f"\tadd v{WKB4}.4s, v{w3_3}.4s, v{KB4}.4s")
+    add_line(f"\tldr q{KB4}, [x6, #{OFF_K4}]")
+    add_line(f"\tsha256h q{a2}, q{e2}, v{WKA4}.4s")
+    add_line(f"\tsha256h2 q{e2}, q{SAVED4}, v{WKA4}.4s")
+
+    add_line(f"\tmov v{SAVED4}.16b, v{a3}.16b")
+    add_line(f"\tadd v{WKA4}.4s, v{a0}.4s, v{KA4}.4s")
+    add_line(f"\tsha256h q{a3}, q{e3}, v{WKB4}.4s")
+    add_line(f"\tadd v{a0}.4s, v{a0}.4s, v{V4_MID_ABCD}.4s")
+    add_line(f"\tsha256h2 q{e3}, q{SAVED4}, v{WKB4}.4s")
+
+    # Pass 2 Q0..3 (t=8..15): 1 V1 op per V0 cycle!
+    add_line(f"\tadd v{WKB4}.4s, v{a1}.4s, v{KA4}.4s")
+    add_line(f"\tsha256h q{p2a0}, q{p2e0}, v{WKA4}.4s")
+    add_line(f"\tadd v{e0}.4s, v{e0}.4s, v{V4_MID_EFGH}.4s")
+    add_line(f"\tsha256h2 q{p2e0}, q{v_init2_abcd}, v{WKA4}.4s")
+
+    add_line(f"\tadd v{WKA4}.4s, v{a2}.4s, v{KA4}.4s")
+    add_line(f"\tsha256h q{p2a1}, q{p2e1}, v{WKB4}.4s")
+    add_line(f"\tadd v{a1}.4s, v{a1}.4s, v{V4_MID_ABCD}.4s")
+    add_line(f"\tsha256h2 q{p2e1}, q{v_init2_abcd}, v{WKB4}.4s")
+
+    add_line(f"\tadd v{WKB4}.4s, v{a3}.4s, v{KA4}.4s")
+    add_line(f"\tsha256h q{p2a2}, q{p2e2}, v{WKA4}.4s")
+    add_line(f"\tadd v{e1}.4s, v{e1}.4s, v{V4_MID_EFGH}.4s")
+    add_line(f"\tsha256h2 q{p2e2}, q{v_init2_abcd}, v{WKA4}.4s")
+
+    add_line(f"\tadd v{a2}.4s, v{a2}.4s, v{V4_MID_ABCD}.4s")
+    add_line(f"\tsha256h q{p2a3}, q{p2e3}, v{WKB4}.4s")
+    add_line(f"\tadd v{e2}.4s, v{e2}.4s, v{V4_MID_EFGH}.4s")
+    add_line(f"\tsha256h2 q{p2e3}, q{v_init2_abcd}, v{WKB4}.4s")
+
+    # Pass 2 Q0..3 schedule (t=16..23): finish a3/e3 adds at t=16,17 (ready at t=18,19 for su0[3] at t=19!)
+    add_line(f"\tadd v{a3}.4s, v{a3}.4s, v{V4_MID_ABCD}.4s")
+    add_line(f"\tsha256su0 v{P2_LANES4[0][2]}.4s, v{P2_LANES4[0][3]}.4s")
+    add_line(f"\tadd v{e3}.4s, v{e3}.4s, v{V4_MID_EFGH}.4s")
+    add_line(f"\tsha256su0 v{P2_LANES4[1][2]}.4s, v{P2_LANES4[1][3]}.4s")
+    add_line(f"\tsha256su0 v{P2_LANES4[2][2]}.4s, v{P2_LANES4[2][3]}.4s")
+    add_line(f"\tsha256su0 v{P2_LANES4[3][2]}.4s, v{P2_LANES4[3][3]}.4s")
+    for li in range(4):
+        if li == 2:
+            add_line(f"\tadd v{WKA4}.4s, v{P2_LANES4[0][3]}.4s, v{KB4}.4s")
+        add_line(
+            f"\tsha256su1 v{P2_LANES4[li][2]}.4s, v{V4_PAD_W1}.4s, v{v_pad2_w3}.4s"
+        )
+        add_line(f"\tstr s{P2_LANES4[li][2]}, [sp, #{p2_su0_off + li * 16 + 12}]")
+
+    # Pass 2 Q4..7 + stack scalar su0
+    q4_insns = emit_rounds4_var_zb(
+        P2_LANES4, 1, KB4, load_pair=f"\tldp q{KA4}, q{KB4}, [x6, #{OFF_P2_WK8}]", wk_parity=0
+    )
+    for li in range(4):
+        q4_insns.append(f"\tsha256su0 v{P2_LANES4[li][3]}.4s, v{V4_PAD_W1}.4s")
+    for li in range(4):
+        q4_insns.append(
+            f"\tsha256su1 v{P2_LANES4[li][3]}.4s, v{v_pad2_w3}.4s, v{P2_LANES4[li][2]}.4s"
+        )
+
+    p2_su0_lanes = []
+    for li in range(4):
+        off = p2_su0_off + li * 16 + 12
+        p2_su0_lanes.append([
+            f"\tldr w27, [sp, #{off}]",
+            "\tror w30, w27, #7",
+            "\teor w30, w30, w27, ror #18",
+            "\teor w30, w30, w27, lsr #3",
+            "\tadd w30, w30, #256",
+            f"\tstr w30, [sp, #{off}]",
+        ])
+
+    v0_seen = 0
+    for line in q4_insns:
+        if is_v0_op(line):
+            if 4 <= v0_seen < 16:
+                li = (v0_seen - 4) // 3
+                sub = (v0_seen - 4) % 3
+                add_line(p2_su0_lanes[li][sub * 2])
+                add_line(p2_su0_lanes[li][sub * 2 + 1])
+                add_line(line, lock=(sub < 2))
+            else:
+                add_line(line)
+            v0_seen += 1
+        else:
+            add_line(line)
+
+    # Pass 2 Q8..11: use ldr q (load pipes, 0 ASIMD ops!) for PAD_W1 into w2_0..3!
+    for li in range(4):
+        a, e = P2_LANES4[li][0], P2_LANES4[li][1]
+        add_line(f"\tmov v{SAVED4}.16b, v{a}.16b")
+        add_line(f"\tldr q{P2_LANES4[li][4]}, [x6, #{OFF_PAD_W1}]")
+        add_line(f"\tsha256h q{a}, q{e}, v{KA4}.4s")
+        add_line(f"\tsha256h2 q{e}, q{SAVED4}, v{KA4}.4s")
+    add_line(f"\tldr q{KA4}, [x6, #{OFF_K16}]")
+    for li in range(4):
+        add_line(
+            f"\tsha256su1 v{P2_LANES4[li][4]}.4s, v{P2_LANES4[li][2]}.4s, v{P2_LANES4[li][3]}.4s"
+        )
+
+    # Pass 2 Q12..15: load precomputed su0_28 from P2_SU0_BUF + W[28..31]
+    for li in range(4):
+        a, e = P2_LANES4[li][0], P2_LANES4[li][1]
+        add_line(f"\tmov v{SAVED4}.16b, v{a}.16b")
+        add_line(f"\tldr q{P2_LANES4[li][5]}, [sp, #{p2_su0_off + li * 16}]")
+        add_line(f"\tsha256h q{a}, q{e}, v{KB4}.4s")
+        add_line(f"\tsha256h2 q{e}, q{SAVED4}, v{KB4}.4s")
+    add_line(f"\tldr q{KB4}, [x6, #{OFF_K20}]")
+    for li in range(4):
+        if li == 2:
+            add_line(f"\tadd v{WKA4}.4s, v{P2_LANES4[0][2]}.4s, v{KA4}.4s")
+        add_line(
+            f"\tsha256su1 v{P2_LANES4[li][5]}.4s, v{P2_LANES4[li][3]}.4s, v{P2_LANES4[li][4]}.4s"
+        )
+
+    return insns, blocked
+
+
+def emit_pass2_main_4way_zb_v2() -> tuple[list[str], list[str]]:
+    """Store-balanced zero-bubble 4-way Pass 2 rounds 16..59h2 (0 store-pipe congestion)."""
+    quads_16_43 = [
+        (0, KA4, None, None, (0, 1, 2, 3), 1, KB4),
+        (1, KB4, f"\tldp q{KA4}, q{KB4}, [x6, #{OFF_K24}]", None, (1, 2, 3, 0), 2, KA4),
+        (2, KA4, None, None, (2, 3, 0, 1), 3, KB4),
+        (3, KB4, f"\tldp q{KA4}, q{KB4}, [x6, #{OFF_K32}]", None, (3, 0, 1, 2), 0, KA4),
+        (0, KA4, None, None, (0, 1, 2, 3), 1, KB4),
+        (1, KB4, f"\tldp q{KA4}, q{KB4}, [x6, #{OFF_K40}]", None, (1, 2, 3, 0), 2, KA4),
+        (2, KA4, None, [f"\tldr q{KA4}, [x6, #{OFF_K48}]"], (2, 3, 0, 1), 3, KB4),
+    ]
+    p2_head: list[str] = []
+    for w_slot, kreg, ld, pw3, sched, nw, nk in quads_16_43:
+        p2_head += emit_rounds4_var_zb(
+            P2_LANES4, w_slot, kreg, load_pair=ld, post_w3_loads=pw3,
+            post_sched=sched, next_w_slot=nw, next_kreg=nk, wk_parity=0,
+        )
+
+    a0, e0, w0_0, w1_0, w2_0, w3_0 = P2_LANES4[0]
+    a1, e1, w0_1, w1_1, w2_1, w3_1 = P2_LANES4[1]
+    a2, e2, w0_2, w1_2, w2_2, w3_2 = P2_LANES4[2]
+    a3, e3, w0_3, w1_3, w2_3, w3_3 = P2_LANES4[3]
+
+    # Q44..47 (KB4=K44, KA4=K48 ready): spread lanes 0..1 w2/w3/w1 stores across 8 V0 cycles!
+    p2_head += [
+        f"\tmov v{SAVED4}.16b, v{a0}.16b",
+        f"\tadd v{WKB4}.4s, v{w3_1}.4s, v{KB4}.4s",
+        f"\tstr q{w2_0}, [sp, #32]",
+        f"\tsha256h q{a0}, q{e0}, v{WKA4}.4s",
+        f"\tsha256h2 q{e0}, q{SAVED4}, v{WKA4}.4s",
+
+        f"\tmov v{SAVED4}.16b, v{a1}.16b",
+        f"\tadd v{WKA4}.4s, v{w3_2}.4s, v{KB4}.4s",
+        f"\tstp d{w3_0}, d{w1_0}, [sp, #48]",
+        f"\tsha256h q{a1}, q{e1}, v{WKB4}.4s",
+        f"\tsha256h2 q{e1}, q{SAVED4}, v{WKB4}.4s",
+
+        f"\tmov v{SAVED4}.16b, v{a2}.16b",
+        f"\tadd v{WKB4}.4s, v{w3_3}.4s, v{KB4}.4s",
+        f"\tldr q{KB4}, [x6, #{OFF_K52}]",
+        f"\tstr q{w2_1}, [sp, #96]",
+        f"\tsha256h q{a2}, q{e2}, v{WKA4}.4s",
+        f"\tsha256h2 q{e2}, q{SAVED4}, v{WKA4}.4s",
+
+        f"\tmov v{SAVED4}.16b, v{a3}.16b",
+        f"\tadd v{WKA4}.4s, v{w0_0}.4s, v{KA4}.4s",
+        f"\tstp d{w3_1}, d{w1_1}, [sp, #112]",
+        f"\tsha256h q{a3}, q{e3}, v{WKB4}.4s",
+        f"\tsha256h2 q{e3}, q{SAVED4}, v{WKB4}.4s",
+    ]
+
+    # Q48..51 (KA4=K48, KB4=K52 ready): load K56 into dead w0_0 at t=0, spread lanes 2..3
+    # w2/w3/w1 stores across t=0..6, and precompute lane 0 Q56 wk at t=7!
+    p2_head += [
+        f"\tmov v{SAVED4}.16b, v{a0}.16b",
+        f"\tadd v{WKB4}.4s, v{w0_1}.4s, v{KA4}.4s",
+        f"\tldr q{w0_0}, [x6, #{OFF_K56}]",
+        f"\tstr q{w2_2}, [sp, #160]",
+        f"\tsha256h q{a0}, q{e0}, v{WKA4}.4s",
+        f"\tsha256h2 q{e0}, q{SAVED4}, v{WKA4}.4s",
+
+        f"\tmov v{SAVED4}.16b, v{a1}.16b",
+        f"\tadd v{WKA4}.4s, v{w0_2}.4s, v{KA4}.4s",
+        f"\tstp d{w3_2}, d{w1_2}, [sp, #176]",
+        f"\tsha256h q{a1}, q{e1}, v{WKB4}.4s",
+        f"\tsha256h2 q{e1}, q{SAVED4}, v{WKB4}.4s",
+
+        f"\tmov v{SAVED4}.16b, v{a2}.16b",
+        f"\tadd v{WKB4}.4s, v{w0_3}.4s, v{KA4}.4s",
+        f"\tstr q{w2_3}, [sp, #224]",
+        f"\tsha256h q{a2}, q{e2}, v{WKA4}.4s",
+        f"\tsha256h2 q{e2}, q{SAVED4}, v{WKA4}.4s",
+
+        f"\tmov v{SAVED4}.16b, v{a3}.16b",
+        f"\tadd v{WKA4}.4s, v{w1_0}.4s, v{KB4}.4s",
+        f"\tstp d{w3_3}, d{w1_3}, [sp, #240]",
+        f"\tsha256h q{a3}, q{e3}, v{WKB4}.4s",
+        f"\tadd v{w0_1}.4s, v{w2_0}.4s, v{w0_0}.4s",
+        f"\tsha256h2 q{e3}, q{SAVED4}, v{WKB4}.4s",
+    ]
+
+    # Q52..55 (KB4=K52, w0_0=K56, w0_1=w2_0+K56): finish Q56 precomputes at t=5,6,7 (1/cycle!)
+    # and store a0, a1 as soon as ready (t=5, t=7)!
+    p2_head += [
+        f"\tmov v{SAVED4}.16b, v{a0}.16b",
+        f"\tadd v{WKB4}.4s, v{w1_1}.4s, v{KB4}.4s",
+        f"\tsha256h q{a0}, q{e0}, v{WKA4}.4s",
+        f"\tadd v{w0_2}.4s, v{w2_1}.4s, v{w0_0}.4s",
+        f"\tsha256h2 q{e0}, q{SAVED4}, v{WKA4}.4s",
+
+        f"\tmov v{SAVED4}.16b, v{a1}.16b",
+        f"\tadd v{WKA4}.4s, v{w1_2}.4s, v{KB4}.4s",
+        f"\tsha256h q{a1}, q{e1}, v{WKB4}.4s",
+        f"\tsha256h2 q{e1}, q{SAVED4}, v{WKB4}.4s",
+
+        f"\tmov v{SAVED4}.16b, v{a2}.16b",
+        f"\tadd v{WKB4}.4s, v{w1_3}.4s, v{KB4}.4s",
+        f"\tsha256h q{a2}, q{e2}, v{WKA4}.4s",
+        f"\tstr q{a0}, [sp, #0]",
+        f"\tadd v{w0_3}.4s, v{w2_2}.4s, v{w0_0}.4s",
+        f"\tsha256h2 q{e2}, q{SAVED4}, v{WKA4}.4s",
+
+        f"\tmov v{SAVED4}.16b, v{a3}.16b",
+        f"\tadd v{w0_0}.4s, v{w2_3}.4s, v{w0_0}.4s",
+        f"\tsha256h q{a3}, q{e3}, v{WKB4}.4s",
+        f"\tstr q{a1}, [sp, #64]",
+        f"\tsha256h2 q{e3}, q{SAVED4}, v{WKB4}.4s",
+    ]
+
+    # Q56..59 (p2_tail): store a2, a3 during sha256h2, then ONLY 4x str q{e0..3} (1/cycle!)
+    p2_tail = [
+        f"\tsha256h2 q{e0}, q{a0}, v{w0_1}.4s",
+        "\tcmp w7, w3",
+        "\tcsel w26, wzr, w26, eq",
+        f"\tstr q{a2}, [sp, #128]",
+        f"\tsha256h2 q{e1}, q{a1}, v{w0_2}.4s",
+        f"\tsha256h2 q{e2}, q{a2}, v{w0_3}.4s",
+        f"\tstr q{a3}, [sp, #192]",
+        f"\tsha256h2 q{e3}, q{a3}, v{w0_0}.4s",
+        f"\tstr q{e0}, [sp, #16]",
+        f"\tstr q{e1}, [sp, #80]",
+        f"\tstr q{e2}, [sp, #144]",
+        f"\tstr q{e3}, [sp, #208]",
+    ]
+    return p2_head, p2_tail
+
+
+def emit_chunk_function_4way_pp_v2(
+    name: str, level: int, su0_44_lanes: int = 0
+) -> tuple[list[str], dict]:
+    """Emit store-balanced zero-bubble 4-way ping-pong P1_BUF scanner."""
+    assert level in (0, 1, 2, 3, 4)
+    if level == 4:
+        su0_44_lanes = 4
+    r60_bytes = 256
+    p2_su0_off = r60_bytes
+    p2_su0_bytes = 64
+    lane_strides = {0: 96, 1: 112, 2: 128, 3: 144, 4: 160}
+    lane_stride = 160 if su0_44_lanes > 0 else lane_strides[level]
+    p1_off = p2_su0_off + p2_su0_bytes
+    p1_bytes = 4 * lane_stride
+    save_off = p1_off + 2 * p1_bytes
+    frame_size = save_off + 176
+    assert frame_size % 16 == 0 and frame_size < 4096
+
+    lbl_loop = f".L{name}_loop"
+    lbl_hit_prev = f".L{name}_hit_prev"
+    lbl_done = f".L{name}_done"
+    lbl_empty = f".L{name}_empty"
+
+    p1_all = emit_pass1_4way_pp_v2(lane_stride, level, su0_44_lanes)
+    p1q60_p2e, p2e_blocked = emit_p1_q60_and_p2_early_4way_v2(p2_su0_off)
+    p2_head, p2_tail = emit_pass2_main_4way_zb_v2()
+
+    r60_lanes = emit_scalar_check_r60_lanes4()
+    r60_all = r60_lanes[0] + r60_lanes[1] + r60_lanes[2] + r60_lanes[3]
+    r60_chunks = [[s] for s in r60_all]
+
+    prep_l0 = [["\tadd w1, w1, w2, lsl #2"]] + emit_p1_prep_lane_chunks_4way_v2(
+        0, lane_stride, level, do_su0_44=(0 < su0_44_lanes)
+    )
+    prep_l1 = emit_p1_prep_lane_chunks_4way_v2(
+        1, lane_stride, level, do_su0_44=(1 < su0_44_lanes)
+    )
+    prep_l2 = emit_p1_prep_lane_chunks_4way_v2(
+        2, lane_stride, level, do_su0_44=(2 < su0_44_lanes)
+    )
+    prep_l3 = emit_p1_prep_lane_chunks_4way_v2(
+        3, lane_stride, level, do_su0_44=(3 < su0_44_lanes)
+    )
+
+    scalar_chunks = prep_l0 + r60_chunks + prep_l1 + prep_l2 + prep_l3
+
+    unified_crypto = p1_all + p1q60_p2e + p2_head
+    p2e_offset = len(p1_all)
+    unified_blocked = {p2e_offset + idx for idx in p2e_blocked}
+
+    unified_sched = interleave_chunks(unified_crypto, scalar_chunks, unified_blocked)
+
+    loop_body = (
+        unified_sched
+        + p2_tail
+        + [
+            f"\tcbnz w26, {lbl_hit_prev}",
+            f"\tsub x8, x29, #{3 * lane_stride}",
+            "\tmov x29, x28",
+            "\tmov x28, x8",
+            "\tsubs w7, w7, #1",
+            f"\tb.ne {lbl_loop}",
+        ]
+    )
+
+    min_r60_gap = _verify_4way_pp_loop(name, loop_body, p2_su0_off)
+
+    zero_r60 = [f"\tstp xzr, xzr, [sp, #{off}]" for off in range(0, r60_bytes, 16)]
+    init_p2_su0 = [
+        f"\tldr q0, [x6, #{OFF_P2_SU0_W3_BASE}]",
+        f"\tstp q0, q0, [sp, #{p2_su0_off}]",
+        f"\tstp q0, q0, [sp, #{p2_su0_off + 32}]",
+    ]
+    init_p1_templates = [
+        "\tldp q0, q1, [x0]",
+        "\tldr q2, [x0, #32]",
+    ]
+    for buf_idx in range(2):
+        buf_base = p1_off + buf_idx * p1_bytes
+        init_p1_templates.append(f"\tadd x9, sp, #{buf_base}")
+        for li in range(4):
+            off = li * lane_stride
+            init_p1_templates.append(f"\tstp q0, q1, [x9, #{off}]")
+            init_p1_templates.append(f"\tstr q2, [x9, #{off + 32}]")
+
+    init_group0: list[str] = [f"\tadd x29, sp, #{p1_off}"]
+    for li in range(4):
+        for ch in emit_p1_prep_lane_chunks_4way_v2(
+            li, lane_stride, level, do_su0_44=(li < su0_44_lanes)
+        ):
+            init_group0.extend(ch)
+
+    lines = [
+        "\t.text",
+        f"\t.hidden {name}",
+        f"\t.globl {name}",
+        "\t.p2align 6",
+        f"\t.type {name}, %function",
+        f"{name}:",
+        "\t.cfi_startproc",
+        f"\tcbz w3, {lbl_empty}",
+        f"\tsub sp, sp, #{frame_size}",
+        f"\t.cfi_def_cfa_offset {frame_size}",
+        f"\tadd x9, sp, #{save_off}",
+        "\tstp x19, x20, [x9, #0]",
+        "\tstp x21, x22, [x9, #16]",
+        "\tstp x23, x24, [x9, #32]",
+        "\tstp x25, x26, [x9, #48]",
+        "\tstp x27, x28, [x9, #64]",
+        "\tstp x29, x30, [x9, #80]",
+        "\tstp d8, d9, [x9, #96]",
+        "\tstp d10, d11, [x9, #112]",
+        "\tstp d12, d13, [x9, #128]",
+        "\tstp d14, d15, [x9, #144]",
+        "\tstr x5, [x9, #160]",
+        "\tadrp x6, .Lcrypto_k",
+        "\tadd x6, x6, :lo12:.Lcrypto_k",
+        "\tldp w19, w20, [x0, #96]",
+        "\tldp w21, w22, [x0, #104]",
+        "\tldr w5, [x0, #112]",
+        "\tldr w23, [x0, #36]",
+        "\tadd w24, w2, w2, lsl #1",
+        f"\tmovz w25, #0x{K60_H7 & 0xFFFF:04x}",
+        f"\tmovk w25, #0x{(K60_H7 >> 16) & 0xFFFF:04x}, lsl #16",
+        f"\tldp q{V4_MID_ABCD}, q{V4_MID_EFGH}, [x0, #64]",
+        f"\tldr q{V4_PAD_W1}, [x6, #{OFF_PAD_W1}]",
+        *zero_r60,
+        *init_p2_su0,
+        *init_p1_templates,
+        *init_group0,
+        f"\tadd x28, sp, #{p1_off}",
+        f"\tadd x29, sp, #{p1_off + p1_bytes}",
+        "\tmov w7, w3",
+        "\t.p2align 6",
+        f"{lbl_loop}:",
+        *loop_body,
+        *r60_all,
+        f"\tadd x9, sp, #{save_off}",
+        "\tldr x5, [x9, #160]",
+        "\tcbz w26, 1f",
+        "\tsub w7, w3, #1",
+        "\tstr w7, [x5]",
+        "\tmov w0, w26",
+        f"\tb {lbl_done}",
+        "1:",
+        "\tstr w3, [x5]",
+        "\tmov w0, wzr",
+        f"\tb {lbl_done}",
+        f"{lbl_hit_prev}:",
+        f"\tadd x9, sp, #{save_off}",
+        "\tldr x5, [x9, #160]",
+        "\tsub w7, w3, w7",
+        "\tsub w7, w7, #1",
+        "\tstr w7, [x5]",
+        "\tmov w0, w26",
+        f"{lbl_done}:",
+        f"\tadd x9, sp, #{save_off}",
+        "\tldp d14, d15, [x9, #144]",
+        "\tldp d12, d13, [x9, #128]",
+        "\tldp d10, d11, [x9, #112]",
+        "\tldp d8, d9, [x9, #96]",
+        "\tldp x29, x30, [x9, #80]",
+        "\tldp x27, x28, [x9, #64]",
+        "\tldp x25, x26, [x9, #48]",
+        "\tldp x23, x24, [x9, #32]",
+        "\tldp x21, x22, [x9, #16]",
+        "\tldp x19, x20, [x9, #0]",
+        f"\tadd sp, sp, #{frame_size}",
+        "\t.cfi_def_cfa_offset 0",
+        "\tret",
+        f"{lbl_empty}:",
+        "\tstr wzr, [x5]",
+        "\tmov w0, wzr",
+        "\tret",
+        "\t.cfi_endproc",
+        f"\t.size {name}, .-{name}",
+        "",
+    ]
+    stats = _collect_loop_stats(loop_body, {"min_r60_gap": min_r60_gap})
+    stats["insns_per_nonce"] = stats["loop_insns"] / 4.0
+    stats["v0_per_nonce"] = stats["v0_ops"] / 4.0
+    stats["loads_per_nonce"] = (stats["loads_per_nonce"] * 3.0) / 4.0
+    stats["stores_per_nonce"] = (stats["stores_per_nonce"] * 3.0) / 4.0
+    return lines, stats
+
+
+# ---------------------------------------------------------------------------
+# Round 7 (Real Pi 5 silicon): Zero-V0-contention FP store scheduling (pp3)
+#
+# Silicon microbenchmarks showed FP/ASIMD store-data ops (STR Qt, STP Dt, STR St)
+# execute on V0/V1 on Cortex-A76: +0.000 cycles when V1 is idle, but stealing V0
+# cycles whenever V1 is saturated by MOV+ADD in schedule-free quads (Q44..55).
+# Fixes:
+#   1. Move 4x stp d{w3,w1} into Q40..43 su0 (4 idle V1 slots) and 2x str q{w2}
+#      into Q40..43 su1 + 2x str q{w2} into p2_tail (2 idle V1 slots).
+#   2. Defer all 8x str q{a56,e60} from loop end into next iteration's p1_read
+#      Q4..Q11 (8 idle V1 slots, before W[16..23] overwrites v2/v3/v8/v9/v14/v15/v20/v21),
+#      with an 8-store epilogue flush before final-group r60 check.
+#   3. Move P2 Q0..3 `add WKA4, w1_0, K4` into su0[3] so all 4x str s in su1[0..3]
+#      hit 4/4 idle V1 slots.
+# ---------------------------------------------------------------------------
+
+
+def emit_pass1_4way_pp_v3(lane_stride: int, level: int, su0_44_lanes: int) -> list[str]:
+    """4-way Pass 1 with deferred prev-group a56/e60 stores in Q4..Q11 idle V1 slots."""
+    assert level in (2, 3, 4)
+    if level == 4:
+        su0_44_lanes = 4
+    insns: list[str] = [
+        f"\tldp q{KA4}, q{KB4}, [x6, #{OFF_P1_WK4}]",
+        f"\tldp q{LANES4[0][0]}, q{LANES4[0][1]}, [x28, #{0 * lane_stride}]",
+        f"\tldp q{LANES4[1][0]}, q{LANES4[1][1]}, [x28, #{1 * lane_stride}]",
+        f"\tldp q{LANES4[2][0]}, q{LANES4[2][1]}, [x28, #{2 * lane_stride}]",
+        f"\tldp q{LANES4[3][0]}, q{LANES4[3][1]}, [x28, #{3 * lane_stride}]",
+    ]
+    # Note: on entry, LANES4[li][2..3] = (v2,v3), (v8,v9), (v14,v15), (v20,v21) hold
+    # previous group's Pass 2 (a56, e60)! Store them during Q4..Q11 (8 idle V1 slots)
+    # before overwriting each lane's (w0, w1) with current group's W[16..23].
+
+    # Q4..7 (KA4 = P1_WK4): store prev group lanes 0..1 (a56, e60) in 4 idle V1 slots
+    insns += [
+        f"\tmov v{SAVED4}.16b, v{LANES4[0][0]}.16b",
+        f"\tldr q{WKB4}, [x6, #{OFF_P1_WK12}]",
+        f"\tsha256h q{LANES4[0][0]}, q{LANES4[0][1]}, v{KA4}.4s",
+        f"\tstr q{LANES4[0][2]}, [sp, #0]",
+        f"\tsha256h2 q{LANES4[0][1]}, q{SAVED4}, v{KA4}.4s",
+
+        f"\tmov v{SAVED4}.16b, v{LANES4[1][0]}.16b",
+        f"\tsha256h q{LANES4[1][0]}, q{LANES4[1][1]}, v{KA4}.4s",
+        f"\tstr q{LANES4[0][3]}, [sp, #16]",
+        f"\tsha256h2 q{LANES4[1][1]}, q{SAVED4}, v{KA4}.4s",
+
+        f"\tmov v{SAVED4}.16b, v{LANES4[2][0]}.16b",
+        f"\tldp q{LANES4[0][2]}, q{LANES4[0][3]}, [x28, #{0 * lane_stride + 32}]",
+        f"\tsha256h q{LANES4[2][0]}, q{LANES4[2][1]}, v{KA4}.4s",
+        f"\tstr q{LANES4[1][2]}, [sp, #64]",
+        f"\tsha256h2 q{LANES4[2][1]}, q{SAVED4}, v{KA4}.4s",
+
+        f"\tmov v{SAVED4}.16b, v{LANES4[3][0]}.16b",
+        f"\tldp q{LANES4[0][4]}, q{LANES4[0][5]}, [x28, #{0 * lane_stride + 64}]",
+        f"\tsha256h q{LANES4[3][0]}, q{LANES4[3][1]}, v{KA4}.4s",
+        f"\tstr q{LANES4[1][3]}, [sp, #80]",
+        f"\tsha256h2 q{LANES4[3][1]}, q{SAVED4}, v{KA4}.4s",
+    ]
+
+    # Q8..11 (KB4 = P1_WK8): store prev group lanes 2..3 (a56, e60) in 4 idle V1 slots,
+    # load W[16..31] into freed registers.
+    insns += [
+        f"\tmov v{SAVED4}.16b, v{LANES4[0][0]}.16b",
+        f"\tldr q{KA4}, [x6, #{OFF_K16}]",
+        f"\tldp q{LANES4[1][2]}, q{LANES4[1][3]}, [x28, #{1 * lane_stride + 32}]",
+        f"\tsha256h q{LANES4[0][0]}, q{LANES4[0][1]}, v{KB4}.4s",
+        f"\tstr q{LANES4[2][2]}, [sp, #128]",
+        f"\tsha256h2 q{LANES4[0][1]}, q{SAVED4}, v{KB4}.4s",
+
+        f"\tmov v{SAVED4}.16b, v{LANES4[1][0]}.16b",
+        f"\tldp q{LANES4[1][4]}, q{LANES4[1][5]}, [x28, #{1 * lane_stride + 64}]",
+        f"\tsha256h q{LANES4[1][0]}, q{LANES4[1][1]}, v{KB4}.4s",
+        f"\tstr q{LANES4[2][3]}, [sp, #144]",
+        f"\tsha256h2 q{LANES4[1][1]}, q{SAVED4}, v{KB4}.4s",
+
+        f"\tmov v{SAVED4}.16b, v{LANES4[2][0]}.16b",
+        f"\tldp q{LANES4[2][2]}, q{LANES4[2][3]}, [x28, #{2 * lane_stride + 32}]",
+        f"\tsha256h q{LANES4[2][0]}, q{LANES4[2][1]}, v{KB4}.4s",
+        f"\tstr q{LANES4[3][2]}, [sp, #192]",
+        f"\tsha256h2 q{LANES4[2][1]}, q{SAVED4}, v{KB4}.4s",
+
+        f"\tmov v{SAVED4}.16b, v{LANES4[3][0]}.16b",
+        f"\tldp q{LANES4[2][4]}, q{LANES4[2][5]}, [x28, #{2 * lane_stride + 64}]",
+        f"\tsha256h q{LANES4[3][0]}, q{LANES4[3][1]}, v{KB4}.4s",
+        f"\tstr q{LANES4[3][3]}, [sp, #208]",
+        f"\tsha256h2 q{LANES4[3][1]}, q{SAVED4}, v{KB4}.4s",
+    ]
+
+    # Q12..15 (WKB4 = P1_WK12): load lane 3 W[16..31], K20, preload WKA4 = w0_0 + K16
+    for li in range(4):
+        a, e = LANES4[li][0], LANES4[li][1]
+        insns.append(f"\tmov v{SAVED4}.16b, v{a}.16b")
+        if li == 0:
+            insns.append(f"\tldr q{KB4}, [x6, #{OFF_K20}]")
+            insns.append(f"\tldp q{LANES4[3][2]}, q{LANES4[3][3]}, [x28, #{3 * lane_stride + 32}]")
+        elif li == 1:
+            insns.append(f"\tldp q{LANES4[3][4]}, q{LANES4[3][5]}, [x28, #{3 * lane_stride + 64}]")
+        elif li == 2:
+            insns.append(f"\tadd v{WKA4}.4s, v{LANES4[0][2]}.4s, v{KA4}.4s")
+        insns.append(f"\tsha256h q{a}, q{e}, v{WKB4}.4s")
+        insns.append(f"\tsha256h2 q{e}, q{SAVED4}, v{WKB4}.4s")
+
+    # Q16..19
+    for li in range(4):
+        a, e, w0 = LANES4[li][0], LANES4[li][1], LANES4[li][2]
+        wk_cur = WKA4 if (li & 1) == 0 else WKB4
+        wk_nxt = WKB4 if (li & 1) == 0 else WKA4
+        insns.append(f"\tmov v{SAVED4}.16b, v{a}.16b")
+        if li < 3:
+            insns.append(f"\tadd v{wk_nxt}.4s, v{LANES4[li + 1][2]}.4s, v{KA4}.4s")
+        else:
+            insns.append(f"\tadd v{wk_nxt}.4s, v{LANES4[0][3]}.4s, v{KB4}.4s")
+        insns.append(f"\tsha256h q{a}, q{e}, v{wk_cur}.4s")
+        insns.append(f"\tldr q{w0}, [x28, #{li * lane_stride + 96}]")
+        insns.append(f"\tsha256h2 q{e}, q{SAVED4}, v{wk_cur}.4s")
+
+    # Q20..23
+    for li in range(4):
+        a, e, w1 = LANES4[li][0], LANES4[li][1], LANES4[li][3]
+        wk_cur = WKA4 if (li & 1) == 0 else WKB4
+        wk_nxt = WKB4 if (li & 1) == 0 else WKA4
+        insns.append(f"\tmov v{SAVED4}.16b, v{a}.16b")
+        if li < 3:
+            insns.append(f"\tadd v{wk_nxt}.4s, v{LANES4[li + 1][3]}.4s, v{KB4}.4s")
+        if li == 0:
+            insns.append(f"\tldr q{KA4}, [x6, #{OFF_K24}]")
+        elif li == 2:
+            insns.append(f"\tldr q{KB4}, [x6, #{OFF_K28}]")
+        insns.append(f"\tsha256h q{a}, q{e}, v{wk_cur}.4s")
+        insns.append(f"\tldr q{w1}, [x28, #{li * lane_stride + 112}]")
+        insns.append(f"\tsha256h2 q{e}, q{SAVED4}, v{wk_cur}.4s")
+    for li in range(4):
+        if li == 2:
+            insns.append(f"\tadd v{WKA4}.4s, v{LANES4[0][4]}.4s, v{KA4}.4s")
+        insns.append(
+            f"\tsha256su1 v{LANES4[li][3]}.4s, v{LANES4[li][5]}.4s, v{LANES4[li][2]}.4s"
+        )
+
+    if level >= 3:
+        # Q24..27
+        for li in range(4):
+            a, e, w2 = LANES4[li][0], LANES4[li][1], LANES4[li][4]
+            wk_cur = WKA4 if (li & 1) == 0 else WKB4
+            wk_nxt = WKB4 if (li & 1) == 0 else WKA4
+            insns.append(f"\tmov v{SAVED4}.16b, v{a}.16b")
+            if li < 3:
+                insns.append(f"\tadd v{wk_nxt}.4s, v{LANES4[li + 1][4]}.4s, v{KA4}.4s")
+            if su0_44_lanes > 0 and li == 2:
+                insns.append(f"\tldr q{KA4}, [x6, #{OFF_K32}]")
+            insns.append(f"\tsha256h q{a}, q{e}, v{wk_cur}.4s")
+            insns.append(f"\tldr q{w2}, [x28, #{li * lane_stride + 128}]")
+            insns.append(f"\tsha256h2 q{e}, q{SAVED4}, v{wk_cur}.4s")
+        for li in range(4):
+            if li == 2:
+                insns.append(f"\tadd v{WKA4}.4s, v{LANES4[0][5]}.4s, v{KB4}.4s")
+            insns.append(
+                f"\tsha256su1 v{LANES4[li][4]}.4s, v{LANES4[li][2]}.4s, v{LANES4[li][3]}.4s"
+            )
+
+    if su0_44_lanes > 0:
+        for li in range(4):
+            a, e, w3 = LANES4[li][0], LANES4[li][1], LANES4[li][5]
+            wk_cur = WKA4 if (li & 1) == 0 else WKB4
+            wk_nxt = WKB4 if (li & 1) == 0 else WKA4
+            insns.append(f"\tmov v{SAVED4}.16b, v{a}.16b")
+            if li < 3:
+                insns.append(f"\tadd v{wk_nxt}.4s, v{LANES4[li + 1][5]}.4s, v{KB4}.4s")
+            if li == 2:
+                insns.append(f"\tldr q{KB4}, [x6, #{OFF_K36}]")
+            insns.append(f"\tsha256h q{a}, q{e}, v{wk_cur}.4s")
+            if li < su0_44_lanes:
+                insns.append(f"\tldr q{w3}, [x28, #{li * lane_stride + 144}]")
+            insns.append(f"\tsha256h2 q{e}, q{SAVED4}, v{wk_cur}.4s")
+        for li in range(su0_44_lanes, 4):
+            insns.append(f"\tsha256su0 v{LANES4[li][5]}.4s, v{LANES4[li][2]}.4s")
+        su1_order = list(range(su0_44_lanes)) + list(range(su0_44_lanes, 4))
+        for idx_o, li in enumerate(su1_order):
+            if idx_o == 2:
+                insns.append(f"\tadd v{WKA4}.4s, v{LANES4[0][2]}.4s, v{KA4}.4s")
+            insns.append(
+                f"\tsha256su1 v{LANES4[li][5]}.4s, v{LANES4[li][3]}.4s, v{LANES4[li][4]}.4s"
+            )
+
+    all_quads_24_47 = [
+        (2, KA4, None, (2, 3, 0, 1), 3, KB4),
+        (3, KB4, f"\tldp q{KA4}, q{KB4}, [x6, #{OFF_K32}]", (3, 0, 1, 2), 0, KA4),
+        (0, KA4, None, (0, 1, 2, 3), 1, KB4),
+        (1, KB4, f"\tldp q{KA4}, q{KB4}, [x6, #{OFF_K40}]", (1, 2, 3, 0), 2, KA4),
+        (2, KA4, None, (2, 3, 0, 1), 3, KB4),
+        (3, KB4, f"\tldp q{KA4}, q{KB4}, [x6, #{OFF_K48}]", (3, 0, 1, 2), 0, KA4),
+    ]
+    start_idx = 0 if level == 2 else (1 if su0_44_lanes == 0 else 2)
+    for w_slot, kreg, ld, sched, nw, nk in all_quads_24_47[start_idx:]:
+        insns += emit_rounds4_var_zb(
+            LANES4, w_slot, kreg, load_pair=ld, post_sched=sched,
+            next_w_slot=nw, next_kreg=nk, wk_parity=0,
+        )
+
+    insns += emit_rounds4_var_zb(
+        LANES4, 0, KA4,
+        post_w3_loads=[f"\tldr q{KA4}, [x6, #{OFF_K56}]"],
+        next_w_slot=1, next_kreg=KB4, wk_parity=0,
+    )
+    insns += emit_rounds4_var_zb(
+        LANES4, 1, KB4,
+        post_w3_loads=[f"\tldr q{KB4}, [x6, #{OFF_K60}]"],
+        next_w_slot=2, next_kreg=KA4, wk_parity=0,
+    )
+    insns += emit_rounds4_var_zb(
+        LANES4, 2, KA4,
+        early_loads=[
+            f"\tldp q{LANES4[0][2]}, q{LANES4[0][3]}, [x6, #{OFF_INIT2_ABCD}]",
+            f"\tldp q{LANES4[1][2]}, q{LANES4[1][3]}, [x6, #{OFF_INIT2_ABCD}]",
+        ],
+        post_w3_loads=[
+            f"\tldp q{LANES4[2][2]}, q{LANES4[2][3]}, [x6, #{OFF_INIT2_ABCD}]",
+            f"\tldp q{LANES4[3][2]}, q{LANES4[3][3]}, [x6, #{OFF_INIT2_ABCD}]",
+            f"\tldr q{KA4}, [x0, #{PREP_OFF_MIDSTATE_ABCD_K0}]",
+        ],
+        next_w_slot=3, next_kreg=KB4, wk_parity=0,
+    )
+    return insns
+
+
+def emit_p1_q60_and_p2_early_4way_v3(p2_su0_off: int) -> tuple[list[str], set[int]]:
+    """Same as v2, but moves `add WKA4, w1_0, K4` into su0[3] so su1[0..3] has 4/4 idle V1 slots for str s."""
+    insns, blocked = emit_p1_q60_and_p2_early_4way_v2(p2_su0_off)
+    target_add = f"\tadd v{WKA4}.4s, v{P2_LANES4[0][3]}.4s, v{KB4}.4s"
+    su0_3 = f"\tsha256su0 v{P2_LANES4[3][2]}.4s, v{P2_LANES4[3][3]}.4s"
+    idx_add = insns.index(target_add)
+    idx_su0 = insns.index(su0_3)
+    assert idx_su0 < idx_add
+    # Move add right before su0[3] (adjust blocked indices accordingly)
+    insns.pop(idx_add)
+    insns.insert(idx_su0, target_add)
+    new_blocked = set()
+    for b in blocked:
+        if idx_su0 <= b < idx_add:
+            new_blocked.add(b + 1)
+        else:
+            new_blocked.add(b)
+    return insns, new_blocked
+
+
+def emit_pass2_main_4way_zb_v3() -> tuple[list[str], list[str]]:
+    """Zero-V0-contention 4-way Pass 2 rounds 16..59h2: ALL R60 stores in idle V1 slots."""
+    quads_16_39 = [
+        (0, KA4, None, (0, 1, 2, 3), 1, KB4),
+        (1, KB4, f"\tldp q{KA4}, q{KB4}, [x6, #{OFF_K24}]", (1, 2, 3, 0), 2, KA4),
+        (2, KA4, None, (2, 3, 0, 1), 3, KB4),
+        (3, KB4, f"\tldp q{KA4}, q{KB4}, [x6, #{OFF_K32}]", (3, 0, 1, 2), 0, KA4),
+        (0, KA4, None, (0, 1, 2, 3), 1, KB4),
+        (1, KB4, f"\tldp q{KA4}, q{KB4}, [x6, #{OFF_K40}]", (1, 2, 3, 0), 2, KA4),
+    ]
+    p2_head: list[str] = []
+    for w_slot, kreg, ld, sched, nw, nk in quads_16_39:
+        p2_head += emit_rounds4_var_zb(
+            P2_LANES4, w_slot, kreg, load_pair=ld, post_sched=sched,
+            next_w_slot=nw, next_kreg=nk, wk_parity=0,
+        )
+
+    a0, e0, w0_0, w1_0, w2_0, w3_0 = P2_LANES4[0]
+    a1, e1, w0_1, w1_1, w2_1, w3_1 = P2_LANES4[1]
+    a2, e2, w0_2, w1_2, w2_2, w3_2 = P2_LANES4[2]
+    a3, e3, w0_3, w1_3, w2_3, w3_3 = P2_LANES4[3]
+
+    # Q40..43: place 4x stp d{w3,w1} during su0[0..3] (4 idle V1 slots) and
+    # 2x str q{w2_0..1} during su1[2..3] (2 idle V1 slots; add WKA4 at su1[1])!
+    p2_head += emit_rounds4_var_zb(
+        P2_LANES4, 2, KA4,
+        post_w3_loads=[f"\tldr q{KA4}, [x6, #{OFF_K48}]"],
+        post_sched=None, wk_parity=0,
+    )
+    p2_head += [
+        f"\tstp d{w3_0}, d{w1_0}, [sp, #48]",
+        f"\tsha256su0 v{w2_0}.4s, v{w3_0}.4s",
+        f"\tstp d{w3_1}, d{w1_1}, [sp, #112]",
+        f"\tsha256su0 v{w2_1}.4s, v{w3_1}.4s",
+        f"\tstp d{w3_2}, d{w1_2}, [sp, #176]",
+        f"\tsha256su0 v{w2_2}.4s, v{w3_2}.4s",
+        f"\tstp d{w3_3}, d{w1_3}, [sp, #240]",
+        f"\tsha256su0 v{w2_3}.4s, v{w3_3}.4s",
+
+        f"\tsha256su1 v{w2_0}.4s, v{w0_0}.4s, v{w1_0}.4s",
+        f"\tadd v{WKA4}.4s, v{w3_0}.4s, v{KB4}.4s",
+        f"\tsha256su1 v{w2_1}.4s, v{w0_1}.4s, v{w1_1}.4s",
+        f"\tstr q{w2_0}, [sp, #32]",
+        f"\tsha256su1 v{w2_2}.4s, v{w0_2}.4s, v{w1_2}.4s",
+        f"\tstr q{w2_1}, [sp, #96]",
+        f"\tsha256su1 v{w2_3}.4s, v{w0_3}.4s, v{w1_3}.4s",
+    ]
+
+    # Q44..47: zero stores, zero extra adds!
+    p2_head += emit_rounds4_var_zb(
+        P2_LANES4, 3, KB4,
+        post_w3_loads=[f"\tldr q{KB4}, [x6, #{OFF_K52}]"],
+        next_w_slot=0, next_kreg=KA4, wk_parity=0,
+    )
+
+    # Q48..51: zero stores, zero extra adds! Load K56 into dead w0_0 at t=0.
+    p2_head += emit_rounds4_var_zb(
+        P2_LANES4, 0, KA4,
+        early_loads=[f"\tldr q{w0_0}, [x6, #{OFF_K56}]"],
+        next_w_slot=1, next_kreg=KB4, wk_parity=0,
+    )
+
+    # Q52..55: zero stores! Compute w2_0+K56 at t=6 (free V1 slot) and w2_1+K56 at t=7.
+    p2_head += [
+        f"\tmov v{SAVED4}.16b, v{a0}.16b",
+        f"\tadd v{WKB4}.4s, v{w1_1}.4s, v{KB4}.4s",
+        f"\tsha256h q{a0}, q{e0}, v{WKA4}.4s",
+        f"\tsha256h2 q{e0}, q{SAVED4}, v{WKA4}.4s",
+
+        f"\tmov v{SAVED4}.16b, v{a1}.16b",
+        f"\tadd v{WKA4}.4s, v{w1_2}.4s, v{KB4}.4s",
+        f"\tsha256h q{a1}, q{e1}, v{WKB4}.4s",
+        f"\tsha256h2 q{e1}, q{SAVED4}, v{WKB4}.4s",
+
+        f"\tmov v{SAVED4}.16b, v{a2}.16b",
+        f"\tadd v{WKB4}.4s, v{w1_3}.4s, v{KB4}.4s",
+        f"\tsha256h q{a2}, q{e2}, v{WKA4}.4s",
+        f"\tsha256h2 q{e2}, q{SAVED4}, v{WKA4}.4s",
+
+        f"\tmov v{SAVED4}.16b, v{a3}.16b",
+        f"\tadd v{w0_1}.4s, v{w2_0}.4s, v{w0_0}.4s",
+        f"\tsha256h q{a3}, q{e3}, v{WKB4}.4s",
+        f"\tadd v{w0_2}.4s, v{w2_1}.4s, v{w0_0}.4s",
+        f"\tsha256h2 q{e3}, q{SAVED4}, v{WKB4}.4s",
+    ]
+
+    # Q56..59 (p2_tail, 4 V0 cycles = 4 idle V1 slots!): 2x add + 2x str q{w2_2..3} = 4/4 EXACT FIT!
+    # All 8x str q{a56,e60} are deferred to next iter's p1_read Q4..Q11!
+    p2_tail = [
+        f"\tadd v{w0_3}.4s, v{w2_2}.4s, v{w0_0}.4s",
+        f"\tsha256h2 q{e0}, q{a0}, v{w0_1}.4s",
+        "\tcmp w7, w3",
+        "\tcsel w26, wzr, w26, eq",
+        f"\tadd v{w0_0}.4s, v{w2_3}.4s, v{w0_0}.4s",
+        f"\tsha256h2 q{e1}, q{a1}, v{w0_2}.4s",
+        f"\tstr q{w2_2}, [sp, #160]",
+        f"\tsha256h2 q{e2}, q{a2}, v{w0_3}.4s",
+        f"\tstr q{w2_3}, [sp, #224]",
+        f"\tsha256h2 q{e3}, q{a3}, v{w0_0}.4s",
+    ]
+    return p2_head, p2_tail
+
+
+def _verify_4way_pp_v3_loop(name: str, loop_body: list[str], p2_su0_off: int) -> int:
+    """Verify split R60_BUF (+0/+16 deferred to p1_read, +32/+48 in P2 Q40..59) and P2_SU0_BUF."""
+    real = [
+        s.strip() for s in loop_body
+        if s.strip() and not s.strip().startswith("//") and not s.strip().startswith(".")
+    ]
+    ae_r: dict[int, list[int]] = {0: [], 1: [], 2: [], 3: []}
+    ae_w: dict[int, list[int]] = {0: [], 1: [], 2: [], 3: []}
+    w_r: dict[int, list[int]] = {0: [], 1: [], 2: [], 3: []}
+    w_w: dict[int, list[int]] = {0: [], 1: [], 2: [], 3: []}
+    p2_su0_w: dict[int, list[int]] = {0: [], 1: [], 2: [], 3: []}
+    p2_su0_q: dict[int, list[int]] = {0: [], 1: [], 2: [], 3: []}
+    for i, insn in enumerate(real):
+        op = insn.split()[0]
+        if "[sp" in insn:
+            off_str = insn.split("#")[1].split("]")[0] if "#" in insn else "0"
+            off = int(off_str)
+            if 0 <= off < 256:
+                li = off // 64
+                sub = off % 64
+                if sub < 32:
+                    if op in ("ldr", "ldp", "ldur"):
+                        ae_r[li].append(i)
+                    elif op in ("str", "stp", "stur"):
+                        ae_w[li].append(i)
+                else:
+                    if op in ("ldr", "ldp", "ldur"):
+                        w_r[li].append(i)
+                    elif op in ("str", "stp", "stur"):
+                        w_w[li].append(i)
+            elif p2_su0_off <= off < p2_su0_off + 64:
+                li = (off - p2_su0_off) // 16
+                if op == "str" and "w30" in insn:
+                    p2_su0_w[li].append(i)
+                elif op == "ldr" and " q" in insn:
+                    p2_su0_q[li].append(i)
+    for li in range(4):
+        assert ae_r[li] and ae_w[li], f"{name}: missing R60_BUF[{li}] ae"
+        assert w_r[li] and w_w[li], f"{name}: missing R60_BUF[{li}] w"
+        # a/e written in p1_read BEFORE r60_check reads them in the same iteration!
+        assert max(ae_w[li]) < min(ae_r[li]), (
+            f"{name}: R60_BUF[{li}] ae order: write@{max(ae_w[li])} >= read@{min(ae_r[li])}"
+        )
+        # w2/w3/w1 read by r60_check BEFORE P2 Q40..59 overwrites them!
+        assert max(w_r[li]) < min(w_w[li]), (
+            f"{name}: R60_BUF[{li}] w anti-dep: read@{max(w_r[li])} >= write@{min(w_w[li])}"
+        )
+        assert p2_su0_w[li] and p2_su0_q[li] and max(p2_su0_w[li]) < min(p2_su0_q[li])
+    min_ae_gap = min(min(ae_r[li]) - max(ae_w[li]) for li in range(4))
+    min_w_gap = min((len(real) - max(w_w[li])) + min(w_r[li]) for li in range(4))
+    assert min_ae_gap >= 100, f"{name}: R60 ae gap too small ({min_ae_gap})"
+    assert min_w_gap >= 100, f"{name}: R60 w wrap gap too small ({min_w_gap})"
+    return min(min_ae_gap, min_w_gap)
+
+
+def emit_chunk_function_4way_pp_v3(
+    name: str, level: int, su0_44_lanes: int = 0
+) -> tuple[list[str], dict]:
+    """Emit zero-V0-contention 4-way ping-pong P1_BUF scanner (pp3)."""
+    assert level in (2, 3, 4)
+    if level == 4:
+        su0_44_lanes = 4
+    r60_bytes = 256
+    p2_su0_off = r60_bytes
+    p2_su0_bytes = 64
+    lane_strides = {2: 128, 3: 144, 4: 160}
+    lane_stride = 160 if su0_44_lanes > 0 else lane_strides[level]
+    p1_off = p2_su0_off + p2_su0_bytes
+    p1_bytes = 4 * lane_stride
+    save_off = p1_off + 2 * p1_bytes
+    frame_size = save_off + 176
+    assert frame_size % 16 == 0 and frame_size < 4096
+
+    lbl_loop = f".L{name}_loop"
+    lbl_hit_prev = f".L{name}_hit_prev"
+    lbl_done = f".L{name}_done"
+    lbl_empty = f".L{name}_empty"
+
+    p1_all = emit_pass1_4way_pp_v3(lane_stride, level, su0_44_lanes)
+    p1q60_p2e, p2e_blocked = emit_p1_q60_and_p2_early_4way_v3(p2_su0_off)
+    p2_head, p2_tail = emit_pass2_main_4way_zb_v3()
+
+    r60_lanes = emit_scalar_check_r60_lanes4()
+    r60_all = r60_lanes[0] + r60_lanes[1] + r60_lanes[2] + r60_lanes[3]
+    r60_chunks = [[s] for s in r60_all]
+
+    prep_l0 = [["\tadd w1, w1, w2, lsl #2"]] + emit_p1_prep_lane_chunks_4way_v2(
+        0, lane_stride, level, do_su0_44=(0 < su0_44_lanes)
+    )
+    prep_l1 = emit_p1_prep_lane_chunks_4way_v2(
+        1, lane_stride, level, do_su0_44=(1 < su0_44_lanes)
+    )
+    prep_l2 = emit_p1_prep_lane_chunks_4way_v2(
+        2, lane_stride, level, do_su0_44=(2 < su0_44_lanes)
+    )
+    prep_l3 = emit_p1_prep_lane_chunks_4way_v2(
+        3, lane_stride, level, do_su0_44=(3 < su0_44_lanes)
+    )
+
+    scalar_chunks = prep_l0 + r60_chunks + prep_l1 + prep_l2 + prep_l3
+
+    unified_crypto = p1_all + p1q60_p2e + p2_head
+    p2e_offset = len(p1_all)
+    unified_blocked = {p2e_offset + idx for idx in p2e_blocked}
+
+    unified_sched = interleave_chunks(unified_crypto, scalar_chunks, unified_blocked)
+
+    loop_body = (
+        unified_sched
+        + p2_tail
+        + [
+            f"\tcbnz w26, {lbl_hit_prev}",
+            f"\tsub x8, x29, #{3 * lane_stride}",
+            "\tmov x29, x28",
+            "\tmov x28, x8",
+            "\tsubs w7, w7, #1",
+            f"\tb.ne {lbl_loop}",
+        ]
+    )
+
+    min_r60_gap = _verify_4way_pp_v3_loop(name, loop_body, p2_su0_off)
+
+    zero_r60 = [f"\tstp xzr, xzr, [sp, #{off}]" for off in range(0, r60_bytes, 16)]
+    init_p2_su0 = [
+        f"\tldr q0, [x6, #{OFF_P2_SU0_W3_BASE}]",
+        f"\tstp q0, q0, [sp, #{p2_su0_off}]",
+        f"\tstp q0, q0, [sp, #{p2_su0_off + 32}]",
+    ]
+    init_p1_templates = [
+        "\tldp q0, q1, [x0]",
+        "\tldr q2, [x0, #32]",
+    ]
+    for buf_idx in range(2):
+        buf_base = p1_off + buf_idx * p1_bytes
+        init_p1_templates.append(f"\tadd x9, sp, #{buf_base}")
+        for li in range(4):
+            off = li * lane_stride
+            init_p1_templates.append(f"\tstp q0, q1, [x9, #{off}]")
+            init_p1_templates.append(f"\tstr q2, [x9, #{off + 32}]")
+
+    init_group0: list[str] = [f"\tadd x29, sp, #{p1_off}"]
+    for li in range(4):
+        for ch in emit_p1_prep_lane_chunks_4way_v2(
+            li, lane_stride, level, do_su0_44=(li < su0_44_lanes)
+        ):
+            init_group0.extend(ch)
+
+    flush_final_ae = [
+        f"\tstp q{P2_LANES4[0][0]}, q{P2_LANES4[0][1]}, [sp, #0]",
+        f"\tstp q{P2_LANES4[1][0]}, q{P2_LANES4[1][1]}, [sp, #64]",
+        f"\tstp q{P2_LANES4[2][0]}, q{P2_LANES4[2][1]}, [sp, #128]",
+        f"\tstp q{P2_LANES4[3][0]}, q{P2_LANES4[3][1]}, [sp, #192]",
+    ]
+
+    lines = [
+        "\t.text",
+        f"\t.hidden {name}",
+        f"\t.globl {name}",
+        "\t.p2align 6",
+        f"\t.type {name}, %function",
+        f"{name}:",
+        "\t.cfi_startproc",
+        f"\tcbz w3, {lbl_empty}",
+        f"\tsub sp, sp, #{frame_size}",
+        f"\t.cfi_def_cfa_offset {frame_size}",
+        f"\tadd x9, sp, #{save_off}",
+        "\tstp x19, x20, [x9, #0]",
+        "\tstp x21, x22, [x9, #16]",
+        "\tstp x23, x24, [x9, #32]",
+        "\tstp x25, x26, [x9, #48]",
+        "\tstp x27, x28, [x9, #64]",
+        "\tstp x29, x30, [x9, #80]",
+        "\tstp d8, d9, [x9, #96]",
+        "\tstp d10, d11, [x9, #112]",
+        "\tstp d12, d13, [x9, #128]",
+        "\tstp d14, d15, [x9, #144]",
+        "\tstr x5, [x9, #160]",
+        "\tadrp x6, .Lcrypto_k",
+        "\tadd x6, x6, :lo12:.Lcrypto_k",
+        "\tldp w19, w20, [x0, #96]",
+        "\tldp w21, w22, [x0, #104]",
+        "\tldr w5, [x0, #112]",
+        "\tldr w23, [x0, #36]",
+        "\tadd w24, w2, w2, lsl #1",
+        f"\tmovz w25, #0x{K60_H7 & 0xFFFF:04x}",
+        f"\tmovk w25, #0x{(K60_H7 >> 16) & 0xFFFF:04x}, lsl #16",
+        f"\tldp q{V4_MID_ABCD}, q{V4_MID_EFGH}, [x0, #64]",
+        f"\tldr q{V4_PAD_W1}, [x6, #{OFF_PAD_W1}]",
+        *zero_r60,
+        *init_p2_su0,
+        *init_p1_templates,
+        *init_group0,
+        f"\tadd x28, sp, #{p1_off}",
+        f"\tadd x29, sp, #{p1_off + p1_bytes}",
+        "\tmov w7, w3",
+        "\t.p2align 6",
+        f"{lbl_loop}:",
+        *loop_body,
+        *flush_final_ae,
+        *r60_all,
+        f"\tadd x9, sp, #{save_off}",
+        "\tldr x5, [x9, #160]",
+        "\tcbz w26, 1f",
+        "\tsub w7, w3, #1",
+        "\tstr w7, [x5]",
+        "\tmov w0, w26",
+        f"\tb {lbl_done}",
+        "1:",
+        "\tstr w3, [x5]",
+        "\tmov w0, wzr",
+        f"\tb {lbl_done}",
+        f"{lbl_hit_prev}:",
+        f"\tadd x9, sp, #{save_off}",
+        "\tldr x5, [x9, #160]",
+        "\tsub w7, w3, w7",
+        "\tsub w7, w7, #1",
+        "\tstr w7, [x5]",
+        "\tmov w0, w26",
+        f"{lbl_done}:",
+        f"\tadd x9, sp, #{save_off}",
+        "\tldp d14, d15, [x9, #144]",
+        "\tldp d12, d13, [x9, #128]",
+        "\tldp d10, d11, [x9, #112]",
+        "\tldp d8, d9, [x9, #96]",
+        "\tldp x29, x30, [x9, #80]",
+        "\tldp x27, x28, [x9, #64]",
+        "\tldp x25, x26, [x9, #48]",
+        "\tldp x23, x24, [x9, #32]",
+        "\tldp x21, x22, [x9, #16]",
+        "\tldp x19, x20, [x9, #0]",
+        f"\tadd sp, sp, #{frame_size}",
+        "\t.cfi_def_cfa_offset 0",
+        "\tret",
+        f"{lbl_empty}:",
+        "\tstr wzr, [x5]",
+        "\tmov w0, wzr",
+        "\tret",
+        "\t.cfi_endproc",
+        f"\t.size {name}, .-{name}",
+        "",
+    ]
+    stats = _collect_loop_stats(loop_body, {"min_r60_gap": min_r60_gap})
+    stats["insns_per_nonce"] = stats["loop_insns"] / 4.0
+    stats["v0_per_nonce"] = stats["v0_ops"] / 4.0
+    stats["loads_per_nonce"] = (stats["loads_per_nonce"] * 3.0) / 4.0
+    stats["stores_per_nonce"] = (stats["stores_per_nonce"] * 3.0) / 4.0
+    return lines, stats
+
+
+# ---------------------------------------------------------------------------
+# Round 8 (Real Pi 5 silicon): Decode-slimmed target_top==0 4-way kernels (pp4)
+#
+# PMU profiling of pp3 showed 4way-asm-s42-pp3 and s43-pp3 hitting 0.00 stFE
+# and 0.00 stBE at 3.96 IPC (exact 4-wide decode ceiling: (ins/n + 3.6)/4).
+# Eliminating 25 instructions/group (-6.25 insns/nonce) unlocks s42/s43:
+#   1. Specialize for target_top == 0 (all real Bitcoin diff >= 1; non-zero
+#      target_top dispatches to the general pp3 kernel in sha256d_crypto.c):
+#      replace `rev; cmp; cset; orr` + `cmp; csel; cbnz` with 4x `cbz w8`.
+#      Prologue zeroes v2/v3/v8/v9/v14/v15/v20/v21 so iter-0 R60_BUF is all-zero
+#      and evaluates to K60_H7 (0xec9fcd13 != 0), never false-triggering cbz.
+#   2. Freed w4 and w26 hold SIGMA0_640 and w31_base; advancing w1 in-place
+#      frees w24 for w16 -> ZERO [x0] loads inside p1_prep (-8 insns/group).
+#   3. Center x28/x29 at buf + lane_stride so lanes 0..1 and 2..3 share one
+#      `add x29, x29, #2*lane_stride` (-2 insns/group).
+# ---------------------------------------------------------------------------
+
+
+def _emit_ldr_q_x28(qreg: int, rel_off: int) -> str:
+    if rel_off < 0:
+        assert -256 <= rel_off <= 255
+        return f"\tldur q{qreg}, [x28, #{rel_off}]"
+    return f"\tldr q{qreg}, [x28, #{rel_off}]"
+
+
+def emit_p1_prep_lane_chunks_4way_v4(
+    li: int, lane_stride: int, level: int, do_su0_44: bool, advance_w1: bool = True
+) -> list[list[str]]:
+    """Zero-[x0]-load 4-way Pass 1 prep (w24=w16, w23=w17, w4=SIGMA0_640, w26=w31_base)."""
+    rel_base = -lane_stride if (li & 1) == 0 else 0
+    chunks: list[list[str]] = []
+
+    if advance_w1:
+        chunks.append(["\tadd w1, w1, w2", "\trev w8, w1"])
+    else:
+        chunks.append(["\trev w8, w1"])
+
+    # a4, e4
+    chunks.append([
+        "\tadd w9, w8, w19",
+        "\tadd w10, w8, w20",
+        _emit_str_w("w9", rel_base + 0),
+        _emit_str_w("w10", rel_base + 16),
+    ])
+    # W[18], W[19]
+    chunks.append([
+        "\tror w9, w8, #7",
+        "\teor w9, w9, w8, ror #18",
+        "\teor w9, w9, w8, lsr #3",
+        "\tadd w9, w9, w21",
+    ])
+    chunks.append([
+        "\tadd w10, w8, w22",
+        _emit_stp_w("w9", "w10", rel_base + 40),
+    ])
+    # W[20], W[21]
+    chunks.append([
+        "\tror w11, w9, #17",
+        "\teor w11, w11, w9, ror #19",
+        "\teor w11, w11, w9, lsr #10",
+        "\teor w11, w11, #0x80000000",
+    ])
+    chunks.append([
+        "\tror w12, w10, #17",
+        "\teor w12, w12, w10, ror #19",
+        "\teor w12, w12, w10, lsr #10",
+        _emit_stp_w("w11", "w12", rel_base + 48),
+    ])
+    # W[22], W[23] (w24 = w16 in reg!)
+    chunks.append([
+        "\tror w13, w11, #17",
+        "\teor w13, w13, w11, ror #19",
+        "\teor w13, w13, w11, lsr #10",
+        "\tadd w13, w13, #640",
+    ])
+    chunks.append([
+        "\tror w14, w12, #17",
+        "\teor w14, w14, w12, ror #19",
+        "\teor w14, w14, w12, lsr #10",
+        "\tadd w14, w14, w24",
+        _emit_stp_w("w13", "w14", rel_base + 56),
+    ])
+    # W[24] (w23 = w17 in reg!)
+    chunks.append([
+        "\tror w15, w13, #17",
+        "\teor w15, w15, w13, ror #19",
+        "\teor w15, w15, w13, lsr #10",
+        "\tadd w15, w15, w23",
+    ])
+    if level >= 2:
+        chunks.append([
+            "\tror w27, w12, #7",
+            "\teor w27, w27, w12, ror #18",
+            "\teor w27, w27, w12, lsr #3",
+            "\tadd w16, w11, w27",
+        ])
+        chunks.append([
+            "\tror w27, w13, #7",
+            "\teor w27, w27, w13, ror #18",
+            "\teor w27, w27, w13, lsr #3",
+            "\tadd w17, w12, w27",
+            _emit_stp_w("w16", "w17", rel_base + 112),
+        ])
+        chunks.append([
+            "\tror w27, w14, #7",
+            "\teor w27, w27, w14, ror #18",
+            "\teor w27, w27, w14, lsr #3",
+            "\tadd w16, w13, w27",
+        ])
+        chunks.append([
+            "\tror w27, w15, #7",
+            "\teor w27, w27, w15, ror #18",
+            "\teor w27, w27, w15, lsr #3",
+            "\tadd w17, w14, w27",
+            _emit_stp_w("w16", "w17", rel_base + 120),
+        ])
+    # W[25..29]
+    chunks.append([
+        "\tror w16, w14, #17",
+        "\teor w16, w16, w14, ror #19",
+        "\teor w16, w16, w14, lsr #10",
+        "\tadd w16, w16, w9",
+        _emit_stp_w("w15", "w16", rel_base + 64),
+    ])
+    chunks.append([
+        "\tror w17, w15, #17",
+        "\teor w17, w17, w15, ror #19",
+        "\teor w17, w17, w15, lsr #10",
+        "\tadd w17, w17, w10",
+    ])
+    chunks.append([
+        "\tror w8, w16, #17",
+        "\teor w8, w8, w16, ror #19",
+        "\teor w8, w8, w16, lsr #10",
+        "\tadd w8, w8, w11",
+        _emit_stp_w("w17", "w8", rel_base + 72),
+    ])
+    chunks.append([
+        "\tror w27, w17, #17",
+        "\teor w27, w27, w17, ror #19",
+        "\teor w27, w27, w17, lsr #10",
+        "\tadd w12, w12, w27",
+    ])
+    chunks.append([
+        "\tror w27, w8, #17",
+        "\teor w27, w27, w8, ror #19",
+        "\teor w27, w27, w8, lsr #10",
+        "\tadd w13, w13, w27",
+        _emit_stp_w("w12", "w13", rel_base + 80),
+    ])
+    if level >= 3:
+        chunks.append([
+            "\tror w30, w16, #7",
+            "\teor w30, w30, w16, ror #18",
+            "\teor w30, w30, w16, lsr #3",
+            "\tadd w30, w15, w30",
+            "\tror w27, w17, #7",
+            "\teor w27, w27, w17, ror #18",
+            "\teor w27, w27, w17, lsr #3",
+            "\tadd w27, w16, w27",
+            _emit_stp_w("w30", "w27", rel_base + 128),
+        ])
+        chunks.append([
+            "\tror w30, w8, #7",
+            "\teor w30, w30, w8, ror #18",
+            "\teor w30, w30, w8, lsr #3",
+            "\tadd w30, w17, w30",
+            "\tror w27, w12, #7",
+            "\teor w27, w27, w12, ror #18",
+            "\teor w27, w27, w12, lsr #3",
+            "\tadd w27, w8, w27",
+            _emit_stp_w("w30", "w27", rel_base + 136),
+        ])
+    # W[30] = SIGMA0_640(w4) + W[23] + s1(W[28]), W[31] = w31_base(w26) + W[24] + s1(W[29])
+    chunks.append([
+        "\tadd w14, w14, w4",
+        "\tror w27, w12, #17",
+        "\teor w27, w27, w12, ror #19",
+        "\teor w27, w27, w12, lsr #10",
+        "\tadd w14, w14, w27",
+        "\tadd w15, w15, w26",
+    ])
+    chunks.append([
+        "\tror w27, w13, #17",
+        "\teor w27, w27, w13, ror #19",
+        "\teor w27, w27, w13, lsr #10",
+        "\tadd w15, w15, w27",
+        _emit_stp_w("w14", "w15", rel_base + 88),
+    ])
+    if level >= 1:
+        chunks.append([
+            "\tadd w16, w16, w5",
+            "\tror w27, w14, #17",
+            "\teor w27, w27, w14, ror #19",
+            "\teor w27, w27, w14, lsr #10",
+            "\tadd w16, w16, w27",
+        ])
+        if do_su0_44:
+            chunks.append([
+                "\tror w30, w13, #7",
+                "\teor w30, w30, w13, ror #18",
+                "\teor w30, w30, w13, lsr #3",
+                "\tadd w30, w12, w30",
+                "\tror w27, w14, #7",
+                "\teor w27, w27, w14, ror #18",
+                "\teor w27, w27, w14, lsr #3",
+                "\tadd w27, w13, w27",
+                _emit_stp_w("w30", "w27", rel_base + 144),
+            ])
+            chunks.append([
+                "\tror w30, w15, #7",
+                "\teor w30, w30, w15, ror #18",
+                "\teor w30, w30, w15, lsr #3",
+                "\tadd w30, w14, w30",
+                "\tror w27, w16, #7",
+                "\teor w27, w27, w16, ror #18",
+                "\teor w27, w27, w16, lsr #3",
+                "\tadd w27, w15, w27",
+                _emit_stp_w("w30", "w27", rel_base + 152),
+            ])
+        chunks.append([
+            "\tror w27, w9, #7",
+            "\teor w27, w27, w9, ror #18",
+            "\teor w27, w27, w9, lsr #3",
+            "\tadd w17, w17, w23",
+            "\tadd w17, w17, w27",
+        ])
+        chunks.append([
+            "\tror w30, w15, #17",
+            "\teor w30, w30, w15, ror #19",
+            "\teor w30, w30, w15, lsr #10",
+            "\tadd w17, w17, w30",
+            _emit_stp_w("w16", "w17", rel_base + 96),
+        ])
+        chunks.append([
+            "\tror w27, w10, #7",
+            "\teor w27, w27, w10, ror #18",
+            "\teor w27, w27, w10, lsr #3",
+            "\tadd w8, w8, w9",
+            "\tadd w8, w8, w27",
+        ])
+        chunks.append([
+            "\tror w30, w16, #17",
+            "\teor w30, w30, w16, ror #19",
+            "\teor w30, w30, w16, lsr #10",
+            "\tadd w8, w8, w30",
+        ])
+        chunks.append([
+            "\tror w27, w11, #7",
+            "\teor w27, w27, w11, ror #18",
+            "\teor w27, w27, w11, lsr #3",
+            "\tadd w12, w12, w10",
+            "\tadd w12, w12, w27",
+        ])
+        chunks.append([
+            "\tror w30, w17, #17",
+            "\teor w30, w30, w17, ror #19",
+            "\teor w30, w30, w17, lsr #10",
+            "\tadd w12, w12, w30",
+            _emit_stp_w("w8", "w12", rel_base + 104),
+        ])
+
+    if li == 1:
+        chunks[-1].append(f"\tadd x29, x29, #{2 * lane_stride}")
+    return chunks
+
+
+def emit_scalar_check_r60_lane_t0(li: int, hit_lbl: str) -> list[str]:
+    """Target-top==0 round-60 check: drops rev/cmp/cset/orr in favor of a single cbz."""
+    l = emit_scalar_check_r60_lane(li)
+    assert l[-4] == "\trev w8, w8" and l[-3] == "\tcmp w8, w4"
+    return l[:-4] + [f"\tcbz w8, {hit_lbl}"]
+
+
+def emit_pass1_4way_pp_v4(lane_stride: int, level: int, su0_44_lanes: int) -> list[str]:
+    """Centered-x28 (buf + lane_stride) version of emit_pass1_4way_pp_v3."""
+    assert level in (3, 4)
+    if level == 4:
+        su0_44_lanes = 4
+    c = lane_stride
+    insns: list[str] = [
+        f"\tldp q{KA4}, q{KB4}, [x6, #{OFF_P1_WK4}]",
+        f"\tldp q{LANES4[0][0]}, q{LANES4[0][1]}, [x28, #{0 * lane_stride - c}]",
+        f"\tldp q{LANES4[1][0]}, q{LANES4[1][1]}, [x28, #{1 * lane_stride - c}]",
+        f"\tldp q{LANES4[2][0]}, q{LANES4[2][1]}, [x28, #{2 * lane_stride - c}]",
+        f"\tldp q{LANES4[3][0]}, q{LANES4[3][1]}, [x28, #{3 * lane_stride - c}]",
+    ]
+    # Q4..7
+    insns += [
+        f"\tmov v{SAVED4}.16b, v{LANES4[0][0]}.16b",
+        f"\tldr q{WKB4}, [x6, #{OFF_P1_WK12}]",
+        f"\tsha256h q{LANES4[0][0]}, q{LANES4[0][1]}, v{KA4}.4s",
+        f"\tstr q{LANES4[0][2]}, [sp, #0]",
+        f"\tsha256h2 q{LANES4[0][1]}, q{SAVED4}, v{KA4}.4s",
+
+        f"\tmov v{SAVED4}.16b, v{LANES4[1][0]}.16b",
+        f"\tsha256h q{LANES4[1][0]}, q{LANES4[1][1]}, v{KA4}.4s",
+        f"\tstr q{LANES4[0][3]}, [sp, #16]",
+        f"\tsha256h2 q{LANES4[1][1]}, q{SAVED4}, v{KA4}.4s",
+
+        f"\tmov v{SAVED4}.16b, v{LANES4[2][0]}.16b",
+        f"\tldp q{LANES4[0][2]}, q{LANES4[0][3]}, [x28, #{0 * lane_stride + 32 - c}]",
+        f"\tsha256h q{LANES4[2][0]}, q{LANES4[2][1]}, v{KA4}.4s",
+        f"\tstr q{LANES4[1][2]}, [sp, #64]",
+        f"\tsha256h2 q{LANES4[2][1]}, q{SAVED4}, v{KA4}.4s",
+
+        f"\tmov v{SAVED4}.16b, v{LANES4[3][0]}.16b",
+        f"\tldp q{LANES4[0][4]}, q{LANES4[0][5]}, [x28, #{0 * lane_stride + 64 - c}]",
+        f"\tsha256h q{LANES4[3][0]}, q{LANES4[3][1]}, v{KA4}.4s",
+        f"\tstr q{LANES4[1][3]}, [sp, #80]",
+        f"\tsha256h2 q{LANES4[3][1]}, q{SAVED4}, v{KA4}.4s",
+    ]
+    # Q8..11
+    insns += [
+        f"\tmov v{SAVED4}.16b, v{LANES4[0][0]}.16b",
+        f"\tldr q{KA4}, [x6, #{OFF_K16}]",
+        f"\tldp q{LANES4[1][2]}, q{LANES4[1][3]}, [x28, #{1 * lane_stride + 32 - c}]",
+        f"\tsha256h q{LANES4[0][0]}, q{LANES4[0][1]}, v{KB4}.4s",
+        f"\tstr q{LANES4[2][2]}, [sp, #128]",
+        f"\tsha256h2 q{LANES4[0][1]}, q{SAVED4}, v{KB4}.4s",
+
+        f"\tmov v{SAVED4}.16b, v{LANES4[1][0]}.16b",
+        f"\tldp q{LANES4[1][4]}, q{LANES4[1][5]}, [x28, #{1 * lane_stride + 64 - c}]",
+        f"\tsha256h q{LANES4[1][0]}, q{LANES4[1][1]}, v{KB4}.4s",
+        f"\tstr q{LANES4[2][3]}, [sp, #144]",
+        f"\tsha256h2 q{LANES4[1][1]}, q{SAVED4}, v{KB4}.4s",
+
+        f"\tmov v{SAVED4}.16b, v{LANES4[2][0]}.16b",
+        f"\tldp q{LANES4[2][2]}, q{LANES4[2][3]}, [x28, #{2 * lane_stride + 32 - c}]",
+        f"\tsha256h q{LANES4[2][0]}, q{LANES4[2][1]}, v{KB4}.4s",
+        f"\tstr q{LANES4[3][2]}, [sp, #192]",
+        f"\tsha256h2 q{LANES4[2][1]}, q{SAVED4}, v{KB4}.4s",
+
+        f"\tmov v{SAVED4}.16b, v{LANES4[3][0]}.16b",
+        f"\tldp q{LANES4[2][4]}, q{LANES4[2][5]}, [x28, #{2 * lane_stride + 64 - c}]",
+        f"\tsha256h q{LANES4[3][0]}, q{LANES4[3][1]}, v{KB4}.4s",
+        f"\tstr q{LANES4[3][3]}, [sp, #208]",
+        f"\tsha256h2 q{LANES4[3][1]}, q{SAVED4}, v{KB4}.4s",
+    ]
+    # Q12..15
+    for li in range(4):
+        a, e = LANES4[li][0], LANES4[li][1]
+        insns.append(f"\tmov v{SAVED4}.16b, v{a}.16b")
+        if li == 0:
+            insns.append(f"\tldr q{KB4}, [x6, #{OFF_K20}]")
+            insns.append(f"\tldp q{LANES4[3][2]}, q{LANES4[3][3]}, [x28, #{3 * lane_stride + 32 - c}]")
+        elif li == 1:
+            insns.append(f"\tldp q{LANES4[3][4]}, q{LANES4[3][5]}, [x28, #{3 * lane_stride + 64 - c}]")
+        elif li == 2:
+            insns.append(f"\tadd v{WKA4}.4s, v{LANES4[0][2]}.4s, v{KA4}.4s")
+        insns.append(f"\tsha256h q{a}, q{e}, v{WKB4}.4s")
+        insns.append(f"\tsha256h2 q{e}, q{SAVED4}, v{WKB4}.4s")
+    # Q16..19
+    for li in range(4):
+        a, e, w0 = LANES4[li][0], LANES4[li][1], LANES4[li][2]
+        wk_cur = WKA4 if (li & 1) == 0 else WKB4
+        wk_nxt = WKB4 if (li & 1) == 0 else WKA4
+        insns.append(f"\tmov v{SAVED4}.16b, v{a}.16b")
+        if li < 3:
+            insns.append(f"\tadd v{wk_nxt}.4s, v{LANES4[li + 1][2]}.4s, v{KA4}.4s")
+        else:
+            insns.append(f"\tadd v{wk_nxt}.4s, v{LANES4[0][3]}.4s, v{KB4}.4s")
+        insns.append(f"\tsha256h q{a}, q{e}, v{wk_cur}.4s")
+        insns.append(_emit_ldr_q_x28(w0, li * lane_stride + 96 - c))
+        insns.append(f"\tsha256h2 q{e}, q{SAVED4}, v{wk_cur}.4s")
+    # Q20..23
+    for li in range(4):
+        a, e, w1 = LANES4[li][0], LANES4[li][1], LANES4[li][3]
+        wk_cur = WKA4 if (li & 1) == 0 else WKB4
+        wk_nxt = WKB4 if (li & 1) == 0 else WKA4
+        insns.append(f"\tmov v{SAVED4}.16b, v{a}.16b")
+        if li < 3:
+            insns.append(f"\tadd v{wk_nxt}.4s, v{LANES4[li + 1][3]}.4s, v{KB4}.4s")
+        if li == 0:
+            insns.append(f"\tldr q{KA4}, [x6, #{OFF_K24}]")
+        elif li == 2:
+            insns.append(f"\tldr q{KB4}, [x6, #{OFF_K28}]")
+        insns.append(f"\tsha256h q{a}, q{e}, v{wk_cur}.4s")
+        insns.append(_emit_ldr_q_x28(w1, li * lane_stride + 112 - c))
+        insns.append(f"\tsha256h2 q{e}, q{SAVED4}, v{wk_cur}.4s")
+    for li in range(4):
+        if li == 2:
+            insns.append(f"\tadd v{WKA4}.4s, v{LANES4[0][4]}.4s, v{KA4}.4s")
+        insns.append(
+            f"\tsha256su1 v{LANES4[li][3]}.4s, v{LANES4[li][5]}.4s, v{LANES4[li][2]}.4s"
+        )
+    # Q24..27
+    for li in range(4):
+        a, e, w2 = LANES4[li][0], LANES4[li][1], LANES4[li][4]
+        wk_cur = WKA4 if (li & 1) == 0 else WKB4
+        wk_nxt = WKB4 if (li & 1) == 0 else WKA4
+        insns.append(f"\tmov v{SAVED4}.16b, v{a}.16b")
+        if li < 3:
+            insns.append(f"\tadd v{wk_nxt}.4s, v{LANES4[li + 1][4]}.4s, v{KA4}.4s")
+        if su0_44_lanes > 0 and li == 2:
+            insns.append(f"\tldr q{KA4}, [x6, #{OFF_K32}]")
+        insns.append(f"\tsha256h q{a}, q{e}, v{wk_cur}.4s")
+        insns.append(_emit_ldr_q_x28(w2, li * lane_stride + 128 - c))
+        insns.append(f"\tsha256h2 q{e}, q{SAVED4}, v{wk_cur}.4s")
+    for li in range(4):
+        if li == 2:
+            insns.append(f"\tadd v{WKA4}.4s, v{LANES4[0][5]}.4s, v{KB4}.4s")
+        insns.append(
+            f"\tsha256su1 v{LANES4[li][4]}.4s, v{LANES4[li][2]}.4s, v{LANES4[li][3]}.4s"
+        )
+    if su0_44_lanes > 0:
+        for li in range(4):
+            a, e, w3 = LANES4[li][0], LANES4[li][1], LANES4[li][5]
+            wk_cur = WKA4 if (li & 1) == 0 else WKB4
+            wk_nxt = WKB4 if (li & 1) == 0 else WKA4
+            insns.append(f"\tmov v{SAVED4}.16b, v{a}.16b")
+            if li < 3:
+                insns.append(f"\tadd v{wk_nxt}.4s, v{LANES4[li + 1][5]}.4s, v{KB4}.4s")
+            if li == 2:
+                insns.append(f"\tldr q{KB4}, [x6, #{OFF_K36}]")
+            insns.append(f"\tsha256h q{a}, q{e}, v{wk_cur}.4s")
+            if li < su0_44_lanes:
+                insns.append(_emit_ldr_q_x28(w3, li * lane_stride + 144 - c))
+            insns.append(f"\tsha256h2 q{e}, q{SAVED4}, v{wk_cur}.4s")
+        for li in range(su0_44_lanes, 4):
+            insns.append(f"\tsha256su0 v{LANES4[li][5]}.4s, v{LANES4[li][2]}.4s")
+        su1_order = list(range(su0_44_lanes)) + list(range(su0_44_lanes, 4))
+        for idx_o, li in enumerate(su1_order):
+            if idx_o == 2:
+                insns.append(f"\tadd v{WKA4}.4s, v{LANES4[0][2]}.4s, v{KA4}.4s")
+            insns.append(
+                f"\tsha256su1 v{LANES4[li][5]}.4s, v{LANES4[li][3]}.4s, v{LANES4[li][4]}.4s"
+            )
+
+    all_quads_28_47 = [
+        (3, KB4, f"\tldp q{KA4}, q{KB4}, [x6, #{OFF_K32}]", (3, 0, 1, 2), 0, KA4),
+        (0, KA4, None, (0, 1, 2, 3), 1, KB4),
+        (1, KB4, f"\tldp q{KA4}, q{KB4}, [x6, #{OFF_K40}]", (1, 2, 3, 0), 2, KA4),
+        (2, KA4, None, (2, 3, 0, 1), 3, KB4),
+        (3, KB4, f"\tldp q{KA4}, q{KB4}, [x6, #{OFF_K48}]", (3, 0, 1, 2), 0, KA4),
+    ]
+    start_idx = 0 if su0_44_lanes == 0 else 1
+    for w_slot, kreg, ld, sched, nw, nk in all_quads_28_47[start_idx:]:
+        insns += emit_rounds4_var_zb(
+            LANES4, w_slot, kreg, load_pair=ld, post_sched=sched,
+            next_w_slot=nw, next_kreg=nk, wk_parity=0,
+        )
+    insns += emit_rounds4_var_zb(
+        LANES4, 0, KA4,
+        post_w3_loads=[f"\tldr q{KA4}, [x6, #{OFF_K56}]"],
+        next_w_slot=1, next_kreg=KB4, wk_parity=0,
+    )
+    insns += emit_rounds4_var_zb(
+        LANES4, 1, KB4,
+        post_w3_loads=[f"\tldr q{KB4}, [x6, #{OFF_K60}]"],
+        next_w_slot=2, next_kreg=KA4, wk_parity=0,
+    )
+    insns += emit_rounds4_var_zb(
+        LANES4, 2, KA4,
+        early_loads=[
+            f"\tldp q{LANES4[0][2]}, q{LANES4[0][3]}, [x6, #{OFF_INIT2_ABCD}]",
+            f"\tldp q{LANES4[1][2]}, q{LANES4[1][3]}, [x6, #{OFF_INIT2_ABCD}]",
+        ],
+        post_w3_loads=[
+            f"\tldp q{LANES4[2][2]}, q{LANES4[2][3]}, [x6, #{OFF_INIT2_ABCD}]",
+            f"\tldp q{LANES4[3][2]}, q{LANES4[3][3]}, [x6, #{OFF_INIT2_ABCD}]",
+            f"\tldr q{KA4}, [x0, #{PREP_OFF_MIDSTATE_ABCD_K0}]",
+        ],
+        next_w_slot=3, next_kreg=KB4, wk_parity=0,
+    )
+    return insns
+
+
+def emit_chunk_function_4way_pp_v4(
+    name: str, level: int, su0_44_lanes: int = 0
+) -> tuple[list[str], dict]:
+    """Emit decode-slimmed target_top==0 4-way ping-pong scanner (pp4).
+
+    Caller MUST ensure target_top == 0 (sha256d_crypto.c dispatches non-zero
+    target_top to the general pp3 kernel).
+    """
+    assert level in (3, 4)
+    if level == 4:
+        su0_44_lanes = 4
+    r60_bytes = 256
+    p2_su0_off = r60_bytes
+    p2_su0_bytes = 64
+    lane_stride = 160 if su0_44_lanes > 0 else 144
+    p1_off = p2_su0_off + p2_su0_bytes
+    p1_bytes = 4 * lane_stride
+    save_off = p1_off + 2 * p1_bytes
+    frame_size = save_off + 176
+    assert frame_size % 16 == 0 and frame_size < 4096
+
+    lbl_loop = f".L{name}_loop"
+    lbl_hit_prev = f".L{name}_hit_prev"
+    lbl_hit_last = f".L{name}_hit_last"
+    lbl_done = f".L{name}_done"
+    lbl_empty = f".L{name}_empty"
+
+    p1_all = emit_pass1_4way_pp_v4(lane_stride, level, su0_44_lanes)
+    p1q60_p2e, p2e_blocked = emit_p1_q60_and_p2_early_4way_v3(p2_su0_off)
+    p2_head, p2_tail_v3 = emit_pass2_main_4way_zb_v3()
+    # Drop `cmp w7, w3` and `csel w26, wzr, w26, eq` from p2_tail (zeroed iter-0 R60_BUF -> K60_H7 != 0!)
+    p2_tail = [s for s in p2_tail_v3 if s not in ("\tcmp w7, w3", "\tcsel w26, wzr, w26, eq")]
+
+    r60_loop = (
+        emit_scalar_check_r60_lane_t0(0, lbl_hit_prev)
+        + emit_scalar_check_r60_lane_t0(1, lbl_hit_prev)
+        + emit_scalar_check_r60_lane_t0(2, lbl_hit_prev)
+        + emit_scalar_check_r60_lane_t0(3, lbl_hit_prev)
+    )
+    r60_epilogue = (
+        emit_scalar_check_r60_lane_t0(0, lbl_hit_last)
+        + emit_scalar_check_r60_lane_t0(1, lbl_hit_last)
+        + emit_scalar_check_r60_lane_t0(2, lbl_hit_last)
+        + emit_scalar_check_r60_lane_t0(3, lbl_hit_last)
+    )
+    r60_chunks = [[s] for s in r60_loop]
+
+    prep_l0 = emit_p1_prep_lane_chunks_4way_v4(0, lane_stride, level, 0 < su0_44_lanes, advance_w1=True)
+    prep_l1 = emit_p1_prep_lane_chunks_4way_v4(1, lane_stride, level, 1 < su0_44_lanes, advance_w1=True)
+    prep_l2 = emit_p1_prep_lane_chunks_4way_v4(2, lane_stride, level, 2 < su0_44_lanes, advance_w1=True)
+    prep_l3 = emit_p1_prep_lane_chunks_4way_v4(3, lane_stride, level, 3 < su0_44_lanes, advance_w1=True)
+
+    scalar_chunks = prep_l0 + r60_chunks + prep_l1 + prep_l2 + prep_l3
+
+    unified_crypto = p1_all + p1q60_p2e + p2_head
+    p2e_offset = len(p1_all)
+    unified_blocked = {p2e_offset + idx for idx in p2e_blocked}
+
+    unified_sched = interleave_chunks(unified_crypto, scalar_chunks, unified_blocked)
+
+    loop_body = (
+        unified_sched
+        + p2_tail
+        + [
+            f"\tsub x8, x29, #{2 * lane_stride}",
+            "\tmov x29, x28",
+            "\tmov x28, x8",
+            "\tsubs w7, w7, #1",
+            f"\tb.ne {lbl_loop}",
+        ]
+    )
+
+    min_r60_gap = _verify_4way_pp_v3_loop(name, loop_body, p2_su0_off)
+
+    zero_r60 = [f"\tstp xzr, xzr, [sp, #{off}]" for off in range(0, r60_bytes, 16)]
+    init_p2_su0 = [
+        f"\tldr q0, [x6, #{OFF_P2_SU0_W3_BASE}]",
+        f"\tstp q0, q0, [sp, #{p2_su0_off}]",
+        f"\tstp q0, q0, [sp, #{p2_su0_off + 32}]",
+    ]
+    init_p1_templates = [
+        "\tldp q0, q1, [x0]",
+        "\tldr q2, [x0, #32]",
+    ]
+    for buf_idx in range(2):
+        buf_base = p1_off + buf_idx * p1_bytes
+        init_p1_templates.append(f"\tadd x9, sp, #{buf_base}")
+        for li in range(4):
+            off = li * lane_stride
+            init_p1_templates.append(f"\tstp q0, q1, [x9, #{off}]")
+            init_p1_templates.append(f"\tstr q2, [x9, #{off + 32}]")
+
+    init_group0: list[str] = [f"\tadd x29, sp, #{p1_off + lane_stride}"]
+    for li in range(4):
+        for ch in emit_p1_prep_lane_chunks_4way_v4(
+            li, lane_stride, level, li < su0_44_lanes, advance_w1=(li > 0)
+        ):
+            init_group0.extend(ch)
+
+    # Zero deferred (a56, e60) regs so iter-0 p1_read writes all-zero R60_BUF -> state7 == K60_H7 != 0!
+    zero_init_ae = [
+        f"\tmovi v{LANES4[li][2]}.16b, #0" for li in range(4)
+    ] + [
+        f"\tmovi v{LANES4[li][3]}.16b, #0" for li in range(4)
+    ]
+
+    flush_final_ae = [
+        f"\tstp q{P2_LANES4[0][0]}, q{P2_LANES4[0][1]}, [sp, #0]",
+        f"\tstp q{P2_LANES4[1][0]}, q{P2_LANES4[1][1]}, [sp, #64]",
+        f"\tstp q{P2_LANES4[2][0]}, q{P2_LANES4[2][1]}, [sp, #128]",
+        f"\tstp q{P2_LANES4[3][0]}, q{P2_LANES4[3][1]}, [sp, #192]",
+    ]
+
+    lines = [
+        "\t.text",
+        f"\t.hidden {name}",
+        f"\t.globl {name}",
+        "\t.p2align 6",
+        f"\t.type {name}, %function",
+        f"{name}:",
+        "\t.cfi_startproc",
+        f"\tcbz w3, {lbl_empty}",
+        f"\tsub sp, sp, #{frame_size}",
+        f"\t.cfi_def_cfa_offset {frame_size}",
+        f"\tadd x9, sp, #{save_off}",
+        "\tstp x19, x20, [x9, #0]",
+        "\tstp x21, x22, [x9, #16]",
+        "\tstp x23, x24, [x9, #32]",
+        "\tstp x25, x26, [x9, #48]",
+        "\tstp x27, x28, [x9, #64]",
+        "\tstp x29, x30, [x9, #80]",
+        "\tstp d8, d9, [x9, #96]",
+        "\tstp d10, d11, [x9, #112]",
+        "\tstp d12, d13, [x9, #128]",
+        "\tstp d14, d15, [x9, #144]",
+        "\tstr x5, [x9, #160]",
+        "\tadrp x6, .Lcrypto_k",
+        "\tadd x6, x6, :lo12:.Lcrypto_k",
+        "\tldp w19, w20, [x0, #96]",
+        "\tldp w21, w22, [x0, #104]",
+        "\tldr w5, [x0, #112]",
+        "\tldp w24, w23, [x0, #32]",   # w24 = w16, w23 = w17
+        "\tldp w4, w26, [x0, #56]",    # w4 = SIGMA0_640, w26 = w31_base
+        f"\tmovz w25, #0x{K60_H7 & 0xFFFF:04x}",
+        f"\tmovk w25, #0x{(K60_H7 >> 16) & 0xFFFF:04x}, lsl #16",
+        f"\tldp q{V4_MID_ABCD}, q{V4_MID_EFGH}, [x0, #64]",
+        f"\tldr q{V4_PAD_W1}, [x6, #{OFF_PAD_W1}]",
+        *zero_r60,
+        *init_p2_su0,
+        *init_p1_templates,
+        *init_group0,
+        *zero_init_ae,
+        f"\tadd x28, sp, #{p1_off + lane_stride}",
+        f"\tadd x29, sp, #{p1_off + p1_bytes + lane_stride}",
+        "\tmov w7, w3",
+        "\t.p2align 6",
+        f"{lbl_loop}:",
+        *loop_body,
+        *flush_final_ae,
+        *r60_epilogue,
+        f"\tadd x9, sp, #{save_off}",
+        "\tldr x5, [x9, #160]",
+        "\tstr w3, [x5]",
+        "\tmov w0, wzr",
+        f"\tb {lbl_done}",
+        f"{lbl_hit_last}:",
+        f"\tadd x9, sp, #{save_off}",
+        "\tldr x5, [x9, #160]",
+        "\tsub w7, w3, #1",
+        "\tstr w7, [x5]",
+        "\tmov w0, #15",
+        f"\tb {lbl_done}",
+        f"{lbl_hit_prev}:",
+        f"\tadd x9, sp, #{save_off}",
+        "\tldr x5, [x9, #160]",
+        "\tsub w7, w3, w7",
+        "\tsub w7, w7, #1",
+        "\tstr w7, [x5]",
+        "\tmov w0, #15",
+        f"{lbl_done}:",
+        f"\tadd x9, sp, #{save_off}",
+        "\tldp d14, d15, [x9, #144]",
+        "\tldp d12, d13, [x9, #128]",
+        "\tldp d10, d11, [x9, #112]",
+        "\tldp d8, d9, [x9, #96]",
+        "\tldp x29, x30, [x9, #80]",
+        "\tldp x27, x28, [x9, #64]",
+        "\tldp x25, x26, [x9, #48]",
+        "\tldp x23, x24, [x9, #32]",
+        "\tldp x21, x22, [x9, #16]",
+        "\tldp x19, x20, [x9, #0]",
+        f"\tadd sp, sp, #{frame_size}",
+        "\t.cfi_def_cfa_offset 0",
+        "\tret",
+        f"{lbl_empty}:",
+        "\tstr wzr, [x5]",
+        "\tmov w0, wzr",
+        "\tret",
+        "\t.cfi_endproc",
+        f"\t.size {name}, .-{name}",
+        "",
+    ]
+    stats = _collect_loop_stats(loop_body, {"min_r60_gap": min_r60_gap})
+    stats["insns_per_nonce"] = stats["loop_insns"] / 4.0
+    stats["v0_per_nonce"] = stats["v0_ops"] / 4.0
+    stats["loads_per_nonce"] = (stats["loads_per_nonce"] * 3.0) / 4.0
+    stats["stores_per_nonce"] = (stats["stores_per_nonce"] * 3.0) / 4.0
+    return lines, stats
+
+
 def main() -> None:
     out_path = Path(__file__).resolve().parent / "sha256d_crypto_aarch64.S"
     header = [
@@ -3720,6 +7468,81 @@ def main() -> None:
         p1_v1_map={1: 0, 2: 1, 3: 2, 5: 0, 6: 1, 7: 2},
         p2_v1_map={0: 0, 1: 1, 2: 2, 4: 0, 5: 1, 6: 2},
     )
+    s31_r3_lines, s31_r3_stats = emit_chunk_function_pipelined_zb(
+        "sha256d_c3_s31_r3_chunk_aarch64", level=0
+    )
+    s35_r3_lines, s35_r3_stats = emit_chunk_function_pipelined_zb(
+        "sha256d_c3_s35_r3_chunk_aarch64", level=1
+    )
+    s36_r3_lines, s36_r3_stats = emit_chunk_function_pipelined_zb(
+        "sha256d_c3_s36_r3_chunk_aarch64", level=2
+    )
+    s40_r3_lines, s40_r3_stats = emit_chunk_function_pipelined_zb(
+        "sha256d_c3_s40_r3_chunk_aarch64", level=3
+    )
+    s44_r3_lines, s44_r3_stats = emit_chunk_function_pipelined_zb(
+        "sha256d_c3_s44_r3_chunk_aarch64", level=4
+    )
+    c4_s31_lines, c4_s31_stats = emit_chunk_function_4way_pp(
+        "sha256d_c4_s31_pp_chunk_aarch64", level=0
+    )
+    c4_s35_lines, c4_s35_stats = emit_chunk_function_4way_pp(
+        "sha256d_c4_s35_pp_chunk_aarch64", level=1
+    )
+    c4_s36_lines, c4_s36_stats = emit_chunk_function_4way_pp(
+        "sha256d_c4_s36_pp_chunk_aarch64", level=2
+    )
+    c4_s40_lines, c4_s40_stats = emit_chunk_function_4way_pp(
+        "sha256d_c4_s40_pp_chunk_aarch64", level=3
+    )
+    c4_s44_lines, c4_s44_stats = emit_chunk_function_4way_pp(
+        "sha256d_c4_s44_pp_chunk_aarch64", level=4
+    )
+    c4_s36_v2_lines, c4_s36_v2_stats = emit_chunk_function_4way_pp_v2(
+        "sha256d_c4_s36_pp2_chunk_aarch64", level=2
+    )
+    c4_s40_v2_lines, c4_s40_v2_stats = emit_chunk_function_4way_pp_v2(
+        "sha256d_c4_s40_pp2_chunk_aarch64", level=3
+    )
+    c4_s41_v2_lines, c4_s41_v2_stats = emit_chunk_function_4way_pp_v2(
+        "sha256d_c4_s41_pp2_chunk_aarch64", level=3, su0_44_lanes=1
+    )
+    c4_s42_v2_lines, c4_s42_v2_stats = emit_chunk_function_4way_pp_v2(
+        "sha256d_c4_s42_pp2_chunk_aarch64", level=3, su0_44_lanes=2
+    )
+    c4_s44_v2_lines, c4_s44_v2_stats = emit_chunk_function_4way_pp_v2(
+        "sha256d_c4_s44_pp2_chunk_aarch64", level=4
+    )
+    c4_s36_v3_lines, c4_s36_v3_stats = emit_chunk_function_4way_pp_v3(
+        "sha256d_c4_s36_pp3_chunk_aarch64", level=2
+    )
+    c4_s40_v3_lines, c4_s40_v3_stats = emit_chunk_function_4way_pp_v3(
+        "sha256d_c4_s40_pp3_chunk_aarch64", level=3
+    )
+    c4_s41_v3_lines, c4_s41_v3_stats = emit_chunk_function_4way_pp_v3(
+        "sha256d_c4_s41_pp3_chunk_aarch64", level=3, su0_44_lanes=1
+    )
+    c4_s42_v3_lines, c4_s42_v3_stats = emit_chunk_function_4way_pp_v3(
+        "sha256d_c4_s42_pp3_chunk_aarch64", level=3, su0_44_lanes=2
+    )
+    c4_s43_v3_lines, c4_s43_v3_stats = emit_chunk_function_4way_pp_v3(
+        "sha256d_c4_s43_pp3_chunk_aarch64", level=3, su0_44_lanes=3
+    )
+    c4_s40_v4_lines, c4_s40_v4_stats = emit_chunk_function_4way_pp_v4(
+        "sha256d_c4_s40_pp4_chunk_aarch64", level=3, su0_44_lanes=0
+    )
+    c4_s41_v4_lines, c4_s41_v4_stats = emit_chunk_function_4way_pp_v4(
+        "sha256d_c4_s41_pp4_chunk_aarch64", level=3, su0_44_lanes=1
+    )
+    c4_s42_v4_lines, c4_s42_v4_stats = emit_chunk_function_4way_pp_v4(
+        "sha256d_c4_s42_pp4_chunk_aarch64", level=3, su0_44_lanes=2
+    )
+    c4_s43_v4_lines, c4_s43_v4_stats = emit_chunk_function_4way_pp_v4(
+        "sha256d_c4_s43_pp4_chunk_aarch64", level=3, su0_44_lanes=3
+    )
+    c4_s44_v4_lines, c4_s44_v4_stats = emit_chunk_function_4way_pp_v4(
+        "sha256d_c4_s44_pp4_chunk_aarch64", level=4, su0_44_lanes=4
+    )
     const_lines = emit_const_table()
     footer = [
         "",
@@ -3735,6 +7558,11 @@ def main() -> None:
         + r60_lines + r55_lines + s31_lines + s35_lines + s36_lines + s40_lines
         + v2_lines + s31_v2_lines + s35_v2_lines + s35_v3_lines
         + v4_lines + s31_v4_lines + s35_v3x_lines + s35_v4_lines
+        + s31_r3_lines + s35_r3_lines + s36_r3_lines + s40_r3_lines + s44_r3_lines
+        + c4_s31_lines + c4_s35_lines + c4_s36_lines + c4_s40_lines + c4_s44_lines
+        + c4_s36_v2_lines + c4_s40_v2_lines + c4_s41_v2_lines + c4_s42_v2_lines + c4_s44_v2_lines
+        + c4_s36_v3_lines + c4_s40_v3_lines + c4_s41_v3_lines + c4_s42_v3_lines + c4_s43_v3_lines
+        + c4_s40_v4_lines + c4_s41_v4_lines + c4_s42_v4_lines + c4_s43_v4_lines + c4_s44_v4_lines
         + const_lines + footer
     )
     out_path.write_text(text, encoding="utf-8", newline="\n")
@@ -3755,6 +7583,31 @@ def main() -> None:
         ("3way-asm-s31-v4", s31_v4_stats),
         ("3way-asm-s35-v3x", s35_v3x_stats),
         ("3way-asm-s35-v4", s35_v4_stats),
+        ("3way-asm-s31-r3", s31_r3_stats),
+        ("3way-asm-s35-r3", s35_r3_stats),
+        ("3way-asm-s36-r3", s36_r3_stats),
+        ("3way-asm-s40-r3", s40_r3_stats),
+        ("3way-asm-s44-r3", s44_r3_stats),
+        ("4way-asm-s31-pp", c4_s31_stats),
+        ("4way-asm-s35-pp", c4_s35_stats),
+        ("4way-asm-s36-pp", c4_s36_stats),
+        ("4way-asm-s40-pp", c4_s40_stats),
+        ("4way-asm-s44-pp", c4_s44_stats),
+        ("4way-asm-s36-pp2", c4_s36_v2_stats),
+        ("4way-asm-s40-pp2", c4_s40_v2_stats),
+        ("4way-asm-s41-pp2", c4_s41_v2_stats),
+        ("4way-asm-s42-pp2", c4_s42_v2_stats),
+        ("4way-asm-s44-pp2", c4_s44_v2_stats),
+        ("4way-asm-s36-pp3", c4_s36_v3_stats),
+        ("4way-asm-s40-pp3", c4_s40_v3_stats),
+        ("4way-asm-s41-pp3", c4_s41_v3_stats),
+        ("4way-asm-s42-pp3", c4_s42_v3_stats),
+        ("4way-asm-s43-pp3", c4_s43_v3_stats),
+        ("4way-asm-s40-pp4", c4_s40_v4_stats),
+        ("4way-asm-s41-pp4", c4_s41_v4_stats),
+        ("4way-asm-s42-pp4", c4_s42_v4_stats),
+        ("4way-asm-s43-pp4", c4_s43_v4_stats),
+        ("4way-asm-s44-pp4", c4_s44_v4_stats),
     ]:
         extra = ""
         if "v1_per_nonce" in st:

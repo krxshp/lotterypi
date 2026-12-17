@@ -1245,6 +1245,7 @@ uint64_t sha256d_scan_crypto(const struct sha256d_midstate_ctx *ctx,
 {
     crypto_chunk_fn chunk_fn;
     uint32_t lanes;
+    const uint32_t target_top = sha256d_load_be(target);
 
     switch (variant) {
     case SHA256D_CRYPTO_VAR_2WAY:
@@ -1317,7 +1318,6 @@ uint64_t sha256d_scan_crypto(const struct sha256d_midstate_ctx *ctx,
         lanes = 3;
         break;
     case SHA256D_CRYPTO_VAR_3WAY_ASM_S31_V4:
-    default:
         chunk_fn = sha256d_c3_s31_v4_r60_chunk_aarch64;
         lanes = 3;
         break;
@@ -1329,6 +1329,112 @@ uint64_t sha256d_scan_crypto(const struct sha256d_midstate_ctx *ctx,
         chunk_fn = sha256d_c3_s35_v4_r60_chunk_aarch64;
         lanes = 3;
         break;
+    case SHA256D_CRYPTO_VAR_3WAY_ASM_S31_R3:
+        chunk_fn = sha256d_c3_s31_r3_chunk_aarch64;
+        lanes = 3;
+        break;
+    case SHA256D_CRYPTO_VAR_3WAY_ASM_S35_R3:
+        chunk_fn = sha256d_c3_s35_r3_chunk_aarch64;
+        lanes = 3;
+        break;
+    case SHA256D_CRYPTO_VAR_3WAY_ASM_S36_R3:
+        chunk_fn = sha256d_c3_s36_r3_chunk_aarch64;
+        lanes = 3;
+        break;
+    case SHA256D_CRYPTO_VAR_3WAY_ASM_S40_R3:
+    default:
+        chunk_fn = sha256d_c3_s40_r3_chunk_aarch64;
+        lanes = 3;
+        break;
+    case SHA256D_CRYPTO_VAR_3WAY_ASM_S44_R3:
+        chunk_fn = sha256d_c3_s44_r3_chunk_aarch64;
+        lanes = 3;
+        break;
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S31_PP:
+        chunk_fn = sha256d_c4_s31_pp_chunk_aarch64;
+        lanes = 4;
+        break;
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S35_PP:
+        chunk_fn = sha256d_c4_s35_pp_chunk_aarch64;
+        lanes = 4;
+        break;
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S36_PP:
+        chunk_fn = sha256d_c4_s36_pp_chunk_aarch64;
+        lanes = 4;
+        break;
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S40_PP:
+        chunk_fn = sha256d_c4_s40_pp_chunk_aarch64;
+        lanes = 4;
+        break;
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S44_PP:
+        chunk_fn = sha256d_c4_s44_pp_chunk_aarch64;
+        lanes = 4;
+        break;
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S36_PP2:
+        chunk_fn = sha256d_c4_s36_pp2_chunk_aarch64;
+        lanes = 4;
+        break;
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S40_PP2:
+        chunk_fn = sha256d_c4_s40_pp2_chunk_aarch64;
+        lanes = 4;
+        break;
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S41_PP2:
+        chunk_fn = sha256d_c4_s41_pp2_chunk_aarch64;
+        lanes = 4;
+        break;
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S42_PP2:
+        chunk_fn = sha256d_c4_s42_pp2_chunk_aarch64;
+        lanes = 4;
+        break;
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S44_PP2:
+        chunk_fn = sha256d_c4_s44_pp2_chunk_aarch64;
+        lanes = 4;
+        break;
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S36_PP3:
+        chunk_fn = sha256d_c4_s36_pp3_chunk_aarch64;
+        lanes = 4;
+        break;
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S40_PP3:
+        chunk_fn = sha256d_c4_s40_pp3_chunk_aarch64;
+        lanes = 4;
+        break;
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S41_PP3:
+        chunk_fn = sha256d_c4_s41_pp3_chunk_aarch64;
+        lanes = 4;
+        break;
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S42_PP3:
+        chunk_fn = sha256d_c4_s42_pp3_chunk_aarch64;
+        lanes = 4;
+        break;
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S43_PP3:
+        chunk_fn = sha256d_c4_s43_pp3_chunk_aarch64;
+        lanes = 4;
+        break;
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S40_PP4:
+        chunk_fn = target_top == 0 ? sha256d_c4_s40_pp4_chunk_aarch64
+                                   : sha256d_c4_s40_pp3_chunk_aarch64;
+        lanes = 4;
+        break;
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S41_PP4:
+        chunk_fn = target_top == 0 ? sha256d_c4_s41_pp4_chunk_aarch64
+                                   : sha256d_c4_s41_pp3_chunk_aarch64;
+        lanes = 4;
+        break;
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S42_PP4:
+        chunk_fn = target_top == 0 ? sha256d_c4_s42_pp4_chunk_aarch64
+                                   : sha256d_c4_s42_pp3_chunk_aarch64;
+        lanes = 4;
+        break;
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S43_PP4:
+        chunk_fn = target_top == 0 ? sha256d_c4_s43_pp4_chunk_aarch64
+                                   : sha256d_c4_s43_pp3_chunk_aarch64;
+        lanes = 4;
+        break;
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S44_PP4:
+        chunk_fn = target_top == 0 ? sha256d_c4_s44_pp4_chunk_aarch64
+                                   : sha256d_c4_s43_pp3_chunk_aarch64;
+        lanes = 4;
+        break;
 #else
     default:
         chunk_fn = chunk_3way_early;
@@ -1339,7 +1445,6 @@ uint64_t sha256d_scan_crypto(const struct sha256d_midstate_ctx *ctx,
 
     struct sha256d_crypto_prep prep;
     build_crypto_prep(&prep, ctx);
-    const uint32_t target_top = sha256d_load_be(target);
     const uint32_t chunk_groups = SHA256D_CRYPTO_CHUNK_NONCES / lanes;
     uint64_t done = 0;
 

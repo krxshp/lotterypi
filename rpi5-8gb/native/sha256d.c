@@ -674,7 +674,7 @@ struct scan_work {
 
 #if defined(__aarch64__)
 #if !defined(__BYTE_ORDER__) || __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-#define SHA256D_CRYPTO_VAR_FALLBACK SHA256D_CRYPTO_VAR_3WAY_ASM_S31_V4
+#define SHA256D_CRYPTO_VAR_FALLBACK SHA256D_CRYPTO_VAR_4WAY_ASM_S42_PP4
 #else
 #define SHA256D_CRYPTO_VAR_FALLBACK SHA256D_CRYPTO_VAR_3WAY_EARLY
 #endif
@@ -705,6 +705,31 @@ static const char *crypto_variant_id_name(int variant)
     case SHA256D_CRYPTO_VAR_3WAY_ASM_S31_V4: return "3way-asm-s31-v4";
     case SHA256D_CRYPTO_VAR_3WAY_ASM_S35_V3X: return "3way-asm-s35-v3x";
     case SHA256D_CRYPTO_VAR_3WAY_ASM_S35_V4: return "3way-asm-s35-v4";
+    case SHA256D_CRYPTO_VAR_3WAY_ASM_S31_R3: return "3way-asm-s31-r3";
+    case SHA256D_CRYPTO_VAR_3WAY_ASM_S35_R3: return "3way-asm-s35-r3";
+    case SHA256D_CRYPTO_VAR_3WAY_ASM_S36_R3: return "3way-asm-s36-r3";
+    case SHA256D_CRYPTO_VAR_3WAY_ASM_S40_R3: return "3way-asm-s40-r3";
+    case SHA256D_CRYPTO_VAR_3WAY_ASM_S44_R3: return "3way-asm-s44-r3";
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S31_PP: return "4way-asm-s31-pp";
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S35_PP: return "4way-asm-s35-pp";
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S36_PP: return "4way-asm-s36-pp";
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S40_PP: return "4way-asm-s40-pp";
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S44_PP: return "4way-asm-s44-pp";
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S36_PP2: return "4way-asm-s36-pp2";
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S40_PP2: return "4way-asm-s40-pp2";
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S41_PP2: return "4way-asm-s41-pp2";
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S42_PP2: return "4way-asm-s42-pp2";
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S44_PP2: return "4way-asm-s44-pp2";
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S36_PP3: return "4way-asm-s36-pp3";
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S40_PP3: return "4way-asm-s40-pp3";
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S41_PP3: return "4way-asm-s41-pp3";
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S42_PP3: return "4way-asm-s42-pp3";
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S43_PP3: return "4way-asm-s43-pp3";
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S40_PP4: return "4way-asm-s40-pp4";
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S41_PP4: return "4way-asm-s41-pp4";
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S42_PP4: return "4way-asm-s42-pp4";
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S43_PP4: return "4way-asm-s43-pp4";
+    case SHA256D_CRYPTO_VAR_4WAY_ASM_S44_PP4: return "4way-asm-s44-pp4";
     default: return crypto_variant_id_name(SHA256D_CRYPTO_VAR_FALLBACK);
     }
 }
@@ -756,6 +781,56 @@ static int parse_explicit_crypto_variant(const char *env)
         return SHA256D_CRYPTO_VAR_3WAY_ASM_S35_V3X;
     if (strcmp(env, "3way-asm-s35-v4") == 0)
         return SHA256D_CRYPTO_VAR_3WAY_ASM_S35_V4;
+    if (strcmp(env, "3way-asm-s31-r3") == 0)
+        return SHA256D_CRYPTO_VAR_3WAY_ASM_S31_R3;
+    if (strcmp(env, "3way-asm-s35-r3") == 0)
+        return SHA256D_CRYPTO_VAR_3WAY_ASM_S35_R3;
+    if (strcmp(env, "3way-asm-s36-r3") == 0)
+        return SHA256D_CRYPTO_VAR_3WAY_ASM_S36_R3;
+    if (strcmp(env, "3way-asm-s40-r3") == 0)
+        return SHA256D_CRYPTO_VAR_3WAY_ASM_S40_R3;
+    if (strcmp(env, "3way-asm-s44-r3") == 0)
+        return SHA256D_CRYPTO_VAR_3WAY_ASM_S44_R3;
+    if (strcmp(env, "4way-asm-s31-pp") == 0)
+        return SHA256D_CRYPTO_VAR_4WAY_ASM_S31_PP;
+    if (strcmp(env, "4way-asm-s35-pp") == 0)
+        return SHA256D_CRYPTO_VAR_4WAY_ASM_S35_PP;
+    if (strcmp(env, "4way-asm-s36-pp") == 0)
+        return SHA256D_CRYPTO_VAR_4WAY_ASM_S36_PP;
+    if (strcmp(env, "4way-asm-s40-pp") == 0)
+        return SHA256D_CRYPTO_VAR_4WAY_ASM_S40_PP;
+    if (strcmp(env, "4way-asm-s44-pp") == 0)
+        return SHA256D_CRYPTO_VAR_4WAY_ASM_S44_PP;
+    if (strcmp(env, "4way-asm-s36-pp2") == 0)
+        return SHA256D_CRYPTO_VAR_4WAY_ASM_S36_PP2;
+    if (strcmp(env, "4way-asm-s40-pp2") == 0)
+        return SHA256D_CRYPTO_VAR_4WAY_ASM_S40_PP2;
+    if (strcmp(env, "4way-asm-s41-pp2") == 0)
+        return SHA256D_CRYPTO_VAR_4WAY_ASM_S41_PP2;
+    if (strcmp(env, "4way-asm-s42-pp2") == 0)
+        return SHA256D_CRYPTO_VAR_4WAY_ASM_S42_PP2;
+    if (strcmp(env, "4way-asm-s44-pp2") == 0)
+        return SHA256D_CRYPTO_VAR_4WAY_ASM_S44_PP2;
+    if (strcmp(env, "4way-asm-s36-pp3") == 0)
+        return SHA256D_CRYPTO_VAR_4WAY_ASM_S36_PP3;
+    if (strcmp(env, "4way-asm-s40-pp3") == 0)
+        return SHA256D_CRYPTO_VAR_4WAY_ASM_S40_PP3;
+    if (strcmp(env, "4way-asm-s41-pp3") == 0)
+        return SHA256D_CRYPTO_VAR_4WAY_ASM_S41_PP3;
+    if (strcmp(env, "4way-asm-s42-pp3") == 0)
+        return SHA256D_CRYPTO_VAR_4WAY_ASM_S42_PP3;
+    if (strcmp(env, "4way-asm-s43-pp3") == 0)
+        return SHA256D_CRYPTO_VAR_4WAY_ASM_S43_PP3;
+    if (strcmp(env, "4way-asm-s40-pp4") == 0)
+        return SHA256D_CRYPTO_VAR_4WAY_ASM_S40_PP4;
+    if (strcmp(env, "4way-asm-s41-pp4") == 0)
+        return SHA256D_CRYPTO_VAR_4WAY_ASM_S41_PP4;
+    if (strcmp(env, "4way-asm-s42-pp4") == 0)
+        return SHA256D_CRYPTO_VAR_4WAY_ASM_S42_PP4;
+    if (strcmp(env, "4way-asm-s43-pp4") == 0)
+        return SHA256D_CRYPTO_VAR_4WAY_ASM_S43_PP4;
+    if (strcmp(env, "4way-asm-s44-pp4") == 0)
+        return SHA256D_CRYPTO_VAR_4WAY_ASM_S44_PP4;
     return SHA256D_CRYPTO_VAR_DEFAULT;
 }
 
@@ -1173,6 +1248,31 @@ static void run_crypto_autotune_once(void)
         SHA256D_CRYPTO_VAR_3WAY_ASM_S31_V4,
         SHA256D_CRYPTO_VAR_3WAY_ASM_S35_V3X,
         SHA256D_CRYPTO_VAR_3WAY_ASM_S35_V4,
+        SHA256D_CRYPTO_VAR_3WAY_ASM_S31_R3,
+        SHA256D_CRYPTO_VAR_3WAY_ASM_S35_R3,
+        SHA256D_CRYPTO_VAR_3WAY_ASM_S36_R3,
+        SHA256D_CRYPTO_VAR_3WAY_ASM_S40_R3,
+        SHA256D_CRYPTO_VAR_3WAY_ASM_S44_R3,
+        SHA256D_CRYPTO_VAR_4WAY_ASM_S31_PP,
+        SHA256D_CRYPTO_VAR_4WAY_ASM_S35_PP,
+        SHA256D_CRYPTO_VAR_4WAY_ASM_S36_PP,
+        SHA256D_CRYPTO_VAR_4WAY_ASM_S40_PP,
+        SHA256D_CRYPTO_VAR_4WAY_ASM_S44_PP,
+        SHA256D_CRYPTO_VAR_4WAY_ASM_S36_PP2,
+        SHA256D_CRYPTO_VAR_4WAY_ASM_S40_PP2,
+        SHA256D_CRYPTO_VAR_4WAY_ASM_S41_PP2,
+        SHA256D_CRYPTO_VAR_4WAY_ASM_S42_PP2,
+        SHA256D_CRYPTO_VAR_4WAY_ASM_S44_PP2,
+        SHA256D_CRYPTO_VAR_4WAY_ASM_S36_PP3,
+        SHA256D_CRYPTO_VAR_4WAY_ASM_S40_PP3,
+        SHA256D_CRYPTO_VAR_4WAY_ASM_S41_PP3,
+        SHA256D_CRYPTO_VAR_4WAY_ASM_S42_PP3,
+        SHA256D_CRYPTO_VAR_4WAY_ASM_S43_PP3,
+        SHA256D_CRYPTO_VAR_4WAY_ASM_S40_PP4,
+        SHA256D_CRYPTO_VAR_4WAY_ASM_S41_PP4,
+        SHA256D_CRYPTO_VAR_4WAY_ASM_S42_PP4,
+        SHA256D_CRYPTO_VAR_4WAY_ASM_S43_PP4,
+        SHA256D_CRYPTO_VAR_4WAY_ASM_S44_PP4,
 #endif
         SHA256D_CRYPTO_VAR_2WAY_EARLY,
         SHA256D_CRYPTO_VAR_3WAY_EARLY,

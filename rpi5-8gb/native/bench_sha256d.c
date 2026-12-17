@@ -173,10 +173,13 @@ int main(int argc, char **argv)
 {
     uint32_t count = 262144;
     int show_variants = 0;
+    int crypto_only = 0;
     int bad_args = 0;
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--variants") == 0) {
             show_variants = 1;
+        } else if (strcmp(argv[i], "--crypto-only") == 0) {
+            crypto_only = 1;
         } else if (argv[i][0] >= '0' && argv[i][0] <= '9') {
             char *end;
             errno = 0;
@@ -190,7 +193,7 @@ int main(int argc, char **argv)
         }
     }
     if (bad_args) {
-        fprintf(stderr, "usage: bench_sha256d [--variants] [nonce-count (4..4294967295)]\n");
+        fprintf(stderr, "usage: bench_sha256d [--variants] [--crypto-only] [nonce-count (4..4294967295)]\n");
         return EXIT_FAILURE;
     }
 
@@ -216,6 +219,8 @@ int main(int argc, char **argv)
     }
 
     for (int impl = SHA256D_IMPL_SCALAR; impl <= SHA256D_IMPL_NEON_HYBRID; ++impl) {
+        if (crypto_only && impl != SHA256D_IMPL_ARMV8_CRYPTO)
+            continue;
         if (!sha256d_impl_available(impl)) {
             printf("%18s: unavailable\n", sha256d_impl_name(impl));
             continue;
@@ -236,9 +241,24 @@ int main(int argc, char **argv)
             "3way-asm-s35-v2", "3way-asm-s35-v3",
             "3way-asm-v4", "3way-asm-s31-v4",
             "3way-asm-s35-v3x", "3way-asm-s35-v4",
+            "3way-asm-s31-r3", "3way-asm-s35-r3",
+            "3way-asm-s36-r3", "3way-asm-s40-r3",
+            "3way-asm-s44-r3",
+            "4way-asm-s31-pp", "4way-asm-s35-pp",
+            "4way-asm-s36-pp", "4way-asm-s40-pp",
+            "4way-asm-s44-pp",
+            "4way-asm-s36-pp2", "4way-asm-s40-pp2",
+            "4way-asm-s41-pp2", "4way-asm-s42-pp2",
+            "4way-asm-s44-pp2",
+            "4way-asm-s36-pp3", "4way-asm-s40-pp3",
+            "4way-asm-s41-pp3", "4way-asm-s42-pp3",
+            "4way-asm-s43-pp3",
+            "4way-asm-s40-pp4", "4way-asm-s41-pp4",
+            "4way-asm-s42-pp4", "4way-asm-s43-pp4",
+            "4way-asm-s44-pp4",
         };
         const size_t nvars = sizeof(variants) / sizeof(*variants);
-        double rate1[21] = {0}, rate4[21] = {0};
+        double rate1[64] = {0}, rate4[64] = {0};
 
         const char *saved_env = getenv("SHA256D_CRYPTO_VARIANT");
         char saved_copy[64] = {0};

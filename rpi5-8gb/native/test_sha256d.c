@@ -1073,6 +1073,21 @@ int main(void)
                 "3way-asm-s35-v2", "3way-asm-s35-v3",
                 "3way-asm-v4", "3way-asm-s31-v4",
                 "3way-asm-s35-v3x", "3way-asm-s35-v4",
+                "3way-asm-s31-r3", "3way-asm-s35-r3",
+                "3way-asm-s36-r3", "3way-asm-s40-r3",
+                "3way-asm-s44-r3",
+                "4way-asm-s31-pp", "4way-asm-s35-pp",
+                "4way-asm-s36-pp", "4way-asm-s40-pp",
+                "4way-asm-s44-pp",
+                "4way-asm-s36-pp2", "4way-asm-s40-pp2",
+                "4way-asm-s41-pp2", "4way-asm-s42-pp2",
+                "4way-asm-s44-pp2",
+                "4way-asm-s36-pp3", "4way-asm-s40-pp3",
+                "4way-asm-s41-pp3", "4way-asm-s42-pp3",
+                "4way-asm-s43-pp3",
+                "4way-asm-s40-pp4", "4way-asm-s41-pp4",
+                "4way-asm-s42-pp4", "4way-asm-s43-pp4",
+                "4way-asm-s44-pp4",
             };
             const char *saved_env = getenv("SHA256D_CRYPTO_VARIANT");
             char saved_copy[64] = {0};
